@@ -2,7 +2,11 @@ import { describe, expect, test } from 'bun:test'
 import {
     AGY_MODEL_LABELS,
     AGY_MODEL_PRESETS,
+    CLAUDE_MODEL_LABELS,
     CLAUDE_MODEL_PRESETS,
+    DEFAULT_GEMINI_MODEL,
+    GEMINI_MODEL_LABELS,
+    GEMINI_MODEL_PRESETS,
     getClaudeEffortLevelsForModel,
     getClaudeModelChoices,
     getClaudeModelLabel,
