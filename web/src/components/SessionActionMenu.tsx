@@ -1,3 +1,6 @@
+import { useCallback } from 'react'
+import { getSessionManualUnreadAt, markListedSessionSeen, markSessionUnread, sessionNeedsReadAction, useSessionLastSeenVersion } from '@/lib/sessionLastSeen'
+import type { SessionSummary } from '@hapi/protocol'
 import { ACTION_MENU_CLASS, ACTION_MENU_HEADING_CLASS, ACTION_MENU_ITEM_CLASS, EditIcon, StopIcon, ReopenIcon } from '@/components/ActionMenuPrimitives'
 import { isLiveLifecycleState, isParkedLifecycleState } from '@hapi/protocol'
 import {
@@ -18,6 +21,45 @@ import { useAnchoredMenu } from '@/hooks/useAnchoredMenu'
 import { CodeIcon, CopyIcon, ForkIcon, GitLabIcon } from '@/components/icons'
 import { SESSION_CONTEXTS, type SessionContextId } from '@/lib/sessionContexts'
 import { buildSessionWindowPath } from '@/lib/sessionNavigation'
+
+type ReadTarget = Pick<SessionSummary, 'id' | 'contentRevision' | 'readState'>
+
+function ReadAction({ session, className, onClose }: { session: ReadTarget; className: string; onClose: () => void }) {
+    const { t } = useTranslation()
+    useSessionLastSeenVersion()
+    const unread = sessionNeedsReadAction(session)
+    const manual = getSessionManualUnreadAt(session.id, session.readState) !== null
+    const actions = useRef(new Set<HTMLButtonElement>())
+    const restoreFocus = useRef(false)
+    const actionRef = useCallback((button: HTMLButtonElement | null) => {
+        if (!button) return
+        actions.current.add(button)
+        return () => {
+            if (document.activeElement === button) restoreFocus.current = true
+            actions.current.delete(button)
+        }
+    }, [])
+    useLayoutEffect(() => {
+        if (restoreFocus.current && document.activeElement === document.body) {
+            actions.current.values().next().value?.focus()
+        }
+        restoreFocus.current = false
+    }, [unread, manual])
+    const markUnread = () => { onClose(); markSessionUnread(session.id, session.readState) }
+    const markRead = () => { onClose(); markListedSessionSeen(session) }
+    return (
+        <>
+            {unread && <button ref={actionRef} type="button" role="menuitem" className={className} onClick={markRead}>
+                <CheckIcon className="text-[var(--app-hint)]" />
+                {t('session.action.markRead')}
+            </button>}
+            {!manual && <button ref={actionRef} type="button" role="menuitem" className={className} onClick={markUnread}>
+                <UnreadIcon className="text-[var(--app-hint)]" />
+                {t('session.action.markUnread')}
+            </button>}
+        </>
+    )
+}
 
 export type SessionActionMenuLinkedPr = {
     /** Chip glyph (emoji / `PR` / `?`) — leading the status explanation. */
@@ -49,6 +91,9 @@ type SessionActionMenuProps = {
     sessionMuted?: boolean
     onSetMuted?: (muted: boolean) => void
     onMarkUnread?: () => void
+    readTarget?: ReadTarget
+    onToggleTranslateInput?: () => void
+    translateInputEnabled?: boolean
     onForkSession?: () => void
     forkDisabledReason?: string
     onSyncCodex?: () => void
@@ -240,6 +285,9 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
         sessionMuted = false,
         onSetMuted,
         onMarkUnread,
+        readTarget,
+        onToggleTranslateInput,
+        translateInputEnabled,
         onForkSession,
         forkDisabledReason,
         onSyncCodex,
@@ -743,7 +791,13 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
                     </button>
                 ) : null}
 
-                {!sessionActive && !sessionMuted && onMarkUnread ? (
+                {!sessionMuted && readTarget ? <ReadAction session={readTarget} className={ACTION_MENU_ITEM_CLASS} onClose={onClose} /> : null}
+                {onToggleTranslateInput ? (
+                    <button type="button" role="menuitem" className={ACTION_MENU_ITEM_CLASS} onClick={() => { onClose(); onToggleTranslateInput() }}>
+                        {t(translateInputEnabled ? 'session.action.translateInputOff' : 'session.action.translateInputOn')}
+                    </button>
+                ) : null}
+                {!readTarget && !sessionActive && !sessionMuted && onMarkUnread ? (
                     <button
                         type="button"
                         role="menuitem"
@@ -830,33 +884,26 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
                 ) : (
                     <>
                         {onReopen || reopenDisabledReason || reopenHint ? (
-                            <HoverTooltip
-                                id={`${resolvedMenuId}-reopen-tooltip`}
-                                className="w-full [&>span:first-child]:w-full"
-                                align="start"
-                                revealOnParentFocusClass="group-focus-within:opacity-100 group-focus-within:visible"
-                                target={(
-                                    <button
-                                        type="button"
-                                        role="menuitem"
-                                        aria-disabled={reopenDisabledReason ? true : undefined}
-                                        aria-describedby={
-                                            reopenDisabledReason || reopenHint
-                                                ? `${resolvedMenuId}-reopen-tooltip`
-                                                : undefined
-                                        }
-                                        className={`${baseItemClassName} ${reopenDisabledReason
-                                            ? 'cursor-not-allowed opacity-50'
-                                            : 'hover:bg-[var(--app-subtle-bg)]'}`}
-                                        onClick={reopenDisabledReason ? undefined : handleReopen}
-                                    >
-                                        <ReopenIcon className="text-[var(--app-hint)]" />
-                                        {t('session.action.reopen')}
-                                    </button>
-                                )}
-                            >
-                                {reopenDisabledReason ?? reopenHint ?? t('session.action.reopen')}
-                            </HoverTooltip>
+                            <>
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    aria-disabled={reopenDisabledReason ? true : undefined}
+                                    aria-describedby={reopenDisabledReason || reopenHint ? `${resolvedMenuId}-reopen-hint` : undefined}
+                                    className={`${baseItemClassName} ${reopenDisabledReason
+                                        ? 'cursor-not-allowed opacity-50'
+                                        : 'hover:bg-[var(--app-subtle-bg)]'}`}
+                                    onClick={reopenDisabledReason ? undefined : handleReopen}
+                                >
+                                    <ReopenIcon className="text-[var(--app-hint)]" />
+                                    {t('session.action.reopen')}
+                                </button>
+                                {reopenDisabledReason || reopenHint ? (
+                                    <p id={`${resolvedMenuId}-reopen-hint`} className="max-w-72 px-3 pb-2 text-sm leading-snug text-[var(--app-hint)]">
+                                        {reopenDisabledReason ?? reopenHint}
+                                    </p>
+                                ) : null}
+                            </>
                         ) : null}
                     </>
                 )}

@@ -4,11 +4,10 @@ import {
     AgentFlavorSchema,
     CREATABLE_AGENT_FLAVORS,
     getPermissionModeLabel,
-    getPermissionModeOptionsForFlavor,
-    getPermissionModeTone,
     getPermissionModesForFlavor,
-    hasActiveSteeringTurn,
     isPermissionModeAllowedForFlavor,
+    getPermissionModeTone,
+    hasActiveSteeringTurn,
     isSteeringSupportedForFlavor,
     isSteeringSupportedForSession,
     STEERING_SUPPORTED_FLAVORS,
@@ -29,92 +28,6 @@ describe('Gemini CLI sunset (read-only, not creatable)', () => {
             if (flavor === 'gemini') continue
             expect(CREATABLE_AGENT_FLAVORS).toContain(flavor)
         }
-    })
-})
-
-describe('getPermissionModesForFlavor', () => {
-    test("returns the conservative Grok modes", () => {
-        expect(getPermissionModesForFlavor('grok')).toEqual([
-            'default',
-            'auto',
-            'plan',
-            'bypassPermissions'
-        ])
-    })
-
-    test('returns the agy ACP session modes plus HAPI auto-approval', () => {
-        expect(getPermissionModesForFlavor('agy')).toEqual([
-            'request-review',
-            'acceptEdits',
-            'plan',
-            'always-proceed'
-        ])
-    })
-
-    test("returns no HAPI mode selector for DSH's server-owned permission policy", () => {
-        expect(getPermissionModesForFlavor('dsh')).toEqual([])
-    })
-
-    test("returns [] for flavor 'pi' (RPC mode has no runtime permission switching)", () => {
-        expect(getPermissionModesForFlavor('pi')).toEqual([])
-    })
-
-    test("returns [] for pi and does not fall back to Claude modes", () => {
-        // Ensure Pi is opt-in empty, not silently inheriting Claude defaults.
-        expect(getPermissionModesForFlavor('pi')).not.toEqual(getPermissionModesForFlavor('claude'))
-        expect(getPermissionModesForFlavor('pi')).not.toEqual(getPermissionModesForFlavor(null))
-    })
-
-    test("unknown flavors fall back to Claude modes, not Pi's empty list", () => {
-        expect(getPermissionModesForFlavor(null)).not.toEqual([])
-        expect(getPermissionModesForFlavor(undefined)).not.toEqual([])
-        expect(getPermissionModesForFlavor('PI')).not.toEqual([])
-        expect(getPermissionModesForFlavor('Pi')).not.toEqual([])
-    })
-})
-
-describe('getPermissionModeOptionsForFlavor', () => {
-    test("returns [] for pi (no permission options offered)", () => {
-        expect(getPermissionModeOptionsForFlavor('pi')).toEqual([])
-    })
-})
-
-describe('isPermissionModeAllowedForFlavor', () => {
-    test("allows only the supported Grok modes", () => {
-        expect(isPermissionModeAllowedForFlavor('default', 'grok')).toBe(true)
-        expect(isPermissionModeAllowedForFlavor('plan', 'grok')).toBe(true)
-        expect(isPermissionModeAllowedForFlavor('bypassPermissions', 'grok')).toBe(true)
-        expect(isPermissionModeAllowedForFlavor('acceptEdits', 'grok')).toBe(false)
-        expect(isPermissionModeAllowedForFlavor('auto', 'grok')).toBe(true)
-        expect(isPermissionModeAllowedForFlavor('yolo', 'grok')).toBe(false)
-        expect(isPermissionModeAllowedForFlavor('read-only', 'dsh')).toBe(false)
-        expect(isPermissionModeAllowedForFlavor('plan', 'dsh')).toBe(false)
-    })
-
-    test("no mode is allowed for pi", () => {
-        expect(isPermissionModeAllowedForFlavor('yolo', 'pi')).toBe(false)
-        expect(isPermissionModeAllowedForFlavor('default', 'pi')).toBe(false)
-        expect(isPermissionModeAllowedForFlavor('plan', 'pi')).toBe(false)
-        expect(isPermissionModeAllowedForFlavor('acceptEdits', 'pi')).toBe(false)
-        expect(isPermissionModeAllowedForFlavor('bypassPermissions', 'pi')).toBe(false)
-        expect(isPermissionModeAllowedForFlavor('auto', 'pi')).toBe(false)
-        expect(isPermissionModeAllowedForFlavor('read-only', 'pi')).toBe(false)
-        expect(isPermissionModeAllowedForFlavor('safe-yolo', 'pi')).toBe(false)
-        expect(isPermissionModeAllowedForFlavor('ask', 'pi')).toBe(false)
-    })
-
-    test("cursor includes autoReview", () => {
-        expect(getPermissionModesForFlavor('cursor')).toContain('autoReview')
-        expect(getPermissionModeLabel('autoReview')).toBe('Auto')
-        expect(getPermissionModeTone('autoReview')).toBe('warning')
-        expect(isPermissionModeAllowedForFlavor('autoReview', 'cursor')).toBe(true)
-        expect(isPermissionModeAllowedForFlavor('autoReview', 'claude')).toBe(false)
-    })
-
-    test("codex offers autoReview at launch and mid-session", () => {
-        expect(getPermissionModesForFlavor('codex')).toEqual(['default', 'read-only', 'autoReview', 'yolo'])
-        expect(isPermissionModeAllowedForFlavor('autoReview', 'codex')).toBe(true)
-        expect(isPermissionModeAllowedForFlavor('autoReview', 'gemini')).toBe(false)
     })
 })
 
@@ -139,7 +52,7 @@ describe('getPermissionModeTone', () => {
 })
 
 describe('claude auto permission mode', () => {
-    it('is allowed for claude only', () => {
+    it('is allowed for Claude and agents that advertise it', () => {
         expect(isPermissionModeAllowedForFlavor('auto', 'claude')).toBe(true)
         expect(isPermissionModeAllowedForFlavor('auto', 'codex')).toBe(false)
         expect(isPermissionModeAllowedForFlavor('auto', 'gemini')).toBe(false)

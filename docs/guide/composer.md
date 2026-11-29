@@ -85,11 +85,9 @@ Most of these controls need an active session in remote mode; they are hidden or
 
 When the current Codex model advertises a Fast service tier for your account, the composer shows a **Fast mode** toggle (Standard / Fast). It is hidden for models or accounts without a Fast tier, such as API-key sessions. The new-session form remembers your last Fast choice for Codex.
 
-### On iOS and Android
-
-Model and effort live in the session settings sheet (the gear in the chat). Codex Fast mode is available when creating a new session.
-
 ## Keyboard shortcuts (web)
+
+Customize the chat bindings in **Settings → Shortcuts**. The table shows the default bindings.
 
 | Shortcut | Action |
 |----------|--------|
@@ -97,7 +95,7 @@ Model and effort live in the session settings sheet (the gear in the chat). Code
 | Ctrl/Cmd+Enter | Send, when Enter is set to insert a newline |
 | Shift+Enter | New line |
 | Alt+S | Send, regardless of the Enter Key setting |
-| Esc | Close the settings panel or suggestions; otherwise stop the running turn; otherwise collapse the expanded editor |
+| Esc | Close suggestions, settings, or the expanded editor. To stop the running turn, use the stop button. |
 | Shift+Tab | Cycle permission mode |
 | Ctrl/Cmd+M | Cycle model (not available for Pi) |
 | Ctrl/Cmd+Shift+D | Start or stop dictation / voice assistant |

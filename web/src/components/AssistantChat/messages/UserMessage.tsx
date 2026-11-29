@@ -1,4 +1,4 @@
-import { MessageActions } from './MessageActions'
+import { useState } from 'react'
 import { MessagePrimitive, useAuiState, type TextMessagePart } from '@assistant-ui/react'
 import { useHappyChatContext } from '@/components/AssistantChat/context'
 import type { HappyChatMessageMetadata } from '@/lib/assistant-runtime'
@@ -7,6 +7,7 @@ import { MessageAttachments } from '@/components/AssistantChat/messages/MessageA
 import { UserBubbleContent, getUserBubbleClassName, shouldShowMessageStatus } from '@/components/AssistantChat/messages/user-bubble'
 import { CliOutputBlock } from '@/components/CliOutputBlock'
 import { getConversationMessageAnchorId } from '@/chat/outline'
+import { MessageActions, isConversationHistoryBlocked } from '@/components/AssistantChat/messages/MessageActions'
 import { useTranslation } from '@/lib/use-translation'
 import { MessageTimestamp } from '@/components/AssistantChat/messages/MessageTimestamp'
 
@@ -54,6 +55,13 @@ export function HappyUserMessage() {
         const custom = s.message.metadata.custom as Partial<HappyChatMessageMetadata> | undefined
         return custom?.kind === 'system-note'
     })
+    const translatedFrom = useAuiState((s) => (
+        s.message.metadata.custom as Partial<HappyChatMessageMetadata> | undefined
+    )?.translatedFrom)
+    const translationFailed = useAuiState((s) => (
+        s.message.metadata.custom as Partial<HappyChatMessageMetadata> | undefined
+    )?.translationFailed === true)
+    const [showSentText, setShowSentText] = useState(false)
     const steered = useAuiState(({ message }) => (
         message.metadata.custom as Partial<HappyChatMessageMetadata> | undefined
     )?.steered === true)
@@ -84,9 +92,12 @@ export function HappyUserMessage() {
     const onRetry = canRetry ? () => ctx.onRetryMessage!(localId) : undefined
     const showStatus = shouldShowMessageStatus(status)
 
-    const history = ctx.allowInactiveFork
-        ? { forkCurrent: true, forkAtMessage: true, rewindToMessage: false }
-        : ctx.metadata?.capabilities?.conversationHistory
+    const historyLocked = isConversationHistoryBlocked(ctx.metadata)
+    const history = historyLocked
+        ? undefined
+        : ctx.allowInactiveFork
+            ? { forkCurrent: true, forkAtMessage: true, rewindToMessage: false }
+            : ctx.metadata?.capabilities?.conversationHistory
     const hasNativePoint = typeof localId === 'string'
         && localId.length > 0
         && ctx.metadata?.conversationHistoryPoints?.[localId] === true
@@ -134,7 +145,9 @@ export function HappyUserMessage() {
         )
     }
 
-    const hasText = text.length > 0
+    const isTranslated = typeof translatedFrom === 'string'
+    const visibleText = isTranslated && !showSentText ? translatedFrom : text
+    const hasText = visibleText.length > 0
     const hasAttachments = attachments && attachments.length > 0
 
     return (
@@ -147,7 +160,7 @@ export function HappyUserMessage() {
             <div className={getUserBubbleClassName(status)}>
                 <div className="flex items-end gap-2">
                     <div className="min-w-0 flex-1">
-                        {hasText ? <UserBubbleContent text={text} /> : null}
+                        {hasText ? <UserBubbleContent text={visibleText} /> : null}
                         {hasAttachments ? <MessageAttachments attachments={attachments} /> : null}
                     </div>
                     <div className="flex shrink-0 items-center gap-1 pb-0.5">
@@ -155,6 +168,32 @@ export function HappyUserMessage() {
                         {showStatus ? <MessageStatusIndicator status={status} onRetry={onRetry} /> : null}
                     </div>
                 </div>
+                {isTranslated ? (
+                    <button
+                        type="button"
+                        aria-pressed={showSentText}
+                        onClick={() => setShowSentText((value) => !value)}
+                        className="mt-1 inline-flex items-center gap-1 text-[10px] leading-none text-[var(--app-hint)] hover:underline"
+                    >
+                        <span>{t('chat.translated.label')}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{t(showSentText ? 'chat.translated.showOriginal' : 'chat.translated.showSent')}</span>
+                    </button>
+                ) : translationFailed ? (
+                    <span
+                        title={t('chat.translated.failedTitle')}
+                        className="mt-1 inline-flex items-center gap-1 text-[10px] leading-none text-[var(--app-hint)]"
+                    >
+                        {t('chat.translated.failed')}
+                    </span>
+                ) : status === 'sending' && ctx.inputTranslationEnabled && !text.trimStart().startsWith('/') ? (
+                    <span
+                        role="status"
+                        className="mt-1 inline-flex items-center gap-1 text-[10px] leading-none text-[var(--app-hint)]"
+                    >
+                        {t('chat.translated.pending')}
+                    </span>
+                ) : null}
                 {steered ? (
                     <span
                         title={t('queuedMessages.steeredBadgeTitle')}
@@ -166,7 +205,7 @@ export function HappyUserMessage() {
             </div>
             <MessageActions
                 align="end"
-                copyText={hasText ? text : undefined}
+                copyText={hasText ? (isTranslated ? visibleText : text) : undefined}
                 messageElementId={elementId}
                 showFork={showFork}
                 allowForkWhileRunning={showHistoricalFork && ctx.metadata?.flavor === 'codex'}

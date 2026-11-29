@@ -20,6 +20,7 @@ export type ToastContextValue = {
 }
 
 const ToastContext = createContext<ToastContextValue | null>(null)
+const AddToastContext = createContext<ToastContextValue['addToast'] | null>(null)
 const TOAST_DURATION_MS = 6000
 const TOAST_DISMISS_SUPPRESSION_MS = 5 * 60 * 1000
 
@@ -91,9 +92,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     }), [toasts, addToast, removeToast, dismissToast])
 
     return (
-        <ToastContext.Provider value={value}>
-            {children}
-        </ToastContext.Provider>
+        <AddToastContext.Provider value={addToast}>
+            <ToastContext.Provider value={value}>
+                {children}
+            </ToastContext.Provider>
+        </AddToastContext.Provider>
     )
 }
 
@@ -103,4 +106,17 @@ export function useToast(): ToastContextValue {
         throw new Error('useToast must be used within ToastProvider')
     }
     return ctx
+}
+
+export function useAddToast(): ToastContextValue['addToast'] {
+    const addToast = useContext(AddToastContext)
+    if (!addToast) {
+        throw new Error('useAddToast must be used within ToastProvider')
+    }
+    return addToast
+}
+
+/** Like `useAddToast`, but returns null outside a ToastProvider (embedded / test shells). */
+export function useOptionalAddToast(): ToastContextValue['addToast'] | null {
+    return useContext(AddToastContext)
 }

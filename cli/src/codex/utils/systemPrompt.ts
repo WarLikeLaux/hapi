@@ -11,6 +11,7 @@ import { buildSessionCitationSteerInstruction, SESSION_CITATION_DISABLED_STEER }
 import { isPeerToolsDisabled } from '@/modules/common/peerTools';
 import { withSessionJobInstruction } from '@/modules/common/sessionJobInstruction';
 import { withSessionSummaryInstruction } from '@/modules/common/sessionSummaryInstruction';
+import { buildTitleInstruction } from '@/modules/common/titleInstruction';
 
 /**
  * Title instruction for Codex to call the hapi MCP tool.
@@ -30,9 +31,6 @@ export const TITLE_INSTRUCTION = trimIdent(`
     ${DISPLAY_MEDIA_PROMPT_CODEX}
     ${isPeerToolsDisabled() ? SESSION_CITATION_DISABLED_STEER : buildSessionCitationSteerInstruction({
         inspectTool: 'functions.hapi__inspect_peer',
-        pingTool: 'functions.hapi__ping_peer',
-        listPeersTool: 'functions.hapi__list_peers',
-        spawnTool: 'functions.hapi__spawn_peer',
     })}
 `);
 

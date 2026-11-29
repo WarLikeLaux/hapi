@@ -6,6 +6,7 @@ export const queryKeys = {
     externalConversations: ['external-conversations'] as const,
     externalMessages: (conversationId: string) => ['external-messages', conversationId] as const,
     externalParticipants: (conversationId: string) => ['external-participants', conversationId] as const,
+    scratchlistSessionIds: ['scratchlist-session-ids'] as const,
     session: (sessionId: string) => ['session', sessionId] as const,
     messages: (sessionId: string) => ['messages', sessionId] as const,
     machines: ['machines'] as const,

@@ -29,6 +29,8 @@ export interface SpawnSessionOptions {
     forkSession?: boolean
     /** Reopen: wait for the previous child generation to detach before spawning. */
     freshGeneration?: boolean
+    /** Claude: resume truncated to the entry with this uuid (v2.1.223+). */
+    resumeSessionAt?: string
     /** Runner-internal post-create containment revalidation. Never serialized. */
     validateDirectory?: (path: string) => Promise<boolean>
 }

@@ -17,6 +17,7 @@ const socketHarness = vi.hoisted(() => ({
         trigger: (event: string, ...args: any[]) => void
         triggerConnect: () => void
         triggerConnectError: () => void
+        timeoutEmits: Array<{ event: string; ms: number }>
         emitWithAckImpl: (event: string, ...args: unknown[]) => Promise<unknown>
     }>
 }))
@@ -37,6 +38,7 @@ vi.mock('socket.io-client', () => ({
             trigger: () => {},
             triggerConnect: () => {},
             triggerConnectError: () => {},
+            timeoutEmits: [] as Array<{ event: string; ms: number }>,
             emitWithAckImpl: async () => ({})
         }
         state.trigger = (event: string, ...args: any[]) => {
@@ -72,8 +74,23 @@ vi.mock('socket.io-client', () => ({
                 return socket
             },
             emitWithAck: async (event: string, ...args: unknown[]) => state.emitWithAckImpl(event, ...args),
-            timeout: () => ({
-                emitWithAck: async (event: string, ...args: unknown[]) => state.emitWithAckImpl(event, ...args)
+            timeout: (ms: number) => ({
+                emitWithAck: async (event: string, ...args: unknown[]) => {
+                    state.timeoutEmits.push({ event, ms })
+                    let timer: ReturnType<typeof setTimeout> | undefined
+                    try {
+                        return await Promise.race([
+                            state.emitWithAckImpl(event, ...args),
+                            new Promise<never>((_, reject) => {
+                                timer = setTimeout(() => reject(new Error('operation has timed out')), ms)
+                            })
+                        ])
+                    } finally {
+                        if (timer !== undefined) {
+                            clearTimeout(timer)
+                        }
+                    }
+                }
             }),
             connect: () => {
                 state.connectCalls += 1
@@ -1580,3 +1597,364 @@ describe('ApiSessionClient durable status identity', () => {
         client.close();
     });
 });
+
+describe('ApiSessionClient metadata cancellation and reconnect ordering', () => {
+    it('abandons a retrying updateMetadata write without sending when signal aborts', async () => {
+        socketHarness.sockets.length = 0
+        axiosHarness.get.mockResolvedValue({ data: { messages: [] } })
+        const client = new ApiSessionClient('token', createSession({
+            namespace: 'default',
+            metadata: { path: '/tmp', host: 'h', flavor: 'claude' },
+            metadataVersion: 1
+        }))
+        const socket = socketHarness.sockets[0]!
+        let attempts = 0
+        const abortController = new AbortController()
+        socket.emitWithAckImpl = async (event) => {
+            if (event !== 'update-metadata') return {}
+            attempts += 1
+            abortController.abort()
+            throw new Error('transient failure')
+        }
+
+        client.updateMetadata((meta) => ({ ...meta, name: 'pending' }), { signal: abortController.signal })
+        await vi.waitFor(() => expect(attempts).toBe(1))
+
+        expect(await client.flushMetadata(5_000)).toBe(true)
+        expect(attempts).toBe(1)
+        expect(client.getMetadata()?.name).toBeUndefined()
+        client.close()
+    })
+
+    it('does not emit update-metadata while disconnected and skips if aborted before reconnect', async () => {
+        socketHarness.sockets.length = 0
+        axiosHarness.get.mockResolvedValue({ data: { messages: [] } })
+        const client = new ApiSessionClient('token', createSession({
+            namespace: 'default',
+            metadata: { path: '/tmp', host: 'h', flavor: 'claude' },
+            metadataVersion: 1
+        }))
+        const socket = socketHarness.sockets[0]!
+        socket.connected = false
+        let emitCalls = 0
+        const abortController = new AbortController()
+        socket.emitWithAckImpl = async (event) => {
+            if (event === 'update-metadata') emitCalls += 1
+            return { result: 'success', version: 2, metadata: { path: '/tmp', host: 'h', flavor: 'claude' } }
+        }
+
+        client.updateMetadata((meta) => ({ ...meta, name: 'pending' }), { signal: abortController.signal })
+        await new Promise((r) => setTimeout(r, 50))
+        expect(emitCalls).toBe(0)
+
+        abortController.abort()
+        socket.triggerConnect()
+        expect(await client.flushMetadata(5_000)).toBe(true)
+        expect(emitCalls).toBe(0)
+        client.close()
+    })
+
+    it('invokes onReconnect after refreshMetadata completes on reconnect', async () => {
+        socketHarness.sockets.length = 0
+        axiosHarness.get.mockClear()
+        const client = new ApiSessionClient('token', createSession({
+            namespace: 'default',
+            metadata: { path: '/tmp', host: 'h', flavor: 'claude' },
+            metadataVersion: 1
+        }))
+        const socket = socketHarness.sockets[0]!
+
+        const refreshDeferred = deferred<{ data: { session: { metadataVersion: number; metadata: Record<string, unknown> } } }>()
+        axiosHarness.get.mockImplementation(async (url: string) => {
+            if (String(url).includes('/messages')) return { data: { messages: [] } }
+            return await refreshDeferred.promise
+        })
+
+        let observedName: unknown = 'not-called'
+        client.onReconnect(() => {
+            observedName = client.getMetadata()?.name ?? null
+        })
+
+        socket.connected = false
+        socket.trigger('disconnect', 'transport close')
+        socket.triggerConnect()
+
+        await new Promise((r) => setTimeout(r, 20))
+        expect(observedName).toBe('not-called')
+
+        refreshDeferred.resolve({
+            data: {
+                session: {
+                    metadataVersion: 2,
+                    metadata: { path: '/tmp', host: 'h', flavor: 'claude', name: 'Refreshed' }
+                }
+            }
+        })
+
+        await vi.waitFor(() => expect(observedName).toBe('Refreshed'))
+        client.close()
+    })
+
+    it('does not apply a delayed ack locally after AbortSignal aborts (item 2)', async () => {
+        socketHarness.sockets.length = 0
+        axiosHarness.get.mockResolvedValue({ data: { messages: [] } })
+        const client = new ApiSessionClient('token', createSession({
+            namespace: 'default',
+            metadata: { path: '/tmp', host: 'h', flavor: 'claude' },
+            metadataVersion: 1
+        }))
+        const socket = socketHarness.sockets[0]!
+        const ackDeferred = deferred<Record<string, unknown>>()
+        let emitCalls = 0
+        socket.emitWithAckImpl = async (event, payload) => {
+            if (event !== 'update-metadata') return {}
+            emitCalls += 1
+            if (emitCalls === 1) {
+                return await ackDeferred.promise
+            }
+            const req = payload as { expectedVersion: number }
+            // Hub already cleared claudeRewind at version 3 via rejected RPC.
+            if (req.expectedVersion < 3) {
+                return {
+                    result: 'version-mismatch',
+                    version: 3,
+                    metadata: { path: '/tmp', host: 'h', flavor: 'claude' }
+                }
+            }
+            return {
+                result: 'success',
+                version: 4,
+                metadata: { ...(payload as { metadata: Record<string, unknown> }).metadata }
+            }
+        }
+
+        const abortController = new AbortController()
+        client.updateMetadata(
+            (meta) => ({
+                ...meta,
+                claudeRewind: {
+                    targetLocalId: 'm1',
+                    truncateFromLocalId: 'm1',
+                    keepBoundary: 'uuid-0',
+                    droppedPrompts: ['uuid-1']
+                }
+            }),
+            { signal: abortController.signal }
+        )
+
+        await vi.waitFor(() => expect(emitCalls).toBe(1))
+        abortController.abort()
+        // The delayed ack for the aborted write arrives after abort.
+        ackDeferred.resolve({
+            result: 'success',
+            version: 2,
+            metadata: {
+                path: '/tmp',
+                host: 'h',
+                flavor: 'claude',
+                claudeRewind: {
+                    targetLocalId: 'm1',
+                    truncateFromLocalId: 'm1',
+                    keepBoundary: 'uuid-0',
+                    droppedPrompts: ['uuid-1']
+                }
+            }
+        })
+
+        expect(await client.flushMetadata(5_000)).toBe(true)
+        // Must NOT regain claudeRewind locally after abort.
+        expect(client.getMetadata()?.claudeRewind).toBeUndefined()
+
+        // Subsequent write recovers via version-mismatch without resurrecting claudeRewind.
+        client.updateMetadata((meta) => ({ ...meta, name: 'AfterClear' }))
+        expect(await client.flushMetadata(5_000)).toBe(true)
+        expect(client.getMetadata()?.claudeRewind).toBeUndefined()
+        expect(client.getMetadata()?.name).toBe('AfterClear')
+        client.close()
+    })
+
+    it('passes metadataRefreshed flag to onReconnect handler on success vs failure (item 3a)', async () => {
+        socketHarness.sockets.length = 0
+        axiosHarness.get.mockClear()
+        const client = new ApiSessionClient('token', createSession({
+            namespace: 'default',
+            metadata: { path: '/tmp', host: 'h', flavor: 'claude' },
+            metadataVersion: 1
+        }))
+        const socket = socketHarness.sockets[0]!
+        const seenFlags: Array<boolean | undefined> = []
+        client.onReconnect((refreshed?: boolean) => {
+            seenFlags.push(refreshed)
+        })
+
+        axiosHarness.get.mockImplementation(async (url: string) => {
+            if (String(url).includes('/messages')) return { data: { messages: [] } }
+            return { data: { session: { metadataVersion: 2, metadata: { path: '/tmp', host: 'h', flavor: 'claude' } } } }
+        })
+        socket.connected = false
+        socket.trigger('disconnect', 'transport close')
+        socket.triggerConnect()
+        await vi.waitFor(() => expect(seenFlags).toEqual([true]))
+
+        axiosHarness.get.mockImplementation(async (url: string) => {
+            if (String(url).includes('/messages')) return { data: { messages: [] } }
+            throw new Error('network down')
+        })
+        socket.connected = false
+        socket.trigger('disconnect', 'transport close')
+        socket.triggerConnect()
+        await vi.waitFor(() => expect(seenFlags).toEqual([true, false]))
+        client.close()
+    })
+
+    it('stops retrying updateMetadata when close() transitions state to closed (item 4)', async () => {
+        socketHarness.sockets.length = 0
+        axiosHarness.get.mockResolvedValue({ data: { messages: [] } })
+        const client = new ApiSessionClient('token', createSession({
+            namespace: 'default',
+            metadata: { path: '/tmp', host: 'h', flavor: 'claude' },
+            metadataVersion: 1
+        }))
+        const socket = socketHarness.sockets[0]!
+        socket.connected = false
+        let handlerCalls = 0
+        client.updateMetadata((meta) => {
+            handlerCalls += 1
+            return { ...meta, name: 'pending' }
+        })
+
+        await vi.waitFor(() => expect(handlerCalls).toBeGreaterThanOrEqual(1))
+        client.close()
+        const callsAtClose = handlerCalls
+
+        // Without stopping on closed state, backoff keeps retrying every 250-1000ms forever.
+        await new Promise((r) => setTimeout(r, 1_100))
+        expect(handlerCalls).toBe(callsAtClose)
+    })
+
+    it('retries timed-out updateMetadata ack, releases metadataLock, and allows subsequent writes', async () => {
+        vi.useFakeTimers()
+        try {
+            socketHarness.sockets.length = 0
+            axiosHarness.get.mockResolvedValue({ data: { messages: [] } })
+            const client = new ApiSessionClient('token', createSession({
+                namespace: 'default',
+                metadata: { path: '/tmp', host: 'h', flavor: 'claude' },
+                metadataVersion: 1
+            }))
+            const socket = socketHarness.sockets[0]!
+            const firstEmitStarted = deferred<void>()
+            let secondEmitAcked = false
+            let thirdEmitAcked = false
+            const seenNames: Array<unknown> = []
+
+            let emitCalls = 0
+            socket.emitWithAckImpl = async (event, payload) => {
+                if (event !== 'update-metadata') return {}
+                emitCalls += 1
+                const req = payload as { expectedVersion: number; metadata: Record<string, unknown> }
+                seenNames.push(req.metadata.name)
+                if (emitCalls === 1) {
+                    firstEmitStarted.resolve()
+                    return await new Promise<never>(() => {})
+                }
+                if (emitCalls === 2) {
+                    secondEmitAcked = true
+                    return {
+                        result: 'success',
+                        version: req.expectedVersion + 1,
+                        metadata: req.metadata
+                    }
+                }
+                thirdEmitAcked = true
+                return {
+                    result: 'success',
+                    version: req.expectedVersion + 1,
+                    metadata: req.metadata
+                }
+            }
+
+            client.updateMetadata((meta) => ({ ...meta, name: 'first' }))
+            client.updateMetadata((meta) => ({ ...meta, name: 'second' }))
+
+            await firstEmitStarted.promise
+            // Before the fix, update-metadata uses untimed emitWithAck, so advancing past 5s + backoff never retries.
+            await vi.advanceTimersByTimeAsync(5_000)
+            await vi.advanceTimersByTimeAsync(1_100)
+            await vi.advanceTimersByTimeAsync(10)
+
+            expect(socket.timeoutEmits.filter((entry) => entry.event === 'update-metadata')).toEqual([
+                { event: 'update-metadata', ms: 5_000 },
+                { event: 'update-metadata', ms: 5_000 },
+                { event: 'update-metadata', ms: 5_000 }
+            ])
+            expect(secondEmitAcked).toBe(true)
+            expect(thirdEmitAcked).toBe(true)
+            expect(seenNames).toEqual(['first', 'first', 'second'])
+            expect(client.getMetadata()?.name).toBe('second')
+            client.close()
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('stops retrying an aborted updateMetadata write after ack timeout and releases metadataLock', async () => {
+        vi.useFakeTimers()
+        try {
+            socketHarness.sockets.length = 0
+            axiosHarness.get.mockResolvedValue({ data: { messages: [] } })
+            const client = new ApiSessionClient('token', createSession({
+                namespace: 'default',
+                metadata: { path: '/tmp', host: 'h', flavor: 'claude' },
+                metadataVersion: 1
+            }))
+            const socket = socketHarness.sockets[0]!
+            const firstEmitStarted = deferred<void>()
+            let subsequentAcked = false
+            const emittedNames: Array<unknown> = []
+
+            let emitCalls = 0
+            socket.emitWithAckImpl = async (event, payload) => {
+                if (event !== 'update-metadata') return {}
+                emitCalls += 1
+                const req = payload as { expectedVersion: number; metadata: Record<string, unknown> }
+                emittedNames.push(req.metadata.name)
+                if (emitCalls === 1) {
+                    firstEmitStarted.resolve()
+                    return await new Promise<never>(() => {})
+                }
+                subsequentAcked = true
+                return {
+                    result: 'success',
+                    version: req.expectedVersion + 1,
+                    metadata: req.metadata
+                }
+            }
+
+            const abortController = new AbortController()
+            client.updateMetadata(
+                (meta) => ({ ...meta, name: 'aborted-intent' }),
+                { signal: abortController.signal }
+            )
+
+            await firstEmitStarted.promise
+            abortController.abort()
+            client.updateMetadata((meta) => ({ ...meta, name: 'after-abort' }))
+
+            await vi.advanceTimersByTimeAsync(5_000)
+            await vi.advanceTimersByTimeAsync(1_100)
+            await vi.advanceTimersByTimeAsync(10)
+
+            expect(subsequentAcked).toBe(true)
+            expect(socket.timeoutEmits.filter((entry) => entry.event === 'update-metadata')).toEqual([
+                { event: 'update-metadata', ms: 5_000 },
+                { event: 'update-metadata', ms: 5_000 }
+            ])
+            expect(emittedNames).toEqual(['aborted-intent', 'after-abort'])
+            expect(client.getMetadata()?.name).toBe('after-abort')
+            client.close()
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+})

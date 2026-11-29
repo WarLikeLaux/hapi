@@ -63,11 +63,11 @@ export function UnifiedDiffDisplay(props: { diffContent: string; showToolbar?: b
         })
     }
 
-    const renderLine = (line: string, key: string) => {
-        const isAdd = line.startsWith('+') && !line.startsWith('+++')
-        const isRemove = line.startsWith('-') && !line.startsWith('---')
+    const renderLine = (line: string, key: string, inHunk: boolean) => {
+        const isPathHeader = !inHunk && (line.startsWith('+++ ') || line.startsWith('--- '))
+        const isAdd = line.startsWith('+') && !isPathHeader
+        const isRemove = line.startsWith('-') && !isPathHeader
         const isHunk = line.startsWith('@@')
-        const isPathHeader = line.startsWith('+++') || line.startsWith('---')
         const className = [
             `${shouldWrap ? 'whitespace-pre-wrap break-words' : 'min-w-full w-max whitespace-pre'} px-3 py-0.5 text-xs font-mono`,
             isAdd ? 'bg-[var(--app-diff-added-bg)] text-[var(--app-diff-added-text)]' : '',
@@ -103,6 +103,7 @@ export function UnifiedDiffDisplay(props: { diffContent: string; showToolbar?: b
             ) : null}
             <div className="overflow-x-auto">
                 {sections.map((section, sectionIndex) => {
+                    const firstHunk = section.lines.findIndex((line) => line.startsWith('@@'))
                     const collapsed = collapsedSections.has(sectionIndex)
                     return (
                         <div key={`${sectionIndex}-${section.header ?? 'preamble'}`}>
@@ -120,7 +121,7 @@ export function UnifiedDiffDisplay(props: { diffContent: string; showToolbar?: b
                                 </button>
                             ) : null}
                             {!collapsed
-                                ? section.lines.map((line, lineIndex) => renderLine(line, `${sectionIndex}-${lineIndex}-${line}`))
+                                ? section.lines.map((line, lineIndex) => renderLine(line, `${sectionIndex}-${lineIndex}-${line}`, firstHunk >= 0 && lineIndex > firstHunk))
                                 : null}
                         </div>
                     )

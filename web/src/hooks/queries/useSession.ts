@@ -2,6 +2,7 @@ import { mergeReadState } from '@hapi/protocol'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '@/api/client'
 import type { Session } from '@/types/api'
+import { readSessionWithLiveUpdates } from '@/lib/sessionDetailRead'
 import { queryKeys } from '@/lib/query-keys'
 
 export function isSessionNotFoundError(error: unknown): boolean {
@@ -29,6 +30,7 @@ export function hasPendingSessionRequests(session: Session | null | undefined): 
 export function useSession(api: ApiClient | null, sessionId: string | null): {
     session: Session | null
     isLoading: boolean
+    isFetching: boolean
     error: string | null
     notFound: boolean
     refetch: () => Promise<unknown>
@@ -41,9 +43,11 @@ export function useSession(api: ApiClient | null, sessionId: string | null): {
             if (!api || !sessionId) {
                 throw new Error('Session unavailable')
             }
-            const response = await api.getSession(sessionId, signal)
+            const response = await readSessionWithLiveUpdates(queryClient, sessionId, () => api.getSession(sessionId, signal))
             const current = queryClient.getQueryData<{ session: Session }>(queryKeys.session(sessionId))?.session
             return { ...response, session: { ...response.session,
+                ...(current && current.metadataVersion > response.session.metadataVersion
+                    ? { metadata: current.metadata, metadataVersion: current.metadataVersion } : {}),
                 contentRevision: Math.max(current?.contentRevision ?? 0, response.session.contentRevision ?? 0),
                 readState: mergeReadState(current?.readState, response.session.readState)
             } }
@@ -61,6 +65,10 @@ export function useSession(api: ApiClient | null, sessionId: string | null): {
             hasPendingSessionRequests(query.state.data?.session)
                 ? SESSION_PENDING_REQUESTS_POLL_MS
                 : false,
+        // A cached disconnect can outlive a short reconnect. Verify it on entry,
+        // without refetching every active session or archived transcript.
+        refetchOnMount: query => query.state.data?.session.active === false
+            && query.state.data.session.metadata?.lifecycleState !== 'archived' ? 'always' : true,
         retry: (failureCount, error) => {
             if (isSessionNotFoundError(error) || (error instanceof DOMException && error.name === 'TimeoutError')) {
                 return false
@@ -72,6 +80,7 @@ export function useSession(api: ApiClient | null, sessionId: string | null): {
     return {
         session: query.data?.session ?? null,
         isLoading: query.isLoading,
+        isFetching: query.isFetching,
         error: query.error instanceof Error ? query.error.message : query.error ? 'Failed to load session' : null,
         notFound: isSessionNotFoundError(query.error) && !query.isFetching,
         refetch: query.refetch,

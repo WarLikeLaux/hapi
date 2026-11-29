@@ -68,8 +68,10 @@ matching rows.
 - **Machine** filters can be applied when more than one machine is present.
   The selection is remembered locally in the browser and falls back to All
   when that machine is no longer available.
-- **Active sessions only** hides inactive sessions but keeps the selected
-  session visible.
+- **Active only** uses the active-session preference. The open session,
+  pinned sessions and parked sessions stay accessible.
+- **Working only** and **With drafts only** can be combined. The open session
+  stays visible while you filter.
 - **Session preview limit** controls how many rows are initially visible within
   each project group. Unread sessions, sessions with pending requests, and the
   selected session can remain visible; a project can reveal more rows in
@@ -83,6 +85,9 @@ matching rows.
 - **Session rows.** Hover a row (desktop) to archive it or unpin it directly.
   The row menu also offers rename, global or project pin, and **Open in
   separate window**.
+- **Deleting a session with a job.** Wait for a reporting job to finish. If its heartbeat
+  is stale and you have confirmed the process has ended, the delete dialog lets you
+  remove just that record. Confirm deletion separately afterward.
 - **Status indicators.** The agent icon carries the presence badge. A spinner
   beside the title combines running activity with unread state; an unread
   session at rest shows a dot.

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
-import type { MachineHealthPresentation } from '@/lib/machineHealth'
+import { formatMachineHealthInline, type MachineHealthPresentation } from '@/lib/machineHealth'
 import { MachineHealthTooltipBody } from '@/components/MachineHealthIndicator'
 import { HoverTooltip } from '@/components/HoverTooltip'
 import { CheckIcon } from '@/components/icons'
@@ -128,13 +128,58 @@ export function MachineFilterBar(props: {
     )
 }
 
-function MachineFilterMenuRow(props: {
+// Single-machine counterpart of MachineFilterBar: with nothing to filter,
+// chips would be meaningless, but the machine's health and session count
+// still belong in the sidebar. Renders a compact non-interactive row —
+// health metrics are inline so touch layouts need no hover, and pointer
+// users get the same capacity popup as the filter chips.
+export function MachineSummaryRow(props: { machine: MachineFilterItem }) {
+    const { t } = useTranslation()
+    const tooltipId = useId()
+    const hasHealth = Boolean(props.machine.healthPresentation?.metrics.length)
+
+    const content = (
+        <span
+            className="flex min-w-0 items-center gap-1.5"
+            aria-describedby={hasHealth ? tooltipId : undefined}
+        >
+            <span className="max-w-32 truncate text-[var(--app-fg)]">{props.machine.label}</span>
+            <span className="shrink-0 tabular-nums text-[var(--app-hint)]">({props.machine.sessionCount})</span>
+            {hasHealth ? (
+                <span className="min-w-0 truncate tabular-nums text-[var(--app-hint)]">
+                    {formatMachineHealthInline(props.machine.healthPresentation!, t('machine.health.diskInline'))}
+                </span>
+            ) : null}
+        </span>
+    )
+
+    return (
+        <div className="flex items-center px-2 pb-2 text-xs">
+            {hasHealth ? (
+                // Same popup treatment as the filter chips: hidden below md
+                // (the inline metrics above already cover touch layouts).
+                <HoverTooltip
+                    id={tooltipId}
+                    target={content}
+                    side="bottom"
+                    align="start"
+                    tooltipClassName="pointer-events-auto before:absolute before:inset-x-0 before:-top-1 before:h-1 before:content-[''] px-3 py-2 min-w-[16rem] max-md:hidden"
+                >
+                    <MachineHealthTooltipBody presentation={props.machine.healthPresentation!} />
+                </HoverTooltip>
+            ) : content}
+        </div>
+    )
+}
+
+export function MachineFilterMenuRow(props: {
     label: string
     count: number
     selected: boolean
     healthPresentation: MachineHealthPresentation | null
     onSelect: () => void
 }) {
+    const { t } = useTranslation()
     const hasHealth = props.healthPresentation && props.healthPresentation.metrics.length > 0
     return (
         <button
@@ -154,7 +199,7 @@ function MachineFilterMenuRow(props: {
                 </span>
                 {hasHealth ? (
                     <span className="mt-0.5 block truncate text-xs tabular-nums text-[var(--app-hint)]">
-                        {props.healthPresentation!.metrics.map((metric) => `${metric.shortLabel} ${metric.percent}%`).join(' · ')}
+                        {formatMachineHealthInline(props.healthPresentation!, t('machine.health.diskInline'))}
                     </span>
                 ) : null}
             </span>
@@ -174,14 +219,34 @@ export type MachineFilterMenuAnchor = {
     bottom: number
 }
 
-export function getMachineFilterMenuClampStyle(anchor: MachineFilterMenuAnchor): CSSProperties {
+/** Center around the trigger, then keep the menu inside the viewport. */
+export function getCenteredFilterMenuLeft(
+    anchor: { left: number; width: number },
+    menuWidth: number,
+    viewportWidth: number,
+    margin = MENU_VIEWPORT_MARGIN_PX
+): number {
+    const desiredLeft = anchor.left + anchor.width / 2 - menuWidth / 2
+    const maxLeft = Math.max(margin, viewportWidth - margin - menuWidth)
+    return Math.min(maxLeft, Math.max(margin, desiredLeft)) - anchor.left
+}
+
+export function getMachineFilterMenuClampStyle(
+    anchor: MachineFilterMenuAnchor,
+    options: { widthRem?: number; maxHeightRem?: number | null; horizontal?: 'center' } = {}
+): CSSProperties {
     const spaceOpeningLeft = Math.max(0, anchor.right - MENU_VIEWPORT_MARGIN_PX)
+    const availableHeight = `calc(var(--tg-viewport-stable-height, var(--app-viewport-height, 100dvh)) - ${anchor.bottom + MENU_TOP_GAP_PX}px - ${MENU_VIEWPORT_MARGIN_PX}px - env(safe-area-inset-bottom))`
     return {
         // Wider of: room to the left of the trigger's right edge, or room to the
         // right of the trigger's left edge (so a left-edge More trigger still
         // gets a readable menu when we flip to left-align).
-        maxWidth: `min(16rem, max(calc(${spaceOpeningLeft}px - env(safe-area-inset-left)), calc(100vw - ${anchor.left}px - ${MENU_VIEWPORT_MARGIN_PX}px - env(safe-area-inset-right))))`,
-        maxHeight: `min(20rem, calc(var(--tg-viewport-stable-height, var(--app-viewport-height, 100dvh)) - ${anchor.bottom + MENU_TOP_GAP_PX}px - ${MENU_VIEWPORT_MARGIN_PX}px - env(safe-area-inset-bottom)))`
+        maxWidth: options.horizontal === 'center'
+            ? 'calc(100vw - 16px - env(safe-area-inset-left) - env(safe-area-inset-right))'
+            : `min(${options.widthRem ?? 16}rem, max(calc(${spaceOpeningLeft}px - env(safe-area-inset-left)), calc(100vw - ${anchor.left}px - ${MENU_VIEWPORT_MARGIN_PX}px - env(safe-area-inset-right))))`,
+        maxHeight: options.maxHeightRem === null
+            ? availableHeight
+            : `min(${options.maxHeightRem ?? 20}rem, ${availableHeight})`
     }
 }
 

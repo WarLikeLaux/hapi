@@ -1,5 +1,5 @@
-import { CODEX_PERMISSION_MODES } from '@hapi/protocol/modes';
-import type { CodexPermissionMode } from '@hapi/protocol/types';
+import { Flavors } from '@hapi/protocol/modes';
+import type { PermissionModeOf } from '@hapi/protocol/types';
 import type { ReasoningEffort } from '../appServerTypes';
 import type { CodexPersonality, EnhancedMode } from '../loop';
 import type { SlashCommand } from '@/modules/common/slashCommands';
@@ -31,7 +31,7 @@ export type CodexSlashResolution =
         message: string;
         updates?: {
             collaborationMode?: EnhancedMode['collaborationMode'];
-            permissionMode?: CodexPermissionMode;
+            permissionMode?: PermissionModeOf<typeof Flavors.codex>;
             model?: string | null;
             modelReasoningEffort?: ReasoningEffort | null;
             serviceTier?: string | null;
@@ -45,7 +45,7 @@ export type CodexSlashResolution =
         message?: string;
         updates?: {
             collaborationMode?: EnhancedMode['collaborationMode'];
-            permissionMode?: CodexPermissionMode;
+            permissionMode?: PermissionModeOf<typeof Flavors.codex>;
             model?: string | null;
             modelReasoningEffort?: ReasoningEffort | null;
             serviceTier?: string | null;
@@ -64,7 +64,7 @@ export function resolveCodexSlashCommand(
     text: string,
     state: {
         commands?: readonly SlashCommand[];
-        permissionMode: CodexPermissionMode;
+        permissionMode: PermissionModeOf<typeof Flavors.codex>;
         collaborationMode: EnhancedMode['collaborationMode'];
         model?: string;
         modelReasoningEffort?: ReasoningEffort;
@@ -295,7 +295,7 @@ export function resolveCodexSlashCommand(
         if (!rest) {
             return { kind: 'handled', message: `Codex permission mode: ${state.permissionMode}` };
         }
-        if (!(CODEX_PERMISSION_MODES as readonly string[]).includes(rest)) {
+        if (!Flavors.codex.allowsPermissionMode(rest)) {
             return {
                 kind: 'handled',
                 message: `Unknown Codex permission mode: ${rest}`
@@ -304,7 +304,7 @@ export function resolveCodexSlashCommand(
         return {
             kind: 'handled',
             message: `Codex permission mode set to ${rest}`,
-            updates: { permissionMode: rest as CodexPermissionMode }
+            updates: { permissionMode: rest }
         };
     }
 

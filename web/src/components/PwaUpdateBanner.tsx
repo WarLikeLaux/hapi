@@ -1,11 +1,13 @@
+import { useOnlineStatus } from '@/hooks/useOnlineStatus'
 import { useState } from 'react'
 import { usePwaUpdateContext } from '@/lib/pwa-update-context'
 import { useTranslation } from '@/lib/use-translation'
 import { useVoiceOptional } from '@/lib/voice-context'
 import { resetAppCaches } from '@/lib/appCacheReset'
 
-export function PwaUpdateBanner({ topClassName }: { topClassName?: string } = {}) {
+export function PwaUpdateBanner({ topClassName, inStatusStack = false }: { topClassName?: string; inStatusStack?: boolean } = {}) {
     const { t } = useTranslation()
+    const isOnline = useOnlineStatus()
     const { updating, updateFailed } = usePwaUpdateContext()
     const [resetting, setResetting] = useState(false)
 
@@ -13,14 +15,17 @@ export function PwaUpdateBanner({ topClassName }: { topClassName?: string } = {}
         return null
     }
 
-    const topClass = topClassName ?? 'top-[calc(env(safe-area-inset-top)+0.5rem)]'
+    const topClass = topClassName ?? (isOnline
+        ? 'top-[calc(env(safe-area-inset-top)+0.5rem)]'
+        : 'top-[calc(env(safe-area-inset-top)+2.5rem)]')
+    const placement = inStatusStack ? 'mx-4 mt-2 shrink-0' : `fixed left-4 right-4 z-50 ${topClass}`
 
     return (
         <div
             data-testid="pwa-update-banner"
             role="status"
             aria-live="polite"
-            className={`fixed left-4 right-4 bg-[var(--app-secondary-bg)] border border-[var(--app-border)] rounded-lg p-4 shadow-lg z-50 ${topClass}`}
+            className={`${placement} bg-[var(--app-secondary-bg)] border border-[var(--app-border)] rounded-lg p-4 shadow-lg`}
         >
             <p className="text-sm font-medium text-[var(--app-fg)]">
                 {t(updateFailed ? 'pwa.updateFailed.title' : 'pwa.updating.title')}
@@ -54,9 +59,11 @@ export function PwaUpdateBanner({ topClassName }: { topClassName?: string } = {}
 export function PwaUpdateBannerWithStatusOffset({
     isSyncing,
     isReconnecting,
+    inStatusStack,
 }: {
     isSyncing: boolean
     isReconnecting: boolean
+    inStatusStack?: boolean
 }) {
     const voice = useVoiceOptional()
     const hasTopStatusBanner =
@@ -66,6 +73,7 @@ export function PwaUpdateBannerWithStatusOffset({
 
     return (
         <PwaUpdateBanner
+            inStatusStack={inStatusStack}
             topClassName={hasTopStatusBanner
                 ? 'top-[calc(env(safe-area-inset-top)+3rem)]'
                 : undefined}

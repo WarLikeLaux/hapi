@@ -17,3 +17,11 @@ export function patchFiles(value: unknown): PatchFile[] {
         return [{ path: typeof actualPath === 'string' ? actualPath : path, change }]
     })
 }
+
+export function codexPatchFiles(input: unknown): { path: string; diff: string | null }[] {
+    return patchFiles(isObject(input) ? input.changes : undefined).map(({ path, change }) => {
+        const kind = isObject(change.kind) ? change.kind.type : change.kind ?? change.type
+        const diff = change.unified_diff ?? (kind === 'update' ? change.diff : undefined)
+        return { path, diff: typeof diff === 'string' && diff.trim() ? diff : null }
+    })
+}

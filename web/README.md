@@ -24,6 +24,15 @@ React Mini App / PWA for monitoring and controlling hapi sessions.
 - When opened in a normal browser, you can log in with `CLI_API_TOKEN:<namespace>` (or `CLI_API_TOKEN` for the default namespace).
 - The login screen includes a top-right hub picker; if unset, the app uses the same origin it was loaded from.
 - Live updates come from the hub via SSE.
+- Temporary sign-in connection failures show a reconnecting screen with automatic retry.
+  Each attempt has a 15-second deadline; Retry now cancels a stalled attempt.
+  Browser offline status and HTTP server failures have separate diagnostics. An already
+  authenticated tab keeps its cached chats browsable while reconnecting.
+  Aborted or incomplete authentication responses retain the current sign-in.
+  If live updates remain connected, a failed sign-in refresh gets its own warning
+  rather than reporting a hub outage.
+  Browser users can explicitly sign out of recovery before selecting another hub;
+  the old attempt and pairing-link credential are cleared before hub selection.
 - Session `@` suggestions require conversation content, including untitled conversations. Names and directory labels affect display/search, not eligibility; empty stubs stay excluded. See the [session list behavior guide](../docs/guide/session-list.md) for search and picker rules.
 
 ## Routes
@@ -56,10 +65,11 @@ See `src/router.tsx` for route definitions.
 ### Session list (`src/components/SessionList.tsx`)
 
 - Active/inactive status indicator.
-- Title-side activity/unread indicator: grey spinner while a foreground turn runs with all output read, blue spinner while it runs with unread output, a blue static dot while only background tasks remain, and a theme-foreground dot for unread content when no work is running. Reading clears the unread state without stopping the spinner. Permission/input requests keep their own symbols; the title indicator does not certify a successful turn outcome, and background work is owned by the title rather than duplicated on the agent icon.
+- Title-side activity and unread state use the fork’s existing indicators. Reading clears the unread state, and permission and input requests keep their own symbols.
 - Session title from name, summary, or path.
 - Todo progress display.
 - Pending permission request count.
+- The sidebar adds Working and scratchlist filters alongside Active. These combine with machine and search filters while keeping the fork’s section ordering.
 - Pending-request status and session-row symbols distinguish questions from approvals and locate the correlated card; async questions open the live question panel.
 - Agent name and model display.
 - Metadata and message search with relevance ranking, wildcard matching, and date/machine filters.
@@ -88,6 +98,7 @@ A manual rename protects the title with `metadata.nameLock: 'user'`. Agents can 
 - Per-session scratchlist (`src/components/AssistantChat/ScratchlistPanel.tsx`)
   - Workbench panel for held notes/drafts; **distinct from the queue**.
   - Add/delete/reorder entries; promote to composer (copy) or queue (send).
+  - Persists in the Hub and syncs across clients; `localStorage` is an offline cache and migration source.
   - Entries and attachments saved on the hub and synced across devices.
   - Reordering affects only the current view and resets when entries refresh.
   - Keyboard shortcut: Ctrl/Cmd+Shift+S to focus the add-input.
