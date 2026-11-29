@@ -527,6 +527,7 @@ html:has(.chat-scroll-y) #root {
 }
 
 @media (hover: hover) and (pointer: fine) {
+    .session-list-item:not(.session-list-row > .session-list-item, [aria-current="page"]):hover,
     .session-list-row:hover,
     .session-list-new-button:hover {
         background-color: var(--app-subtle-bg);

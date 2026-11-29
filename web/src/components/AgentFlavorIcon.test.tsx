@@ -34,12 +34,11 @@ describe('AgentFlavorIcon', () => {
         }
     })
 
-    it('renders the Codex mark in blue without a background tile', () => {
+    it('lets the Codex mark inherit its foreground color', () => {
         const { container } = render(<AgentFlavorIcon flavor="codex" />)
         const svg = container.querySelector('svg')
         expect(svg?.getAttribute('fill')).toBe('currentColor')
-        expect(svg?.getAttribute('color')).toBe('#6179F5')
-        expect(svg?.querySelectorAll('path')).toHaveLength(1)
+        expect(svg?.hasAttribute('color')).toBe(false)
     })
 
     it('renders the Pi logo with transparent, theme-aware coloring', () => {
