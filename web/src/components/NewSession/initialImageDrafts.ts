@@ -1,3 +1,4 @@
+import { randomId } from '@/lib/randomId'
 import { AttachmentMetadataSchema } from '@hapi/protocol/schemas'
 import { InitialImageSchema, InitialImagesSchema, MAX_INITIAL_IMAGE_BYTES, type InitialImage } from '@hapi/protocol'
 
@@ -23,7 +24,7 @@ async function openDb(): Promise<IDBDatabase> {
 }
 
 export async function saveInitialImage(file: File): Promise<InitialImageDraft> {
-    const draft = InitialImageDraftSchema.parse({ id: crypto.randomUUID(), filename: file.name || 'clipboard.png', mimeType: file.type, size: file.size })
+    const draft = InitialImageDraftSchema.parse({ id: randomId(), filename: file.name || 'clipboard.png', mimeType: file.type, size: file.size })
     const record: StoredImage = { ...draft, file, createdAt: Date.now() }
     if (typeof indexedDB === 'undefined') memory.set(draft.id, record)
     else {

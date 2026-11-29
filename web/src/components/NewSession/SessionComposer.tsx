@@ -1,3 +1,4 @@
+import { randomId } from '@/lib/randomId'
 import { saveLaunchReceipt } from '@/lib/sessionStorageCache'
 import { useProjectPreferences } from '@/hooks/useProjectPreferences'
 import { useCallback, useEffect, useRef, useState, type ComponentProps } from 'react'
@@ -54,7 +55,7 @@ const launchIllustrations = [{ desktop: gojoLaptop, mobile: gojoLaptopMobile }, 
 
 const control = 'min-h-10 w-full rounded-md border border-[var(--app-border)] bg-[var(--app-bg)] px-3 py-2 text-sm font-normal text-[var(--app-fg)] focus-visible:outline-2 focus-visible:outline-[var(--app-link)] disabled:opacity-50'
 const action = 'min-h-10 rounded-md px-3 py-2 text-sm hover:bg-[var(--app-secondary-bg)] focus-visible:outline-2 focus-visible:outline-[var(--app-link)] disabled:opacity-50'
-function newCard(): Card { return { id: crypto.randomUUID(), prompt: '' } }
+function newCard(): Card { return { id: randomId(), prompt: '' } }
 
 function Editor({ onChange, id, initialDraft, ...props }: Props & {
     id: string; initialDraft?: NewSessionFormDraft; onChange: (id: string, state: SessionEditorState) => void
@@ -89,7 +90,7 @@ export function SessionComposer(props: Props) {
             mode: 'batch', machineId: state.draft.machineId ?? '', directory: state.input.directory,
             prompt: state.draft.initialPrompt ?? '', placement: state.draft.groupId ?? (state.draft.groupCreation ? 'new' : 'none'),
             groupName: state.draft.groupCreation?.name ?? '',
-            groupRequestId: state.draft.groupCreation?.requestId ?? crypto.randomUUID(),
+            groupRequestId: state.draft.groupCreation?.requestId ?? randomId(),
             cards: [{ ...newCard(), draft: { ...state.draft, initialImages: undefined }, initialImages: state.draft.initialImages }, ...(startSingle ? [] : [newCard()])],
         }
         try { sessionStorage.setItem(`hapi:session-composition:${props.groupId ?? 'standalone'}`, serializeComposition(composition)) } catch { /* Launch requires durable request identities later. */ }
@@ -191,7 +192,7 @@ function BatchComposer(props: Props & {
     async function launch(card: Card, retry: boolean) {
         if (activeLaunches.current.has(card.id)) return
         const request = card.launch!
-        const input = retry ? { ...request.input, requestId: crypto.randomUUID() } : request.input
+        const input = retry ? { ...request.input, requestId: randomId() } : request.input
         if (retry) {
             const snapshot = { ...compositionRef.current, cards: compositionRef.current.cards.map(item => item.id === card.id
                 ? { ...item, launch: { ...request, input }, result: { state: 'indeterminate' as const } } : item) }
@@ -251,7 +252,7 @@ function BatchComposer(props: Props & {
                 launch: { machineId: composition.machineId, input: { ...(initialState ?? prepared[card.id]).input,
                     directory: (card.directory ?? composition.directory).trim(), groupId,
                     initialPrompt: card.prompt.trim() ? card.prompt : composition.prompt,
-                    requestId: crypto.randomUUID() } },
+                    requestId: randomId() } },
                 result: { state: 'indeterminate' as const } }))
             // Save every request identity synchronously before the first network dispatch.
             // A response or page can be lost before React has flushed its persistence effect.
@@ -339,7 +340,7 @@ function BatchComposer(props: Props & {
                     <input className={control} value={composition.groupName} maxLength={120} disabled={disabled} placeholder={t('groups.namePlaceholder')}
                         onChange={e => setComposition(c => ({ ...c, groupName: e.target.value,
                             placement: e.target.value.trim() ? 'new' : c.placement === 'new' ? 'none' : c.placement,
-                            groupRequestId: crypto.randomUUID() }))} /></label>
+                            groupRequestId: randomId() }))} /></label>
                 <p className="text-xs text-[var(--app-hint)]">{t('batch.groupHint')}</p>
             </div>
             {props.machines.length > 1 ? <MachineSelector machines={props.machines} machineId={composition.machineId} isLoading={props.isLoading}
@@ -406,7 +407,7 @@ function BatchComposer(props: Props & {
                                     <span className="hidden sm:inline">{t(card.directory === undefined ? 'batch.otherProject' : 'batch.useCommonProject')}</span>
                                 </Button>
                                 <Button variant="outline" size="sm" className="h-9 w-9 gap-1.5 px-0 text-xs font-normal sm:w-auto sm:px-3" title={t('batch.duplicate')} disabled={disabled || !state} aria-label={`${t('batch.duplicate')} ${index + 1}`} onClick={() => {
-                                    const copy = { ...card, id: crypto.randomUUID(), draft: state?.draft }
+                                    const copy = { ...card, id: randomId(), draft: state?.draft }
                                     setComposition(c => ({ ...c, cards: [...c.cards, copy] })); setExpanded(copy.id)
                                 }}><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><rect x="8" y="8" width="13" height="13" rx="2" /><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" /></svg><span className="hidden sm:inline">{t('batch.duplicate')}</span></Button>
                                 {composition.cards.length > 1 ? <button className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--app-hint)] hover:bg-[var(--app-secondary-bg)] focus-visible:outline-2 focus-visible:outline-[var(--app-link)] disabled:opacity-50" disabled={disabled} title={t('batch.remove')} aria-label={`${t('batch.remove')} ${index + 1}`} onClick={() => setRemovingCardId(card.id)}>
@@ -455,7 +456,7 @@ function BatchComposer(props: Props & {
         </div> : null}
         <div className="sticky bottom-0 pr-[10px] lg:pr-3 flex flex-wrap items-center justify-end gap-2 border-t border-[var(--app-border)] bg-[var(--app-bg)] px-3 pt-3 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
             {started ? <><button className={action} disabled={Object.values(busy).some(Boolean)} onClick={() => {
-                setComposition(c => ({ ...c, cards: [newCard()], groupRequestId: crypto.randomUUID() }))
+                setComposition(c => ({ ...c, cards: [newCard()], groupRequestId: randomId() }))
                 setExpanded('')
             }}>{t('batch.prepareMore')}</button><p className="text-sm">{t('batch.results', { success: successCount, total: composition.cards.length })}</p>
                 {failureCount ? <button className={`${action} border border-[var(--app-border)]`} disabled={Object.values(busy).some(Boolean)} onClick={() => void Promise.allSettled(composition.cards.filter(card => card.result?.state === 'failed').map(card => launch(card, true)))}>{t('batch.retryFailed', { count: failureCount })}</button> : null}</>

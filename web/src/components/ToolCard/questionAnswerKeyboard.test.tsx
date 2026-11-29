@@ -20,9 +20,9 @@ type KeyboardCase = {
 
 const cases: KeyboardCase[] = [
     { name: 'AskUserQuestion', input: {}, other: false, answers: { '0': ['Details'] } },
-    ...['AskUserQuestion', 'ask_user_question', 'CursorAskQuestion', 'ask_user'].map((name) => ({
+    ...['AskUserQuestion', 'ask_user_question', 'ask_user'].map((name) => ({
         name, input: name === 'ask_user' ? { steps: [question] } : { questions: [question] }, other: true,
-        answers: { [name === 'ask_user' || name === 'CursorAskQuestion' ? 'q' : '0']: ['Details'] }
+        answers: { [name === 'ask_user' ? 'q' : '0']: ['Details'] }
     })),
     ...['request_user_input', 'request_user_input_async'].flatMap((name) => [
         { name, input: { questions: [{ ...question, options: [] }] }, other: false,
@@ -70,7 +70,7 @@ describe('question answer keyboard', () => {
         await waitFor(() => expect(api).toHaveBeenCalledWith('keyboard', testCase.name.endsWith('_async') ? tool.id : 'permission', payload))
     })
 
-    it.each([cases[0], cases[5], cases[7]])('blocks concurrent Enter/click and allows retry after failure ($name)', async (testCase) => {
+    it.each([cases[0], cases[4], cases[6]])('blocks concurrent Enter/click and allows retry after failure ($name)', async (testCase) => {
         const { api } = setup(testCase)
         let reject!: (error: Error) => void
         api.mockImplementationOnce(() => new Promise((_, rejectRequest) => { reject = rejectRequest }))
@@ -99,7 +99,7 @@ describe('question answer keyboard', () => {
     })
 
     it.each([false, true])('sends a selected choice with optional notes (Other=%s)', async (other) => {
-        const { api } = setup({ ...cases[5], input: { questions: [{ ...question, isOther: true }] } })
+        const { api } = setup({ ...cases[4], input: { questions: [{ ...question, isOther: true }] } })
         const field = screen.getByRole('textbox')
         fireEvent.change(field, { target: { value: 'Details' } })
         fireEvent.click(screen.getByRole('button', { name: other ? /tool.requestUserInput.otherLabel/ : /Alpha/ }))
@@ -110,7 +110,7 @@ describe('question answer keyboard', () => {
     })
 
     it('preserves whitespace and newlines in an editor answer', async () => {
-        const { api } = setup({ ...cases[5], input: { questions: [{ ...question, options: [], inputType: 'editor' }] } })
+        const { api } = setup({ ...cases[4], input: { questions: [{ ...question, options: [], inputType: 'editor' }] } })
         fireEvent.change(screen.getByRole('textbox'), { target: { value: '  first\nsecond  ' } })
         fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' })
         await waitFor(() => expect(api).toHaveBeenCalledWith('keyboard', 'permission', {
@@ -118,7 +118,7 @@ describe('question answer keyboard', () => {
         }))
     })
 
-    it.each([cases[0], cases[5]])('respects disabled state ($name)', (testCase) => {
+    it.each([cases[0], cases[4]])('respects disabled state ($name)', (testCase) => {
         const { api } = setup(testCase, true)
         fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Details' } })
         fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' })

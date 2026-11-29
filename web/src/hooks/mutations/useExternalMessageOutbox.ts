@@ -1,3 +1,4 @@
+import { randomId } from '@/lib/randomId'
 import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
 import type { KlipyGif } from '@hapi/protocol/klipy'
@@ -137,7 +138,7 @@ export function useExternalMessageOutbox(
 
     const send = (payload: SendPayload): boolean => {
         if (!api) return false
-        const input = { ...payload, conversationId, clientId: crypto.randomUUID() }
+        const input = { ...payload, conversationId, clientId: randomId() }
         pendingIds.current.add(input.clientId)
         mutation.mutate(input)
         return true

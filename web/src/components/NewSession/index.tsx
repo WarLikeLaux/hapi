@@ -1,3 +1,4 @@
+import { randomId } from '@/lib/randomId'
 import { CursorImportActions } from './CursorImportActions'
 import { CursorSessionImportDialog } from '@/components/CursorSessionImportDialog'
 import { useLocalSessionImport } from '@/hooks/useLocalSessionImport'
@@ -1889,7 +1890,7 @@ export function NewSession(props: {
             groupId: props.groupId,
             groupCreation: createGroup ? {
                 name: groupName.trim(),
-                requestId: groupRequestRef.current?.name === groupName.trim() ? groupRequestRef.current.requestId : crypto.randomUUID(),
+                requestId: groupRequestRef.current?.name === groupName.trim() ? groupRequestRef.current.requestId : randomId(),
             } : undefined,
             agent,
             model: agent === 'agy'
@@ -2105,7 +2106,7 @@ export function NewSession(props: {
             if (!targetGroupId && createGroup) {
                 const name = groupName.trim()
                 if (!name || name.length > 120) { setError(t('groups.invalidName')); return }
-                if (groupRequestRef.current?.name !== name) groupRequestRef.current = { name, requestId: crypto.randomUUID() }
+                if (groupRequestRef.current?.name !== name) groupRequestRef.current = { name, requestId: randomId() }
                 const { group } = await props.api.createGroup(name, groupRequestRef.current.requestId)
                 setCreatedGroup(group)
                 targetGroupId = group.id
@@ -2361,7 +2362,7 @@ export function NewSession(props: {
         state.draft.groupId = props.groupId ?? createdGroup?.id
         if (!state.draft.groupId && createGroup) {
             const name = groupName.trim()
-            if (groupRequestRef.current?.name !== name) groupRequestRef.current = { name, requestId: crypto.randomUUID() }
+            if (groupRequestRef.current?.name !== name) groupRequestRef.current = { name, requestId: randomId() }
             state.draft.groupCreation = groupRequestRef.current
         }
         return state
