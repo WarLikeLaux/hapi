@@ -86,7 +86,7 @@ export function AgentFlavorIcon({ flavor, className, avatar = false }: {
                 aria-hidden="true"
                 className={`inline-flex items-center justify-center leading-none ${sizeClass}`}
             >
-                <Logo size="100%" color={normalized === 'codex' ? '#6179F5' : undefined} />
+                <Logo size="100%" />
             </span>
         )
     }
