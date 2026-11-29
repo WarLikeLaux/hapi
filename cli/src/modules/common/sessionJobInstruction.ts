@@ -9,7 +9,7 @@
 
 /** Always-on pointer. The full gate lives in `SESSION_JOB_GATE` (tool description and `hapi job --help`). */
 export const SESSION_JOB_INSTRUCTION =
-    'Session jobs (`hapi job run`): default is NOT to use them; only for a process that must outlive your turn, never tests or builds. See `hapi job --help`.'
+    '`hapi job run` defaults off. Attach only processes that must outlive the turn, never tests or builds. See `hapi job --help`.'
 
 /** Append instruction to an existing prompt block (blank line separator). */
 export function withSessionJobInstruction(base: string): string {

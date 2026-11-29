@@ -93,22 +93,6 @@ function extractViewedImagePath(value: unknown): string | null {
     }
 }
 
-function extractChanges(value: unknown): Record<string, unknown> | null {
-    if (Array.isArray(value)) {
-        const changes: Record<string, unknown> = {};
-        for (const entry of value) {
-            const entryRecord = asRecord(entry);
-            if (!entryRecord) continue;
-            const path = asString(entryRecord.path ?? entryRecord.file ?? entryRecord.filePath ?? entryRecord.file_path);
-            if (path) {
-                changes[path] = entryRecord;
-            }
-        }
-        return Object.keys(changes).length > 0 ? changes : null;
-    }
-    return asRecord(value);
-}
-
 function extractTextFromContent(value: unknown): string | null {
     if (typeof value === 'string' && value.length > 0) {
         return value;
@@ -1235,7 +1219,9 @@ export class AppServerEventConverter {
 
                 if (method === 'item/completed') {
                     const meta = this.fileChangeMeta.get(itemId) ?? {};
-                    const changes = extractChanges(item.changes ?? item.change ?? item.diff);
+                    const payload = item.changes ?? item.change ?? item.diff;
+                    // Keep the start payload when completion has no file entries.
+                    const changes = Array.isArray(payload) ? (payload.length ? payload : null) : asRecord(payload);
                     const stdout = asString(item.stdout ?? item.output);
                     const stderr = asString(item.stderr);
                     const success = asBoolean(item.success ?? item.ok ?? item.applied ?? item.status === 'completed');

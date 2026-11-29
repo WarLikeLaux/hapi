@@ -1,10 +1,6 @@
 import { trimIdent } from '@/utils/trimIdent';
-import {
-    DISPLAY_IMAGE_PROMPT_HAPI_MCP,
-    DISPLAY_MEDIA_PROMPT_HAPI_MCP,
-    DISPLAY_VIDEO_PROMPT_HAPI_MCP,
-} from './displayImagePrompt';
-import { buildSessionTitleMcpInstructions } from './sessionTitlePrompt';
+import { buildDisplayMediaInstruction } from './displayImagePrompt';
+import { buildTitleInstruction } from './titleInstruction';
 
 /** Shell fallback for `hapi doctor inline-media` only — not injected into agent prompts. */
 export const INLINE_MEDIA_SHELL_FALLBACK = trimIdent(`
@@ -19,13 +15,7 @@ export const INLINE_MEDIA_SHELL_FALLBACK = trimIdent(`
  * hapi-instructions.md. Cursor uses native MCP overlay + tool descriptions instead
  * (no user-turn prepend — that path was prompt-taint).
  */
-export const HAPI_MCP_TITLE_INSTRUCTION = trimIdent(`
-    ${buildSessionTitleMcpInstructions('hapi_change_title')}
-`);
-
 export const HAPI_MCP_BRIDGE_PROMPT = trimIdent(`
-    ${HAPI_MCP_TITLE_INSTRUCTION}
-    ${DISPLAY_IMAGE_PROMPT_HAPI_MCP}
-    ${DISPLAY_VIDEO_PROMPT_HAPI_MCP}
-    ${DISPLAY_MEDIA_PROMPT_HAPI_MCP}
+    ${buildTitleInstruction('hapi_change_title')}
+    ${buildDisplayMediaInstruction('hapi_')}
 `);

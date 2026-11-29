@@ -1,20 +1,18 @@
-import { DISPLAY_IMAGE_PROMPT_CLAUDE, DISPLAY_MEDIA_PROMPT_CLAUDE, DISPLAY_VIDEO_PROMPT_CLAUDE } from "@/modules/common/displayImagePrompt";
+import { buildDisplayMediaInstruction } from "@/modules/common/displayImagePrompt";
 import { trimIdent } from "@/utils/trimIdent";
 import { buildSessionCitationSteerInstruction, SESSION_CITATION_DISABLED_STEER } from "@hapi/protocol/sessionCitation";
 import { isPeerToolsDisabled } from "@/modules/common/peerTools";
 import { shouldIncludeCoAuthoredBy } from "./claudeSettings";
 import { withSessionJobInstruction } from "@/modules/common/sessionJobInstruction";
 import { withSessionSummaryInstruction } from "@/modules/common/sessionSummaryInstruction";
-import { buildSessionTitleMcpInstructions } from '@/modules/common/sessionTitlePrompt';
+import { buildTitleInstruction } from '@/modules/common/titleInstruction';
 
 /**
  * Base system prompt shared across all configurations
  */
 const BASE_SYSTEM_PROMPT = (() => trimIdent(`
-    ${buildSessionTitleMcpInstructions('mcp__hapi__change_title')}
-    ${DISPLAY_IMAGE_PROMPT_CLAUDE}
-    ${DISPLAY_VIDEO_PROMPT_CLAUDE}
-    ${DISPLAY_MEDIA_PROMPT_CLAUDE}
+    ${buildTitleInstruction('mcp__hapi__change_title')}
+    ${buildDisplayMediaInstruction('mcp__hapi__')}
     ${isPeerToolsDisabled() ? SESSION_CITATION_DISABLED_STEER : buildSessionCitationSteerInstruction({
         inspectTool: 'mcp__hapi__inspect_peer',
     })}

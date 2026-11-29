@@ -7,5 +7,5 @@ export const CHANGE_TITLE_TOOL_DESCRIPTION =
 
 /** Always-on pointer: agents that list MCP tools by name only need a reason to call this one. */
 export function buildTitleInstruction(tool: string): string {
-    return `Set the chat title once with ${tool} when the task is clear; rename only if the goal changes substantially.`
+    return `Use ${tool} for a concise Russian title when the goal is new. Preserve user-set and pinned titles.`
 }

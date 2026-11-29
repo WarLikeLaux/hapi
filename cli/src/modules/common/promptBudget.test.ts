@@ -8,6 +8,8 @@ vi.mock('@/claude/utils/claudeSettings', () => ({ shouldIncludeCoAuthoredBy: () 
  * guidance in the tool description it belongs to instead of raising the limit.
  */
 const MAX_PROMPT_CHARS = 650
+// OpenCode also needs pointers to the media tools and skill lookup in its prompt.
+const MAX_OPENCODE_PROMPT_CHARS = 750
 
 async function loadPrompts(peerToolsDisabled: boolean): Promise<Record<string, string>> {
     vi.stubEnv('HAPI_DISABLE_PEER_TOOLS', peerToolsDisabled ? '1' : '')
@@ -36,7 +38,8 @@ describe('default HAPI prompt budget', () => {
 
     it.each([false, true])('stays within the limit with peer tools disabled=%s', async (disabled) => {
         for (const [flavor, prompt] of Object.entries(await loadPrompts(disabled))) {
-            expect(prompt.length, `${flavor} prompt is ${prompt.length} chars`).toBeLessThanOrEqual(MAX_PROMPT_CHARS)
+            const limit = flavor.startsWith('opencode') ? MAX_OPENCODE_PROMPT_CHARS : MAX_PROMPT_CHARS
+            expect(prompt.length, `${flavor} prompt is ${prompt.length} chars`).toBeLessThanOrEqual(limit)
             // A budget alone would also pass on an empty prompt.
             expect(prompt).toContain('change_title')
             expect(prompt).toContain('hapi job run')

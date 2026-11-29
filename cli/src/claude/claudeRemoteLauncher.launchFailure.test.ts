@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { RPC_METHODS } from '@hapi/protocol/rpcMethods';
 import { MessageQueue2 } from '@/utils/MessageQueue2';
 import { Session } from './session';
+import type { claudeRemote } from './claudeRemote';
 import { claudeBatchModeHash, type EnhancedMode } from './loop';
 
 // claudeRemote() wraps the actual Claude Agent SDK subprocess spawn (the
@@ -151,12 +152,12 @@ describe('claudeRemoteLauncher launch-failure recovery', () => {
         let callCount = 0;
         let queueSizeOnSecondAttempt: number | undefined;
 
-        claudeRemoteMock.mockImplementation(async (opts: any) => {
+        claudeRemoteMock.mockImplementation(async (opts: Parameters<typeof claudeRemote>[0]) => {
             callCount += 1;
             if (callCount === 1) {
                 const msg = await opts.nextMessage();
                 expect(msg?.message).toBe('/compact');
-                opts.onCompactResultAccepted();
+                opts.onResultAccepted?.();
                 throw new Error('stream failed after compact result');
             }
 
