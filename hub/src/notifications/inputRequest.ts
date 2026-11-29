@@ -61,7 +61,7 @@ export function formatInputRequestPreview(args: unknown, limit: number = BODY_LI
         : []
     const questions = candidates.flatMap((question) => {
         if (!isObject(question)) return []
-        const text = oneLine(question.question) || oneLine(question.header)
+        const text = oneLine(question.question) || oneLine(question.prompt) || oneLine(question.header)
         return text ? [text] : []
     })
     const remaining = questions.length - 1

@@ -700,7 +700,8 @@ describe('SyncEngine.clearOpenCodeSession', () => {
                 // forkSession / reservedSessionId — clear uses reopen existingSessionId
                 undefined,
                 undefined,
-                // resumeSessionAt — Claude-only history flag (drops guard not emitted)
+                // freshGeneration / resumeSessionAt — Claude fork and history options
+                undefined,
                 undefined
             )
             expect(engine.getSessionByNamespace(replacementSessionId, 'default')?.metadata).toMatchObject({

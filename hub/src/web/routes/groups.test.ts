@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import type { SessionGroup, SessionGroupLifecycleResult, SyncEvent } from '@hapi/protocol'
 import { Store } from '../../store'
 import { SyncEngine } from '../../sync/syncEngine'
+import type { RpcGateway } from '../../sync/rpcGateway'
 import { RpcRegistry } from '../../socket/rpcRegistry'
 import type { WebAppEnv } from '../middleware/auth'
 import { createGroupsRoutes } from './groups'
@@ -321,10 +322,11 @@ describe('user-owned groups through hub API', () => {
             const group = await f.create('HAPI')
             const machine = f.engine.getOrCreateMachine('runner', { host: 'test', platform: 'linux', happyCliVersion: 'test', capabilities: [MACHINE_CAPABILITIES.AgentAvailability] }, null, 'team')
             let calls = 0
-            const rpc = (f.engine as unknown as { rpcGateway: { spawnSession: (...args: unknown[]) => Promise<unknown> } }).rpcGateway
+            const rpc = (f.engine as unknown as { rpcGateway: Pick<RpcGateway, 'spawnSession'> }).rpcGateway
             rpc.spawnSession = async (...args) => {
                 calls++
-                const sessionId = args.at(-1) as string
+                const sessionId = args[17] // reservedSessionId
+                if (!sessionId) throw new Error('Runner did not receive the reserved session id')
                 // The agent may call MCP before the runner returns the spawn receipt.
                 expect(f.store.groups.forSession('team', sessionId)?.id).toBe(group.id)
                 return { type: 'success', sessionId }
@@ -334,7 +336,10 @@ describe('user-owned groups through hub API', () => {
             expect(calls).toBe(0)
             const result = await spawn(group.id)
             expect(result.status).toBe(200)
-            expect(f.store.groups.forSession('team', (await result.json() as { sessionId: string }).sessionId)?.id).toBe(group.id)
+            const receipt = await result.json() as Awaited<ReturnType<RpcGateway['spawnSession']>>
+            if (receipt.type !== 'success') throw new Error(receipt.message)
+            expect(typeof receipt.sessionId).toBe('string')
+            expect(f.store.groups.forSession('team', receipt.sessionId)?.id).toBe(group.id)
             expect(calls).toBe(1)
         } finally { f.close() }
     })

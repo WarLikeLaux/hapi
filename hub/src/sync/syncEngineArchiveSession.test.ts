@@ -135,7 +135,7 @@ describe('SyncEngine.archiveSession runner reaping (#1910)', () => {
     })
 
     it('keeps a hub archive deletable after a late thinking heartbeat, and accepts an explicit reopen', async () => {
-        setKillSessionMissingTarget()
+        setKillSessionOk()
         for (const reopen of [false, true]) {
             const id = insertActiveSession(`late-alive-${reopen}`, undefined, undefined, { startedBy: 'terminal' })
             await engine.archiveSession(id)

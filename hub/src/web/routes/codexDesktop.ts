@@ -1016,6 +1016,7 @@ function buildImportedSessionMetadata(
             : existingMetadata?.summary,
         flavor: 'codex',
         codexSessionId: currentCodexSessionId,
+        codexImportedAt: typeof existingMetadata?.codexImportedAt === 'number' ? existingMetadata.codexImportedAt : now,
         codexSourceSessionId: typeof existingMetadata?.codexSourceSessionId === 'string'
             ? existingMetadata.codexSourceSessionId
             : data.id,
