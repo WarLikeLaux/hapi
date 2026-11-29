@@ -81,7 +81,8 @@ const SIMPLE_RESUME_TOKENS = [
     'minimaxSessionId',
     'copilotSessionId',
     'piSessionId',
-    'dshSessionId'
+    'dshSessionId',
+    'agySessionId'
 ] as const
 
 // User-owned lifecycle intent must survive sparse CLI metadata writes. Writers
@@ -106,8 +107,9 @@ function carryForwardIfMissing(
         // Explicit-clear sentinel: `null` in next means "drop this field".
         // Strip it from the merged output so the persisted blob stays
         // schema-clean (MetadataSchema fields are `string().optional()`
-        // — string|undefined, not nullable).
-        if (next[field] === null) {
+        // — string|undefined, not nullable). Codex import timestamps use a
+        // persistent null to record an import that has already been opened.
+        if (next[field] === null && field !== 'codexImportedAt') {
             if (result === null) {
                 result = { ...next }
             }

@@ -105,6 +105,7 @@ for request/response shapes and error semantics, and `src/web/routes/` for all e
 ### Sessions (`src/web/routes/sessions.ts`)
 
 - `GET /api/sessions` - List all sessions. The default order is global-pinned, project-pinned, then `lastUserMessageAt ?? createdAt` descending (creation time and ID break ties); `?order=updatedAt` requests pure recency. Each summary includes `hasConversationContent`, derived from stored conversation messages (not titles or lifecycle events); full session SSE updates carry changes to this flag. See the [client contract](../docs/api/client-contract/rest.md) for the wire-level ordering rules.
+- `GET /api/sessions/scratchlist-status` - List session IDs with scratchlist entries in the caller namespace.
 - `GET /api/sessions/:id` - Get session details.
 - `PUT /api/sessions/:id/read-state` - Share read receipts and manual unread choices across Web/PWA devices in the same namespace; see the [read-state contract](../docs/api/client-contract/read-state.md).
 - `POST /api/sessions/:id/abort` - Abort session.

@@ -33,6 +33,7 @@ import { useToast } from '@/lib/toast-context'
 import { queryKeys } from '@/lib/query-keys'
 import { markCodexSessionsImported } from '@/lib/codexImportedSessions'
 import { useFeatures } from '@/hooks/queries/useFeatures'
+import { useSessionInputTranslation } from '@/hooks/useSessionInputTranslation'
 import {
     DEFAULT_PR_CHIP_DISPLAY,
     getPrimaryGithubPrRef,
@@ -403,7 +404,19 @@ export function SessionHeader(props: {
             })
         }
     }
-
+    const inputTranslation = useSessionInputTranslation(api, session)
+    const handleToggleTranslateInput = async () => {
+        try {
+            await inputTranslation.toggle()
+        } catch (error) {
+            addToast({
+                title: t('dialog.error.default'),
+                body: error instanceof Error ? error.message : t('dialog.error.default'),
+                sessionId: session.id,
+                url: `/sessions/${session.id}`
+            })
+        }
+    }
     // tiann/hapi#893: surface the scratchlist entry count in the
     // delete-confirm copy so the operator knows what cascades when they
     // confirm. Read-only hook reuses the cache filled by SessionChat -
@@ -766,7 +779,9 @@ export function SessionHeader(props: {
                 onRename={() => setRenameOpen(true)}
                 onLinkPr={githubPrAwarenessEnabled ? () => setLinkPrOpen(true) : undefined}
                 linkedPr={linkedPr}
-                onMarkUnread={() => markSessionUnread(session.id, session.readState)}
+                readTarget={session}
+                onToggleTranslateInput={inputTranslation.visible ? () => void handleToggleTranslateInput() : undefined}
+                translateInputEnabled={inputTranslation.enabled}
                 onSetPinMode={api ? (mode) => void handleSetPinMode(mode) : undefined}
                 onExport={() => setExportOpen(true)}
                 onSyncCodex={api && codexSessionId && !session.active ? handleSyncCodex : undefined}
@@ -870,6 +885,7 @@ export function SessionHeader(props: {
             />
 
             <DeleteSessionDialog
+                api={api}
                 isOpen={deleteOpen}
                 sessionId={session.id}
                 onClose={() => setDeleteOpen(false)}

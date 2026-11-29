@@ -253,8 +253,11 @@ describe('startHappyServer skill_lookup', () => {
             const mcp = await connect(false)
             const tools = await mcp.listTools()
             const tool = tools.tools.find((entry) => entry.name === 'ping_peer')
-            expect(tool?.inputSchema.properties?.deliveryMode).toMatchObject({ enum: ['auto', 'queue', 'steer'] })
-            expect(tool?.description).toContain('auto (default)')
+            expect(tool?.inputSchema.properties?.deliveryMode).toMatchObject({
+                enum: ['auto', 'queue', 'steer'],
+                description: expect.stringContaining('auto (default)')
+            })
+            expect(tool?.description).not.toContain('auto (default)')
             const result = await mcp.callTool({
                 name: 'ping_peer',
                 arguments: { sessionIdPrefix: 'peer-id', message: 'hello', ...(deliveryMode ? { deliveryMode } : {}) }
@@ -1211,7 +1214,7 @@ describe('startHappyServer peer tools kill switch', () => {
         mockFetchGithubPrAwarenessEnabled.mockResolvedValue(true)
         const { toolNames } = await startServer()
         expect(toolNames).toEqual(['change_title', 'link_pr', 'display_image', 'display_video', 'display_media',
-            'session_job', 'get_usage', 'close_session'])
+            'session_job', 'session_waiting', 'get_usage', 'close_session'])
         const tools = await client!.listTools()
         const names = tools.tools.map((tool) => tool.name)
         expect(names).not.toContain('list_peers')

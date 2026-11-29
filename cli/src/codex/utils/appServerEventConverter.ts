@@ -1217,10 +1217,11 @@ export class AppServerEventConverter {
                 const startedAtMs = asNumber(item.startedAtMs ?? item.started_at_ms);
                 const completedAtMs = asNumber(item.completedAtMs ?? item.completed_at_ms);
                 if (method === 'item/started') {
-                    const changes = extractChanges(item.changes ?? item.change ?? item.diff);
+                    const changes = item.changes ?? item.change ?? item.diff;
                     const autoApproved = asBoolean(item.autoApproved ?? item.auto_approved);
                     const meta: Record<string, unknown> = {};
-                    if (changes) meta.changes = changes;
+                    // Preserve ordered V2 entries (including repeated paths) and legacy path maps.
+                    if (changes && typeof changes === 'object') meta.changes = changes;
                     if (autoApproved !== null) meta.auto_approved = autoApproved;
                     if (startedAtMs !== null) meta.started_at_ms = startedAtMs;
                     this.fileChangeMeta.set(itemId, meta);

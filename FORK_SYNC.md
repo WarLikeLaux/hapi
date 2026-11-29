@@ -23,11 +23,14 @@ Upstream changes must preserve these user-visible extensions and their tests:
 - Session lifecycle additions remain intact: stop/reopen/restart, Codex sync time preservation, and project-level session cleanup.
 - Mobile composer behavior and session-aware Telegram notification suppression remain intact.
 - Assistant responses keep intermediate reasoning/tool events behind one `Show work` affordance, while title and compaction lifecycle events remain associated with the surrounding response.
+- Keep the external Codex runtime bridge and macOS automatic Codex Desktop synchronization excluded. Preserve the fork’s shared Codex runtime and its terminal attachment through `hapi resume`.
 - This fork ships the Web/PWA client only. The upstream `ios/**` and `android/**` trees, their GitHub Actions workflows, store-release automation, and local native-app guide are intentionally absent and must be removed again during every upstream synchronization if upstream reintroduces them.
 
 ## Security and data boundaries
 
 - Preserve HAPI namespace isolation, authentication checks, safe link handling, and versioned state-update invariants.
+- Keep upstream Claude fork and rewind behavior, including recovery from a persisted CLI rewind marker. Preserve the Hub's request checks and the stored cutoff that protects messages queued after the rewind began.
+- Prompt translation requires dedicated `HAPI_TRANSLATION_PROVIDER_*` credentials. A configured title provider alone must never enable prompt translation.
 - Hub title-provider requests remain on demand. Do not enable upstream's automatic first-turn title fallback through existing provider credentials; separate-model title ownership requires a separate product decision. Keep agent-generated titles, protected user/agent names and manual title generation.
 - Without explicit runner workspace roots, directory browsing must remain limited to the runner user's home directory; manual spawning may retain its legacy behavior. Configured roots constrain both browsing and spawning.
 - Archived workspace reads use the browsing boundary, including symlink resolution and bounded regular-file reads. Optional OpenCode REST discovery must prove that the identified serve process owns the selected listener; never send its credential to a whole-host port-scan fallback.

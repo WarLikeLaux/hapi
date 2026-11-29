@@ -1,3 +1,5 @@
+import { useScratchlistSessionIds } from '@/hooks/queries/useScratchlistSessionIds'
+import { safeCopyToClipboard } from '@/lib/clipboard'
 import { useProjectPreferences } from '@/hooks/useProjectPreferences'
 import { SessionItemActions } from '@/components/SessionItemActions'
 import { SESSION_LIST_ITEM_CLASS } from '@/components/SessionRowLayout'
@@ -578,12 +580,16 @@ function CopyPathButton({ path, className }: { path: string; className?: string 
     const [copied, setCopied] = useState(false)
     const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
 
-    const handleClick = (e: React.MouseEvent) => {
-        e.stopPropagation()
-        navigator.clipboard.writeText(path)
-        setCopied(true)
-        clearTimeout(timerRef.current)
-        timerRef.current = setTimeout(() => setCopied(false), 1500)
+    const handleClick = async (event: React.MouseEvent) => {
+        event.stopPropagation()
+        try {
+            await safeCopyToClipboard(path)
+            setCopied(true)
+            clearTimeout(timerRef.current)
+            timerRef.current = setTimeout(() => setCopied(false), 1500)
+        } catch {
+            setCopied(false)
+        }
     }
 
     useEffect(() => () => clearTimeout(timerRef.current), [])
@@ -1443,7 +1449,10 @@ export function SessionList(props: {
     } = props
     const { sessionPreviewLimit } = useSessionPreviewLimit()
     const { sessionListStatusMode } = useSessionListStatusMode()
-    const { showActiveSessionsOnly } = useShowActiveSessionsOnly()
+    const { showActiveSessionsOnly, setShowActiveSessionsOnly } = useShowActiveSessionsOnly()
+    const [workingOnly, setWorkingOnly] = useState(false)
+    const [draftsOnly, setDraftsOnly] = useState(false)
+    const draftFilter = useScratchlistSessionIds(api, draftsOnly)
     const lastSeenVersion = useSessionLastSeenVersion()
     // (The fork removed the header "unread only" filter; unread state still
     // drives dots and mark-all-read below.)
@@ -1608,11 +1617,17 @@ export function SessionList(props: {
 
     const contextFilteredSessions = sidebarSessions
 
+    const statusFilteredSessions = useMemo(() => {
+        if (!workingOnly && !draftsOnly) return contextFilteredSessions
+        return contextFilteredSessions.filter((session) => session.id === selectedSessionId
+            || ((!workingOnly || isWorkingSession(session))
+                && (!draftsOnly || draftFilter.sessionIds.has(session.id))))
+    }, [contextFilteredSessions, selectedSessionId, workingOnly, draftsOnly, draftFilter.sessionIds])
     const allSessions = useMemo(
         () => showActiveSessionsOnly
-            ? filterActiveSessionsOnly(contextFilteredSessions, selectedSessionId)
-            : contextFilteredSessions,
-        [contextFilteredSessions, selectedSessionId, showActiveSessionsOnly]
+            ? filterActiveSessionsOnly(statusFilteredSessions, selectedSessionId)
+            : statusFilteredSessions,
+        [statusFilteredSessions, selectedSessionId, showActiveSessionsOnly]
     )
     const unreadSessionCount = useMemo(
         () => getUnreadSessionCount(readableSessions),
@@ -1666,9 +1681,9 @@ export function SessionList(props: {
     )
     const projectTimeScopedSessions = useMemo(
         () => timeRange === null
-            ? contextFilteredSessions
-            : contextFilteredSessions.filter(session => sessionMatchesTimeRange(session, timeRange)),
-        [contextFilteredSessions, timeRange?.start, timeRange?.end] // eslint-disable-line react-hooks/exhaustive-deps
+            ? statusFilteredSessions
+            : statusFilteredSessions.filter(session => sessionMatchesTimeRange(session, timeRange)),
+        [statusFilteredSessions, timeRange?.start, timeRange?.end] // eslint-disable-line react-hooks/exhaustive-deps
     )
     const searchScoreIndex = useMemo(
         () => hasTextQuery && !excluding
@@ -1746,7 +1761,7 @@ export function SessionList(props: {
                 : projectTimeScopedSessions.filter(session => !excluding || !sessionMatchesQuery(
                     session, normalizedQuery, resolveMachineLabel(session.metadata?.machineId ?? null)
                 ))
-            : contextFilteredSessions
+            : statusFilteredSessions
         return activeMachineFilter === null
             ? searched
             : searched.filter((session) => (
@@ -1754,7 +1769,7 @@ export function SessionList(props: {
             ))
     }, [
         activeMachineFilter,
-        contextFilteredSessions,
+        statusFilteredSessions,
         excluding,
         hasTextQuery,
         isFiltering,
@@ -2686,6 +2701,30 @@ export function SessionList(props: {
                 </div>
             ) : null}
 
+            {renderHeader ? (
+                <div className="flex flex-wrap gap-1 px-2 pb-1">
+                    {[
+                        { label: t('sessions.view.status.active'), active: showActiveSessionsOnly, update: setShowActiveSessionsOnly },
+                        { label: t('sessions.view.working'), active: workingOnly, update: setWorkingOnly },
+                        ...(api ? [{ label: t('sessions.filter.scratchlist'), active: draftsOnly, update: setDraftsOnly }] : []),
+                    ].map(({ label, active, update }) => (
+                        <button
+                            key={label}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => update(!active)}
+                            className={cn(
+                                'min-h-8 rounded-full border border-[var(--app-border)] px-2.5 text-xs',
+                                active ? 'bg-[var(--app-secondary-bg)] text-[var(--app-fg)]' : 'text-[var(--app-hint)]'
+                            )}
+                        >
+                            {label}
+                        </button>
+                    ))}
+                    {draftFilter.isLoading ? <span role="status">{t('sessions.filter.loading')}</span> : null}
+                    {draftFilter.error ? <button type="button" onClick={() => void draftFilter.refetch()}>{t('sessions.filter.error')}</button> : null}
+                </div>
+            ) : null}
             {showMachineFilterBar ? (
                 <MachineFilterBar
                     machines={machineFilterItems}

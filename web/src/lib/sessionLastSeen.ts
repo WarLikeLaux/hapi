@@ -1,3 +1,4 @@
+import { randomId } from '@/lib/randomId'
 import { useSyncExternalStore } from 'react'
 import { EMPTY_READ_STATE, mergeReadState, type SessionReadState, type SessionReadStateRequest } from '@hapi/protocol'
 
@@ -6,23 +7,32 @@ type SessionInput = {
     lastAgentMessageAt?: number; updatedAt?: number
     metadata?: { muted?: boolean; readThrough?: number } | null
 }
-type Pending = { id: string; request: SessionReadStateRequest }
+type ReadRequest = Extract<SessionReadStateRequest, { type: 'read' }>
+type Pending = { id: string; request: SessionReadStateRequest; onUnreadConflict?: ReadRequest; manualReadFrom?: number }
 type Entry = { server: SessionReadState; pending?: Pending; legacyMigrated?: boolean }
 type Store = Record<string, Entry>
 type Sender = (id: string, request: SessionReadStateRequest) => Promise<{ readState: SessionReadState }>
 const CHANGE_EVENT = 'hapi.sessionReadState.changed'
 const PREFIX = 'hapi.sessionReadState.v1:'
+const tailFollowers = new Map<string, number>()
 let scope = 'unconfigured'
 let sender: Sender | null = null
 let changeVersion = 0
 let running = false
 let retry: ReturnType<typeof setTimeout> | undefined
 let cachedStore: { key: string; raw: string | null; value: Store } | undefined
+let trustCache = false
+function trustUntilNextCheckpoint(): void {
+    if (trustCache) return
+    trustCache = true
+    queueMicrotask(() => { trustCache = false })
+}
 
 function readStore(key = scope, refresh = false): Store {
-    if (!refresh && cachedStore?.key === key) return cachedStore.value
+    if (!refresh && trustCache && cachedStore?.key === key) return cachedStore.value
     try {
         const raw = localStorage.getItem(PREFIX + key)
+        trustUntilNextCheckpoint()
         if (cachedStore?.key === key && cachedStore.raw === raw) return cachedStore.value
         const value: unknown = JSON.parse(raw ?? '{}')
         const store = value && typeof value === 'object' && !Array.isArray(value) ? value as Store : {}
@@ -59,6 +69,8 @@ function effective(entry?: Entry, incoming?: SessionReadState): SessionReadState
 /** Scope includes the authenticated namespace; never re-use another hub's outbox. */
 export function configureSessionReadState(key: string, send: Sender): () => void {
     scope = key
+    cachedStore = undefined
+    trustCache = false
     sender = send
     cachedStore = undefined
     notify()
@@ -82,15 +94,29 @@ export async function flushSessionReadState(): Promise<void> {
     const send = sender
     let failed = false
     try {
-        for (const [id, entry] of Object.entries(readStore(key, true))) {
-            const pending = entry.pending
-            if (!pending || sender !== send || scope !== key) continue
+        for (const id of Object.keys(readStore(key, true))) {
+            if (sender !== send || scope !== key) break
+            // A user or another tab may replace this operation while an
+            // earlier session awaits the Hub. Only send the current intent.
+            const entry = readStore(key, true)[id]
+            const pending = entry?.pending
+            if (!pending) continue
             try {
                 const response = await send(id, pending.request)
                 const store = writableStore(key)
                 const current = structuredClone(store[id] ?? entry)
                 current.server = mergeReadState(current.server, response.readState)!
-                if (current.pending?.id === pending.id) delete current.pending
+                if (current.pending?.manualReadFrom !== undefined && pending.request.type === 'read'
+                    && response.readState.manualUnread && response.readState.version === current.server.version
+                    && response.readState.version === current.pending.request.expectedVersion + 1
+                    && response.readState.readRevision > current.pending.manualReadFrom) {
+                    // The single intervening write advanced the watermark without
+                    // changing the manual flag the newer read intended to clear.
+                    current.pending = {
+                        ...current.pending, id: randomId(), manualReadFrom: response.readState.readRevision,
+                        request: { ...current.pending.request, expectedVersion: response.readState.version }
+                    }
+                } else if (current.pending?.id === pending.id) delete current.pending
                 else if (current.pending?.request.expectedVersion === pending.request.expectedVersion
                     && response.readState.version <= pending.request.expectedVersion + 1
                     && response.readState.manualUnread === (pending.request.type === 'unread')) {
@@ -107,17 +133,27 @@ export async function flushSessionReadState(): Promise<void> {
                     const store = writableStore(key)
                     const current = store[id] ? structuredClone(store[id]) : undefined
                     if (current?.pending?.id === pending.id) {
-                        // 409 includes the authoritative manual choice.
+                        let restore: ReadRequest | undefined
+                        // A replacement also returns 409, but never includes readState.
                         try {
                             const body = JSON.parse(failure.body ?? '{}') as { readState?: SessionReadState }
                             current.server = mergeReadState(current.server, body.readState)!
+                            const fallback = current.pending.onUnreadConflict
+                            if (failure.status === 409 && body.readState && !current.server.manualUnread
+                                && fallback && fallback.readRevision > current.server.readRevision) restore = fallback
                         } catch { /* a removed/replaced session has no read state */ }
-                        delete current.pending
+                        if (restore) current.pending = { id: randomId(), request: restore }
+                        else delete current.pending
                         store[id] = current
                         if (!save(store, key)) failed = true
                         if (scope === key) notify()
                     }
-                } else { failed = true; break }
+                } else {
+                    failed = true
+                    // One session failing on the Hub must not starve unrelated
+                    // receipts. Back off immediately on transport or gateway errors.
+                    if (failure.status !== 500) break
+                }
             }
         }
     } finally {
@@ -145,7 +181,7 @@ export function observeSessionReadStates(sessions: Iterable<SessionInput>, legac
             // Shared choices made after the upgrade take precedence over an old
             // browser coming online. Never rebase an old mark over that choice.
             if (server.version === 0 && !entry.pending && legacyIsUnread(session, legacy)) {
-                entry.pending = { id: crypto.randomUUID(), request: { type: 'unread', expectedVersion: 0 } }
+                entry.pending = { id: randomId(), request: { type: 'unread', expectedVersion: 0 } }
                 migratedUnread = true
             }
         }
@@ -198,11 +234,33 @@ function enqueue(sessionId: string, request: SessionReadStateRequest): void {
     const entry = store[sessionId] ?? { server: EMPTY_READ_STATE }
     const previous = entry.pending?.request
     if (request.type === 'read' && previous?.type === 'read') {
-        request = { ...request, readRevision: Math.max(request.readRevision, previous.readRevision) }
+        // Coalesce independent monotonic observations: the furthest rendered
+        // revision and the newest manual choice either read actually observed.
+        request = { type: 'read', readRevision: Math.max(request.readRevision, previous.readRevision),
+            expectedVersion: Math.max(request.expectedVersion, previous.expectedVersion) }
     }
-    store[sessionId] = { ...entry, pending: { id: crypto.randomUUID(), request } }
+    const manualReadFrom = request.type === 'read' && entry.server.manualUnread && request.expectedVersion === entry.server.version
+        ? entry.server.readRevision : undefined
+    store[sessionId] = { ...entry, pending: { id: randomId(), request, manualReadFrom } }
     // Persistence failure must not claim a successful local read.
     if (save(store)) { notify(); void flushSessionReadState() }
+}
+
+/** A visible chat following its tail acknowledges output as it renders. Until
+ * that lands, hide the session's ordinary dot rather than flash it per message. */
+export function followSessionTail(sessionId: string): () => void {
+    tailFollowers.set(sessionId, (tailFollowers.get(sessionId) ?? 0) + 1)
+    notify()
+    return () => {
+        const remaining = (tailFollowers.get(sessionId) ?? 1) - 1
+        if (remaining > 0) tailFollowers.set(sessionId, remaining)
+        else tailFollowers.delete(sessionId)
+        notify()
+    }
+}
+/** Display only; running sessions count too. Never acknowledges content. */
+export function hasUnseenContent(session: SessionInput, readRevision: number): boolean {
+    return !tailFollowers.has(session.id) && (session.contentRevision ?? 0) > readRevision
 }
 
 export function getSessionLastSeenAt(sessionId: string): number { return effective(readStore()[sessionId]).readRevision }
@@ -216,6 +274,35 @@ export function getSessionManualUnreadSnapshot(sessions: readonly SessionInput[]
     const store = readStore()
     return Object.fromEntries(sessions.map(session => [session.id, effective(store[session.id], session.readState).manualUnread ? 0 : null]))
 }
+/** A local unread choice can be newer than the Hub version while its write is queued. */
+export function pendingUnreadId(sessionId: string): string | undefined {
+    const pending = readStore()[sessionId]?.pending
+    return pending?.request.type === 'unread' ? pending.id : undefined
+}
+
+/** The receipt was already rendered and visible. If a later local unread is
+ * in flight, keep its precedence; recover the read only on authoritative conflict. */
+export function markRenderedSessionSeen(id: string, revision: number, version: number | undefined, observedUnread: string | undefined): void {
+    const store = readStore()
+    const pending = store[id]?.pending
+    if (pending?.request.type === 'unread' && pending.id !== observedUnread) {
+        if (revision > (pending.onUnreadConflict?.readRevision ?? -1)) {
+            pending.onUnreadConflict = { type: 'read', readRevision: revision, expectedVersion: version ?? store[id].server.version }
+            save(store)
+        }
+    } else markSessionSeen(id, revision, version)
+}
+
+export function sessionNeedsReadAction(session: SessionInput): boolean {
+    const state = effective(readStore()[session.id], session.readState)
+    return state.manualUnread || (session.contentRevision ?? 0) > state.readRevision
+}
+
+export function markListedSessionSeen(session: SessionInput): void {
+    observeSessionReadStates([session])
+    markSessionSeen(session.id, session.contentRevision ?? 0)
+}
+
 export function markSessionSeen(sessionId: string, readRevision: number, observedVersion?: number): void {
     if (!Number.isSafeInteger(readRevision) || readRevision < 0) return
     const entry = readStore(scope, true)[sessionId]
@@ -236,7 +323,7 @@ export function markAllSessionsSeen(sessions: Iterable<SessionInput>): number {
         const entry = store[session.id] ?? { server: session.readState ?? EMPTY_READ_STATE }
         const state = effective(entry, session.readState)
         if (state.manualUnread || (session.contentRevision ?? 0) > state.readRevision) {
-            store[session.id] = { ...entry, pending: { id: crypto.randomUUID(), request: {
+            store[session.id] = { ...entry, pending: { id: randomId(), request: {
                 type: 'read', readRevision: Math.max(state.readRevision, session.contentRevision ?? 0),
                 expectedVersion: entry.server.version
             } } }
@@ -267,7 +354,7 @@ export function getUnreadSessionCount(sessions: Iterable<SessionInput>): number 
     return uniqueSessions(sessions).filter(session => {
         const state = effective(store[session.id], session.readState)
         return !session.metadata?.muted && (state.manualUnread
-            || (session.contentRevision ?? 0) > Math.max(state.readRevision, session.readState?.readRevision ?? 0))
+            || hasUnseenContent(session, Math.max(state.readRevision, session.readState?.readRevision ?? 0)))
     }).length
 }
 function subscribe(listener: () => void): () => void {

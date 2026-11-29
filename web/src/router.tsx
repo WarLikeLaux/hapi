@@ -5,11 +5,11 @@ import type { AgentType } from '@/components/NewSession/types'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import {
-    Navigate,
     Outlet,
     createRootRoute,
     createRoute,
     createRouter,
+    redirect,
     useLocation,
     useMatchRoute,
     useNavigate,
@@ -40,6 +40,12 @@ import { useAppGoBack } from '@/hooks/useAppGoBack'
 import { useNewSessionNavigation } from '@/hooks/useNewSessionNavigation'
 import { isTelegramApp } from '@/hooks/useTelegram'
 import { useSidebarResize } from '@/hooks/useSidebarResize'
+import {
+    SESSION_FILES_PANEL_QUERY,
+    SESSION_FILES_PANEL_RESIZE,
+    SessionFilesPanelProvider,
+    useSessionFilesPanelAvailable,
+} from '@/components/SessionFilesPanel'
 import { useMessages } from '@/hooks/queries/useMessages'
 import { useMachines } from '@/hooks/queries/useMachines'
 import { useMachineLabels } from '@/hooks/useMachineLabels'
@@ -57,7 +63,7 @@ import type { ComposerSendError } from '@/components/AssistantChat/HappyComposer
 import { ApiError } from '@/api/client'
 import type { MessageDeliveryMode } from '@hapi/protocol'
 import { queryKeys } from '@/lib/query-keys'
-import { useToast } from '@/lib/toast-context'
+import { useAddToast } from '@/lib/toast-context'
 import { useTranslation } from '@/lib/use-translation'
 import { seedMessageWindowFromSession, syncTailMessages } from '@/lib/message-window-store'
 import { clearDraftsAfterSend } from '@/lib/clearDraftsAfterSend'
@@ -85,6 +91,7 @@ import SettingsGeneralPage from '@/routes/settings/general'
 import SettingsDisplayPage from '@/routes/settings/display'
 import SettingsDebugPage from '@/routes/settings/debug'
 import SettingsChatPage from '@/routes/settings/chat'
+import SettingsShortcutsPage from '@/routes/settings/shortcuts'
 import SettingsVoicePage from '@/routes/settings/voice'
 import SettingsVoiceVoicesPage from '@/routes/settings/voice-voices'
 import SettingsVoiceAdvancedPage from '@/routes/settings/voice-advanced'
@@ -208,7 +215,7 @@ function SessionsPage() {
     const pathname = useLocation({ select: location => location.pathname })
     const matchRoute = useMatchRoute()
     const { t } = useTranslation()
-    const { addToast } = useToast()
+    const addToast = useAddToast()
     const { sessions: listSessions, isLoading, error, refetch, historyDeferred, historyLoading, loadHistory } = useSessions(api)
     const [initializedHub, setInitializedHub] = useState<string | null>(null)
     const [limitsOpen, setLimitsOpen] = useState(false)
@@ -582,7 +589,7 @@ function SessionPage() {
     const goBack = useAppGoBack()
     const navigate = useNavigate()
     const queryClient = useQueryClient()
-    const { addToast } = useToast()
+    const addToast = useAddToast()
     const { sessionId } = useParams({ from: '/sessions/$sessionId' })
     const { outline, messageId, messageQuery, pendingRequestId } = useSearch({ from: '/sessions/$sessionId' })
     const {
@@ -598,6 +605,7 @@ function SessionPage() {
     const {
         session,
         error: sessionError,
+        isFetching: checkingSession,
         refetch: refetchSession,
     } = useSession(api, sessionId)
     const {
@@ -610,6 +618,8 @@ function SessionPage() {
         messages,
         warning: messagesWarning,
         isSyncingTail: messagesSyncingTail,
+        isCatchingUpFromCache: messagesCatchingUpFromCache,
+        cachedTailFirstFrame: messagesCachedTailFirstFrame,
         isLoadingMore: messagesLoadingMore,
         hasMore: messagesHasMore,
         loadMore: loadMoreMessages,
@@ -846,7 +856,11 @@ function SessionPage() {
     // SessionPage unmounts.
     const router = useRouter()
     const handleVoiceSessionResolved = useCallback((resolvedSessionId: string) => {
-        if (!isOnSessionPage(router.state.location.pathname, sessionId)) return
+        // On wide viewports the files routes keep this chat visible beside them.
+        const chatBesideFiles = typeof window !== 'undefined'
+            && typeof window.matchMedia === 'function'
+            && window.matchMedia(SESSION_FILES_PANEL_QUERY).matches
+        if (!isOnSessionPage(router.state.location.pathname, sessionId, { chatBesideFiles })) return
         handleSessionResolved(resolvedSessionId)
     }, [handleSessionResolved, router, sessionId])
 
@@ -1100,6 +1114,7 @@ function SessionPage() {
 
     return (
         <SessionChat
+            checkingSession={checkingSession}
             readThroughRevision={readThroughRevision}
             api={api}
             titleSuggestionAvailable={titleSuggestionAvailable}
@@ -1111,6 +1126,8 @@ function SessionPage() {
             messagesWarning={messagesWarning}
             hasMoreMessages={messagesHasMore}
             isSyncingTail={messagesSyncingTail}
+            isCatchingUpFromCache={messagesCatchingUpFromCache}
+            cachedTailFirstFrame={messagesCachedTailFirstFrame}
             isLoadingMoreMessages={messagesLoadingMore}
             isSending={isSending}
             viewMode={messagesViewMode}
@@ -1170,6 +1187,25 @@ function SessionDetailRoute() {
     const { session, notFound: sessionNotFound } = useSession(api, sessionId)
     const basePath = `/sessions/${sessionId}`
     const isChat = pathname === basePath || pathname === `${basePath}/`
+    const filesPanelAvailable = useSessionFilesPanelAvailable()
+    const filesPanel = useSidebarResize(SESSION_FILES_PANEL_RESIZE)
+    const closeFilesPanel = useCallback(() => {
+        navigate({
+            to: '/sessions/$sessionId',
+            params: { sessionId },
+            ...PRESERVE_SESSION_SIDEBAR_SCROLL,
+        })
+    }, [navigate, sessionId])
+    const chatFilesPanelState = useMemo(() => ({
+        open: !isChat,
+        inPanel: false,
+        close: closeFilesPanel,
+    }), [closeFilesPanel, isChat])
+    const panelFilesPanelState = useMemo(() => ({
+        open: true,
+        inPanel: true,
+        close: closeFilesPanel,
+    }), [closeFilesPanel])
     const supersedingSessionId = getSupersedingSessionId(sessionId, session?.metadata)
     const observedSessionRef = useRef<{
         sessionId: string
@@ -1237,7 +1273,46 @@ function SessionDetailRoute() {
         )
     }
 
-    return isChat ? <SessionPage /> : <Outlet />
+    const isFilesPanelRoute = pathname === `${basePath}/files`
+        || pathname === `${basePath}/files/`
+        || pathname === `${basePath}/file`
+        || pathname === `${basePath}/file/`
+    const filesPanelOpen = filesPanelAvailable && isFilesPanelRoute
+
+    // Narrow viewports (and the terminal route) keep the full-pane behavior.
+    if (!isChat && !filesPanelOpen) {
+        return <Outlet />
+    }
+
+    // Keep SessionPage at the same tree position whether or not the files panel
+    // is open so toggling the panel doesn't remount the chat (scroll, composer).
+    return (
+        <div className="flex h-full min-h-0">
+            <SessionFilesPanelProvider value={chatFilesPanelState}>
+                <div className="flex min-w-0 flex-1 flex-col">
+                    <SessionPage />
+                </div>
+            </SessionFilesPanelProvider>
+            {filesPanelOpen ? (
+                <>
+                    <div
+                        className="sidebar-resize-handle shrink-0"
+                        data-dragging={filesPanel.isDragging || undefined}
+                        onPointerDown={filesPanel.onPointerDown}
+                    />
+                    <SessionFilesPanelProvider value={panelFilesPanelState}>
+                        <aside
+                            className="flex min-w-0 shrink-0 flex-col bg-[var(--app-bg)]"
+                            style={{ width: `min(${filesPanel.width}px, calc(100% - 424px))` }}
+                            data-session-files-panel="true"
+                        >
+                            <Outlet />
+                        </aside>
+                    </SessionFilesPanelProvider>
+                </>
+            ) : null}
+        </div>
+    )
 }
 
 function NewSessionPage() {
@@ -1248,7 +1323,7 @@ function NewSessionPage() {
     const queryClient = useQueryClient()
     const { machines, isLoading: machinesLoading, error: machinesError } = useMachines(api, true)
     const { t } = useTranslation()
-    const { addToast } = useToast()
+    const addToast = useAddToast()
     const {
         directory: initialDirectory,
         machineId: initialMachineId,
@@ -1319,7 +1394,7 @@ function NewSessionPage() {
 
     return (
         <div className="flex h-full min-h-0 flex-col">
-            <div className="flex items-center gap-2 border-b border-[var(--app-border)] bg-[var(--app-bg)] p-3 pt-[calc(0.75rem+env(safe-area-inset-top))]">
+            <div className="flex items-center gap-2 border-b border-[var(--app-border)] bg-[var(--app-bg)] p-3 pt-[calc(0.75rem+var(--route-safe-area-top,env(safe-area-inset-top)))]">
                 {!isTelegramApp() && (
                     <button
                         type="button"
@@ -1394,7 +1469,7 @@ function BrowsePage() {
 
     return (
         <div className="flex h-full min-h-0 flex-col">
-            <div className="flex items-center gap-2 border-b border-[var(--app-border)] bg-[var(--app-bg)] p-3 pt-[calc(0.75rem+env(safe-area-inset-top))]">
+            <div className="flex items-center gap-2 border-b border-[var(--app-border)] bg-[var(--app-bg)] p-3 pt-[calc(0.75rem+var(--route-safe-area-top,env(safe-area-inset-top)))]">
                 {!isTelegramApp() && (
                     <button
                         type="button"
@@ -1427,7 +1502,15 @@ const rootRoute = createRootRoute({
 const indexRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/',
-    component: () => <Navigate to="/sessions" replace />,
+    // Redirect while the route loads, not from a one-shot <Navigate> render:
+    // a direct link like `/?token=...` strips its sign-in params with a history
+    // replace that can race the index redirect. If the router settled on `/`
+    // after that race, the already-fired <Navigate> rendered nothing and the
+    // app stayed blank under a `/sessions` address bar. Keep the search so the
+    // sign-in params survive until auth has read and cleared them.
+    beforeLoad: ({ search }) => {
+        throw redirect({ to: '/sessions', search, replace: true })
+    },
 })
 
 const sessionsRoute = createRoute({
@@ -1689,6 +1772,12 @@ const settingsChatRoute = createRoute({
     component: SettingsChatPage,
 })
 
+const settingsShortcutsRoute = createRoute({
+    getParentRoute: () => settingsRoute,
+    path: 'shortcuts',
+    component: SettingsShortcutsPage,
+})
+
 const settingsVoiceRoute = createRoute({
     getParentRoute: () => settingsRoute,
     path: 'voice',
@@ -1772,6 +1861,7 @@ export const routeTree = rootRoute.addChildren([
         settingsGeneralRoute,
         settingsDisplayRoute,
         settingsChatRoute,
+        settingsShortcutsRoute,
         settingsVoiceRoute,
         settingsVoiceVoicesRoute,
         settingsVoiceAdvancedRoute,

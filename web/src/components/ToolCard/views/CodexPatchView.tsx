@@ -14,7 +14,9 @@ export function CodexPatchView(props: ToolViewProps) {
     const patch = typeof input.patch === 'string' ? input.patch : null
 
     const hasCompletedDiff = completedFiles.some(({ change }) =>
-        typeof change.diff === 'string' || typeof change.unified_diff === 'string' || typeof change.content === 'string')
+        typeof change.unified_diff === 'string'
+        || (isObject(change.kind) ? change.kind.type : change.kind ?? change.type) === 'update' && typeof change.diff === 'string'
+        || typeof change.content === 'string')
     if (patch && !hasCompletedDiff) {
         return (
             <div className="flex flex-col gap-2">
@@ -30,9 +32,9 @@ export function CodexPatchView(props: ToolViewProps) {
         <div className="flex min-w-0 flex-col gap-3">
             {props.block.tool.state !== 'completed' ? <div className="text-xs text-[var(--app-hint)]">{t('tool.patch.proposed')}</div> : null}
             {files.map(({ path, change }) => {
+                const kind = isObject(change.kind) ? change.kind.type : change.kind ?? change.type
                 const diff = typeof change.unified_diff === 'string' ? change.unified_diff
-                    : typeof change.diff === 'string' ? change.diff : null
-                const kind = typeof change.type === 'string' ? change.type : typeof change.kind === 'string' ? change.kind : ''
+                    : kind === 'update' && typeof change.diff === 'string' ? change.diff : null
                 const content = typeof change.content === 'string' ? change.content : null
                 const text = diff ?? (content !== null && (kind === 'add' || kind === 'delete')
                     ? content.split('\n').map(line => `${kind === 'add' ? '+' : '-'}${line}`).join('\n') : null)
@@ -44,7 +46,7 @@ export function CodexPatchView(props: ToolViewProps) {
                                 <UnifiedDiffDisplay diffContent={text} />
                                 {text.includes('[hapi: truncated ') ? <div className="text-xs text-[var(--app-hint)]">{t('tool.patch.truncated')}</div> : null}
                             </>
-                        ) : <div className="text-xs text-[var(--app-hint)]">{t('tool.patch.unavailable')}</div>}
+                        ) : null}
                     </div>
                 )
             })}

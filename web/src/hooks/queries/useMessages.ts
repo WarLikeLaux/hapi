@@ -35,6 +35,17 @@ export function useMessages(api: ApiClient | null, sessionId: string | null): {
     readThroughRevision?: number
     warning: string | null
     isSyncingTail: boolean
+    /** Cached re-entry: the authoritative latest-page fetch is still in flight. */
+    isCatchingUpFromCache: boolean
+    /**
+     * Cached re-entry fast path: activation kept a hydrated tail window with a
+     * usable cursor (viewMode 'tail', no requiresLatestReset). The rendered
+     * rows are the best available tail, so the thread's first frame can land
+     * at the bottom without waiting for the initial sync key. A retained
+     * history window being re-activated keeps requiresLatestReset and is
+     * deliberately excluded — its rows may sit mid-history.
+     */
+    cachedTailFirstFrame: boolean
     isLoadingMore: boolean
     hasMore: boolean
     viewMode: MessageViewMode
@@ -99,6 +110,8 @@ export function useMessages(api: ApiClient | null, sessionId: string | null): {
         readThroughRevision: state.readThroughRevision,
         warning: state.warning,
         isSyncingTail: state.isSyncingTail,
+        isCatchingUpFromCache: state.isSyncingTail && state.messages.length > 0,
+        cachedTailFirstFrame: state.viewMode === 'tail' && state.newestSeq !== null && state.messages.length > 0,
         isLoadingMore: state.isLoadingMore,
         hasMore: state.hasMore,
         viewMode: state.viewMode,

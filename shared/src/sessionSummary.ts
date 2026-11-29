@@ -68,9 +68,11 @@ export type SessionSummaryMetadata = {
     flavor?: string | null
     worktree?: WorktreeMetadata
     agentSessionId?: string
+    codexImportedAt?: number | null
     lifecycleState?: string
     readThrough?: number
     muted?: boolean
+    waiting?: true
     /** Structured contribution links (GitHub PRs, …). tiann/hapi#1160. */
     externalRefs?: ExternalRef[]
     conversationHistory?: ConversationHistoryCapabilities
@@ -150,11 +152,11 @@ export type SessionSummary = {
 
 /** Parking must not interrupt work or discard an unanswered agent request. */
 export function isSessionBusy(session: Pick<SessionSummary, 'thinking'> & Partial<Pick<SessionSummary,
-    'backgroundTaskCount' | 'pendingRequestsCount' | 'pendingRequestKinds' | 'pendingAsyncQuestionsCount'
+    'backgroundTaskCount' | 'pendingRequestsCount' | 'pendingRequestKinds' | 'pendingAsyncQuestionsCount' | 'metadata'
 >>): boolean {
     return session.thinking || (session.backgroundTaskCount ?? 0) > 0
         || (session.pendingRequestsCount ?? 0) > 0 || (session.pendingRequestKinds?.length ?? 0) > 0
-        || (session.pendingAsyncQuestionsCount ?? 0) > 0
+        || (session.pendingAsyncQuestionsCount ?? 0) > 0 || session.metadata?.waiting === true
 }
 
 // Re-exported as a standalone derivation so SSE patch handlers can recompute
@@ -286,9 +288,11 @@ export function toSessionSummaryMetadata(metadata: Metadata | null | undefined):
         flavor: metadata.flavor ?? null,
         worktree: metadata.worktree,
         agentSessionId: getSummaryAgentSessionId(metadata),
+        codexImportedAt: metadata.codexImportedAt,
         lifecycleState: metadata.lifecycleState,
         readThrough: metadata.readThrough,
         muted: metadata.muted,
+        waiting: metadata.waiting ? true : undefined,
         externalRefs: metadata.externalRefs,
         conversationHistory: metadata.capabilities?.conversationHistory,
         hapiMcpUrl: metadata.hapiMcpUrl ?? undefined,

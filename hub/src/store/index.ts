@@ -404,6 +404,14 @@ export class Store {
 
     private initSchema(): void {
         const currentVersion = this.getUserVersion()
+        const versions = `v${currentVersion} to v${SCHEMA_VERSION}`
+        if (currentVersion !== SCHEMA_VERSION) {
+            console.log(`[Store] Migrating database schema from ${versions}...`)
+        }
+        const finishMigration = () => {
+            this.setUserVersion(SCHEMA_VERSION)
+            console.log(`[Store] Database schema migration complete (${versions}).`)
+        }
         // V1/V2/V3 entries cover legacy DBs that pre-date our migration ladder.
         // Each step is idempotent (column-existence guards inside) so we can
         // safely run the full V1→V8 chain in the legacy branch where the DB
@@ -488,12 +496,12 @@ export class Store {
                 // Backfill any *missing* tables (sessions, machines, ...) that
                 // a partially-built legacy DB may not have yet.
                 this.createSchema()
-                this.setUserVersion(SCHEMA_VERSION)
+                finishMigration()
                 return
             }
 
             this.createSchema()
-            this.setUserVersion(SCHEMA_VERSION)
+            finishMigration()
             return
         }
 
@@ -504,7 +512,7 @@ export class Store {
                 if (!step) throw this.buildSchemaMismatchError(currentVersion)
                 step()
             }
-            this.setUserVersion(SCHEMA_VERSION)
+            finishMigration()
             return
         }
 

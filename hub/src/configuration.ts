@@ -268,6 +268,11 @@ class Configuration {
 // Singleton instance (set by createConfiguration)
 let _configuration: Configuration | null = null
 
+/** @internal Reset the singleton after a test removes its data directory. */
+export function resetConfigurationForTests(dataDir?: string): void {
+    if (dataDir === undefined || _configuration?.dataDir === dataDir) _configuration = null
+}
+
 /**
  * Read the KLIPY partner API key from the environment only. We deliberately do
  * NOT persist it to settings.json — the partner key is a deployment secret that

@@ -24,7 +24,9 @@ import {
     useState
 } from 'react'
 import { useNarrowViewport } from '@/hooks/useNarrowViewport'
-import { shouldInvokeComposerDictateShortcut } from '@/lib/composerDictateShortcut'
+import { isDictateHotkeyBlockedTarget, shouldInvokeComposerDictateShortcut } from '@/lib/composerDictateShortcut'
+import { useChatShortcuts } from '@/hooks/useChatShortcuts'
+import { formatChatShortcut, isChatShortcutEvent, isGlobalChatShortcutInScope, matchesChatShortcut } from '@/lib/chatShortcuts'
 import { isRichComposerMentionsEnabled, resolveComposerPlaceholderKey } from '@/lib/composerSegments'
 import { dictationDirectSendEligible, sendVoiceMessage } from '@/lib/dictationSend'
 import type { SessionMentionResolveResult } from '@/components/AssistantChat/RichComposerInput'
@@ -42,7 +44,7 @@ import { useActiveSuggestions } from '@/hooks/useActiveSuggestions'
 import { applySuggestion } from '@/utils/applySuggestion'
 import { usePlatform } from '@/hooks/usePlatform'
 import { usePWAInstall } from '@/hooks/usePWAInstall'
-import { supportsEffort, supportsModelChange, PI_THINKING_LEVEL_LABELS } from '@hapi/protocol'
+import { supportsEffort, supportsModelChange, usesModelReasoningEffort, PI_THINKING_LEVEL_LABELS } from '@hapi/protocol'
 import type { PiThinkingLevel } from '@hapi/protocol'
 import { markSkillUsed } from '@/lib/recent-skills'
 import { useComposerDraft } from '@/hooks/useComposerDraft'
@@ -53,10 +55,10 @@ import { FloatingOverlay } from '@/components/ChatInput/FloatingOverlay'
 import { ChoiceLabel } from '@/components/NewSession/ChoiceLabel'
 import { Autocomplete } from '@/components/ChatInput/Autocomplete'
 import type { AgentActivity } from '@/lib/agentActivity'
-import { StatusBar } from '@/components/AssistantChat/StatusBar'
 import { getSessionSpeedLabel } from '@/lib/sessionFastMode'
 import { modelChipText } from '@/lib/modelChipLabel'
 import { OPENCODE_HARDCODED_LABEL } from '@/components/NewSession/hardcodedModels'
+import { StatusBar, type StatusBarInputTranslation } from '@/components/AssistantChat/StatusBar'
 import {
     ComposerButtons,
     UnifiedButton,
@@ -66,6 +68,7 @@ import type { PendingSchedule } from '@/components/AssistantChat/ScheduleTimePic
 import { SortableComposerAttachments } from '@/components/AssistantChat/SortableComposerAttachments'
 import { ComposerParkingContext } from '@/components/AssistantChat/composerParkingContext'
 import type { ScratchlistParkResult } from '@/lib/scratchlistAttachmentFlow'
+import { getCursorReasoningOptions } from '@/lib/cursorModelOptions'
 import { useTranslation } from '@/lib/use-translation'
 import { getModelOptionsForFlavor, getNextModelForFlavor } from './modelOptions'
 import { getClaudeComposerEffortOptions } from './claudeEffortOptions'
@@ -199,6 +202,20 @@ export function resolveVisibleModelEffortSelectedValue(args: {
         ? selectedModelVariant
         : null
     return selectedVisibleVariant ?? cursorDrillDownDefaultVariant ?? model
+}
+
+function getNextEffortOption<T extends { value: string | null }>(
+    options: readonly T[], current: string | null | undefined, action: 'cycle' | 'decrease' | 'increase',
+): T | undefined {
+    const levels = action === 'cycle' ? options : options.filter((option) => option.value !== null)
+    if (levels.length < 2) return undefined
+    const currentIndex = levels.findIndex((option) => option.value === (current ?? null))
+    if (action === 'cycle') return levels[(currentIndex + 1) % levels.length]
+    // When a provider does not report its default level, choose the explicit limit in the requested direction.
+    if (currentIndex < 0) return action === 'decrease' ? levels[0] : levels.at(-1)
+
+    const nextIndex = action === 'decrease' ? currentIndex - 1 : currentIndex + 1
+    return levels[nextIndex] ?? levels[currentIndex]
 }
 
 export function ModelEffortSettingsSection(props: {
@@ -341,6 +358,8 @@ export function HappyComposer(props: {
     allowSendWhenInactive?: boolean
     thinking?: boolean
     agentState?: AgentState | null
+    /** Quick toggle for hub input translation; omitted when the hub has no provider. */
+    inputTranslation?: StatusBarInputTranslation
     backgroundTaskCount?: number
     activity?: AgentActivity | null
     turnMetrics?: import('@/chat/turnMetrics').TurnMetrics | null
@@ -488,6 +507,8 @@ export function HappyComposer(props: {
         allowSendWhenInactive = false,
         thinking = false,
         agentState,
+        onPendingRequestClick,
+        inputTranslation,
         backgroundTaskCount,
         contextSize,
         contextCacheRead,
@@ -552,6 +573,7 @@ export function HappyComposer(props: {
 
     const api = useAui()
     const { composerEnterBehavior } = useComposerEnterBehavior()
+    const shortcuts = useChatShortcuts()
     const composerText = useAuiState((s) => s.composer.text)
     const attachments = useAuiState((s) => s.composer.attachments)
     const localAttachmentOrderRef = useRef<string[]>([])
@@ -598,6 +620,13 @@ export function HappyComposer(props: {
     ])
     const dictation = useDictation(dictationConfig)
     const dictationActive = voiceInput.voiceMode === 'dictation'
+    let voiceLabel: string | undefined
+    if (dictationActive) {
+        const label = t('composer.dictate')
+        voiceLabel = shortcuts.dictation
+            ? t('composer.labelWithShortcut', { label, shortcut: formatChatShortcut(shortcuts.dictation) })
+            : label
+    }
     const effectiveVoiceStatus = dictationActive ? dictation.status : voiceStatus
     const handleDictationToggle = useCallback(async () => {
         await dictation.toggle()
@@ -1189,7 +1218,7 @@ export function HappyComposer(props: {
 
     const visibleModelEffortOptions = cursorDrillDownVariantOptions ?? modelEffortOptions
     const codexReasoningEffortOptions = useMemo(
-        () => agentFlavor === 'codex' || agentFlavor === 'opencode'
+        () => usesModelReasoningEffort(agentFlavor)
             ? getCodexComposerReasoningEffortOptions(
                 modelReasoningEffort,
                 agentFlavor,
@@ -1480,6 +1509,15 @@ export function HappyComposer(props: {
             return
         }
 
+        if (matchesChatShortcut(e, shortcuts.send) && isChatShortcutEvent(e.nativeEvent)) {
+            e.preventDefault()
+            if (canSend) {
+                flushAndSend()
+                setShowContinueHint(false)
+            }
+            return
+        }
+
         // Shift+Enter inserts a newline (textarea default; rich path inserts <br>).
         if (key === 'Enter' && e.shiftKey) {
             return
@@ -1527,12 +1565,13 @@ export function HappyComposer(props: {
         }
 
         if (suggestions.length > 0) {
-            if (key === 'ArrowUp') {
+            const plainArrow = !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey
+            if (plainArrow && key === 'ArrowUp') {
                 e.preventDefault()
                 moveUp()
                 return
             }
-            if (key === 'ArrowDown') {
+            if (plainArrow && key === 'ArrowDown') {
                 e.preventDefault()
                 moveDown()
                 return
@@ -1571,7 +1610,8 @@ export function HappyComposer(props: {
             }
         }
 
-        if (key === 'Tab' && e.shiftKey && onPermissionModeChange && permissionModes.length > 0) {
+        if (matchesChatShortcut(e, shortcuts.permission) && isChatShortcutEvent(e.nativeEvent)
+            && onPermissionModeChange && permissionModes.length > 0) {
             e.preventDefault()
             const currentIndex = permissionModes.indexOf(permissionMode)
             const nextIndex = (currentIndex + 1) % permissionModes.length
@@ -1593,6 +1633,7 @@ export function HappyComposer(props: {
         steerQueuedHeadRef,
         haptic,
         effectiveComposerEnterBehavior,
+        shortcuts,
         richMentionsEnabled,
         richComposerFueStatus,
         dismissRichComposerFue,
@@ -1884,6 +1925,84 @@ export function HappyComposer(props: {
     // Pi keeps its model/effort controls live mid-turn (#1442) — the generic
     // disable rule (controlsDisabled) would lock them for the entire turn.
     const modelEffortControlsDisabled = agentFlavor === 'pi' ? configurationControlsDisabled : controlsDisabled
+
+    useEffect(() => {
+        const handleGlobalKeyDown = (event: KeyboardEvent) => {
+            if (!isChatShortcutEvent(event) || !isGlobalChatShortcutInScope(event)
+                || isDictateHotkeyBlockedTarget(event.target)) return
+
+            if (matchesChatShortcut(event, shortcuts.planMode)) {
+                if (controlsDisabled) return
+                if (onCollaborationModeChange && agentFlavor === 'codex') {
+                    event.preventDefault()
+                    onCollaborationModeChange(collaborationMode === 'plan' ? 'default' : 'plan')
+                } else if (showCopilotAgentModeSettings) {
+                    event.preventDefault()
+                    handleCopilotAgentModeChange(copilotAgentMode === 'plan' ? 'interactive' : 'plan')
+                } else if (onPermissionModeChange && permissionModes.includes('plan')) {
+                    const nextMode = permissionMode === 'plan' ? permissionModes.find((mode) => mode !== 'plan') : 'plan'
+                    if (!nextMode) return
+                    event.preventDefault()
+                    onPermissionModeChange(nextMode)
+                }
+                return
+            }
+
+            // Pi requires provider-qualified IDs. Its model picker handles that selection.
+            if (matchesChatShortcut(event, shortcuts.model) && agentFlavor !== 'pi'
+                && onModelChange && supportsModelChange(agentFlavor)) {
+                event.preventDefault()
+                onModelChange(getNextModelForFlavor(agentFlavor, model, availableModelOptions))
+                haptic('light')
+                return
+            }
+            if (modelEffortControlsDisabled) return
+            const effortAction = matchesChatShortcut(event, shortcuts.effort) ? 'cycle'
+                : matchesChatShortcut(event, shortcuts.effortDecrease) ? 'decrease'
+                    : matchesChatShortcut(event, shortcuts.effortIncrease) ? 'increase' : null
+            if (!effortAction) return
+
+            const changeEffort = <T extends { value: string | null }>(
+                options: readonly T[], current: string | null | undefined, apply: (value: T['value']) => void,
+            ) => {
+                const next = getNextEffortOption(options, current, effortAction)
+                if (!next) return
+                event.preventDefault()
+                if (next.value !== current) apply(next.value)
+            }
+
+            if (showModelReasoningEffortSettings) {
+                // Codex cycles through concrete levels, starting at the reported default when unset.
+                const options = agentFlavor === 'codex'
+                    ? codexReasoningEffortOptions.filter((option) => option.value !== null)
+                    : codexReasoningEffortOptions
+                const current = effortAction === 'cycle' && agentFlavor !== 'codex'
+                    ? modelReasoningEffort
+                    : modelReasoningEffort ?? defaultModelReasoningEffort
+                changeEffort(options, current, handleModelReasoningEffortChange)
+            } else if (showEffortSettings) {
+                const current = agentFlavor === 'pi' && !effort
+                    ? getHighestThinkingLevel(selectedPiModel?.thinkingLevelMap)
+                    : effort
+                changeEffort(claudeEffortOptions, current, handleEffortChange)
+            } else if (showModelEffortSettings && modelEffortOptions) {
+                const current = resolveVisibleModelEffortSelectedValue({ options: modelEffortOptions, selectedModelVariant, model })
+                const options = agentFlavor === 'cursor'
+                    ? getCursorReasoningOptions(modelEffortOptions, current)
+                    : modelEffortOptions
+                changeEffort(options, current, handleModelEffortChange)
+            }
+        }
+
+        window.addEventListener('keydown', handleGlobalKeyDown)
+        return () => window.removeEventListener('keydown', handleGlobalKeyDown)
+    }, [shortcuts, agentFlavor, onModelChange, model, availableModelOptions, haptic, modelEffortControlsDisabled,
+        controlsDisabled, collaborationMode, onCollaborationModeChange,
+        showCopilotAgentModeSettings, copilotAgentMode, handleCopilotAgentModeChange,
+        permissionModes, permissionMode, onPermissionModeChange,
+        showModelReasoningEffortSettings, codexReasoningEffortOptions, modelReasoningEffort, defaultModelReasoningEffort, handleModelReasoningEffortChange,
+        showEffortSettings, effort, selectedPiModel, claudeEffortOptions, handleEffortChange,
+        showModelEffortSettings, modelEffortOptions, selectedModelVariant, handleModelEffortChange])
     const modelValueLabel = useMemo(() => {
         if (isNarrowViewport) return undefined
         if (!supportsModelChange(agentFlavor)) return undefined
@@ -1914,6 +2033,13 @@ export function HappyComposer(props: {
     }, [isNarrowViewport, agentFlavor, selectedPiModel, selectedMinimaxModel, model, modelOptions, selectedModelBase])
     const effortValueLabel = useMemo(() => {
         if (isNarrowViewport) return undefined
+        if (showModelReasoningEffortSettings) {
+            const option = codexReasoningEffortOptions.find((candidate) => candidate.value === modelReasoningEffort)
+            if (agentFlavor === 'codex' && modelReasoningEffort === null && defaultModelReasoningEffort) {
+                return option?.label ?? formatCodexReasoningEffortLabel(defaultModelReasoningEffort)
+            }
+            return modelReasoningEffort ? option?.label ?? modelReasoningEffort : t('composer.effortDefault')
+        }
         if (!onEffortChange || !supportsEffort(agentFlavor)) return undefined
         // GLM-wired claude has no effort levels — the button must not render.
         if (isGlmBrandedClaude || (agentFlavor === 'claude' && availableEffortOptions?.length === 0)) return undefined
@@ -1931,7 +2057,7 @@ export function HappyComposer(props: {
         }
         const option = claudeEffortOptions.find((candidate) => candidate.value === effort)
         return option?.label ?? (effort ? effort : undefined)
-    }, [isNarrowViewport, onEffortChange, agentFlavor, isGlmBrandedClaude, selectedPiModel, effort, claudeEffortOptions, availableEffortOptions])
+    }, [isNarrowViewport, showModelReasoningEffortSettings, modelReasoningEffort, codexReasoningEffortOptions, defaultModelReasoningEffort, t, onEffortChange, agentFlavor, isGlmBrandedClaude, selectedPiModel, effort, claudeEffortOptions, availableEffortOptions])
     // Codex/OpenCode have no launch-effort capability; their reasoning effort
     // is surfaced inline on the model pill label instead.
     const reasoningEffortValueLabel = useMemo(() => {
@@ -1940,10 +2066,11 @@ export function HappyComposer(props: {
         if (agentFlavor !== 'codex' && agentFlavor !== 'opencode') return undefined
         // Same gate as the sheet section: without rows there is nothing to show.
         if (codexReasoningEffortOptions.length === 0) return undefined
-        const option = codexReasoningEffortOptions.find((candidate) => candidate.value === modelReasoningEffort)
-        return option?.label
-            ?? (modelReasoningEffort ? formatCodexReasoningEffortLabel(modelReasoningEffort) : 'Default')
-    }, [isNarrowViewport, onModelReasoningEffortChange, agentFlavor, modelReasoningEffort, codexReasoningEffortOptions])
+        const effectiveEffort = modelReasoningEffort
+            ?? (agentFlavor === 'codex' ? defaultModelReasoningEffort : null)
+        const option = codexReasoningEffortOptions.find((candidate) => candidate.value === effectiveEffort)
+        return option?.label ?? (effectiveEffort ? formatCodexReasoningEffortLabel(effectiveEffort) : 'Default')
+    }, [isNarrowViewport, onModelReasoningEffortChange, agentFlavor, modelReasoningEffort, defaultModelReasoningEffort, codexReasoningEffortOptions])
     // One pill: icon + pretty name + Fast + (Effort). Effort is display-only.
     const modelPillLabel = useMemo(() => {
         if (!modelValueLabel) return undefined
@@ -2202,11 +2329,12 @@ export function HappyComposer(props: {
                         active={active}
                         thinking={thinking}
                         agentState={agentState}
+                        onPendingRequestClick={onPendingRequestClick}
+                        inputTranslation={inputTranslation}
                         backgroundTaskCount={backgroundTaskCount}
                         activity={props.activity}
                         turnMetrics={props.turnMetrics}
                         awaitingStart={props.awaitingStart}
-                        onPendingRequestClick={props.onPendingRequestClick}
                         contextSize={contextSize}
                         contextCacheRead={contextCacheRead}
                         contextWindow={contextWindow}
@@ -2283,7 +2411,7 @@ export function HappyComposer(props: {
                                 </div>
                             ) : null}
 
-                            <div className={`flex px-4 py-3 ${
+                            <div data-composer-shortcut-input className={`flex px-4 py-3 ${
                                 isExpanded ? 'min-h-0 flex-1 items-stretch' : 'items-center'
                             }`}>
                                 {richMentionsEnabled ? (
@@ -2391,6 +2519,7 @@ export function HappyComposer(props: {
                                 dictationEnabled={dictationActive}
                                 dictationCanDirectSend={dictationCanDirectSend}
                                 voiceStatus={effectiveVoiceStatus}
+                                voiceLabel={voiceLabel}
                                 voiceMicMuted={dictationActive ? false : voiceMicMuted}
                                 onVoiceToggle={effectiveVoiceToggle ?? (() => {})}
                                 onVoiceMicToggle={dictationActive ? undefined : onVoiceMicToggle}
@@ -2404,6 +2533,7 @@ export function HappyComposer(props: {
                                 agentFlavor={agentFlavor}
                                 scratchlistMode={props.scratchlistMode}
                                 scratchlistCount={props.scratchlistCount}
+                                scratchlistShortcut={shortcuts.scratchlist}
                                 onScratchlistToggle={props.onScratchlistToggle}
                                 omitPrimaryButton
                             />
@@ -2427,7 +2557,7 @@ export function HappyComposer(props: {
                                 controlsDisabled={controlsDisabled}
                                 onSend={handleSend}
                                 onVoiceToggle={effectiveVoiceToggle ?? (() => {})}
-                                voiceLabel={dictationActive ? t('composer.dictate') : undefined}
+                                voiceLabel={voiceLabel}
                                 fillHeight={primaryFillHeight}
                                 routesToScratchlist={routesToScratchlist}
                             />

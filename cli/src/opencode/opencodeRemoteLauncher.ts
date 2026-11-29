@@ -1,6 +1,7 @@
 import { seedOpencodeModelsCache } from '@/modules/common/opencodeModels';
-import { getDefaultOpencodeReasoningEffort } from '@hapi/protocol';
-import React from 'react';
+import { once } from 'node:events';
+import { getDefaultOpencodeReasoningEffort, isObject } from '@hapi/protocol';
+import type React from 'react';
 import { randomUUID } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { join } from 'node:path';
@@ -8,12 +9,12 @@ import { configuration } from '@/configuration';
 import { registerAcpSessionTitleSync } from '@/agent/acpSessionTitle';
 import { logger } from '@/ui/logger';
 import { buildHapiMcpBridge } from '@/codex/utils/buildHapiMcpBridge';
+import type { AcpSdkBackend } from '@/agent/backends/acp/AcpSdkBackend';
 import type { AcpStderrError } from '@/agent/backends/acp/AcpStdioTransport';
 import { isAcpStallStderrError } from '@/agent/backends/acp/acpStderrErrors';
 import { convertAgentMessage } from '@/agent/messageConverter';
 import type { AgentMessage, McpServerStdio, PromptContent } from '@/agent/types';
 import { RemoteLauncherBase, type RemoteLauncherDisplayContext, type RemoteLauncherExitReason } from '@/modules/common/remote/RemoteLauncherBase';
-import { OpencodeDisplay } from '@/ui/ink/OpencodeDisplay';
 import type { OpencodeSession } from './session';
 import type { OpencodeMode, PermissionMode } from './types';
 import { captureOpencodeRoundSnapshot, fetchOpencodeRoundSummary } from './utils/opencodeRoundSummary';
@@ -26,6 +27,7 @@ import {
     findOpencodeServePid,
     listChildPids,
     listLoopbackListeners,
+    shouldDiscoverOpencodeV2Rest,
     type OpencodeFlavorVersion
 } from './utils/opencodeBackend';
 import {
@@ -41,9 +43,11 @@ import {
 } from './utils/opencodeCompactBridge';
 import { OpencodeNativeTranscript } from './utils/opencodeNativeTranscript';
 import { opencodeCompactionEventId } from './utils/opencodeCompactionProjector';
-import { formatOpencodePromptError } from './utils/opencodeErrorText';
+import { formatOpencodePromptError, truncateOpencodeProviderText } from './utils/opencodeErrorText';
 import {
     formatOpencodeRetryStatus,
+    isReportableRetryAttempt,
+    parseOpencodeV2RetryStatus,
     subscribeToOpencodeEvents,
     type OpencodeEventSubscription,
     type OpencodeRetryStatus
@@ -84,7 +88,9 @@ export type AbortStatusDecision = {
     shouldClearThinking: boolean;
 };
 
-type CompactOperationPhase = 'idle' | 'snapshot' | 'summarize' | 'post-summarize' | 'verification';
+const V2_COMMAND_CATALOG_WAIT_MS = 2_000;
+
+type CompactOperationPhase = 'idle' | 'await-commands' | 'snapshot' | 'summarize' | 'post-summarize' | 'verification';
 
 /**
  * Pure decision logic for handleAbort()'s final step: which status message
@@ -116,6 +122,7 @@ export function selectAbortStatusMessage(opts: {
     }
     return { message: 'Turn aborted', shouldClearThinking: true };
 }
+
 
 class OpencodeRemoteLauncher extends RemoteLauncherBase {
     private readonly session: OpencodeSession;
@@ -173,6 +180,10 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
     /** opencode major version detected once per session; v2 changes spawn args and baseUrl discovery. */
     private majorVersion: OpencodeFlavorVersion | null = null;
     /** v2-only REST access discovered after spawn; null unless both port and OPENCODE_PASSWORD were found. */
+    private useV2AcpUpdates = false;
+    private v2CompactCommandCatalog: AbortSignal | null = null;
+    private lastAcpRetryAttempt = 0;
+    private onAcpCompactionUpdate: ((update: Record<string, unknown>) => void) | null = null;
     private v2RestInfo: { baseUrl: string; password: string } | null = null;
 
     constructor(
@@ -190,7 +201,10 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
         });
     }
 
-    protected createDisplay(context: RemoteLauncherDisplayContext): React.ReactElement {
+    protected async createDisplay(context: RemoteLauncherDisplayContext): Promise<React.ReactElement> {
+        const [{ default: React }, { OpencodeDisplay }] = await Promise.all([
+            import('react'), import('@/ui/ink/OpencodeDisplay')
+        ]);
         return React.createElement(OpencodeDisplay, context);
     }
 
@@ -210,6 +224,7 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
         // session; any detection failure falls back to the v1 path.
         this.majorVersion = await detectOpencodeFlavorVersion();
         const isV2 = this.majorVersion === 'v2';
+        this.useV2AcpUpdates = isV2 && !shouldDiscoverOpencodeV2Rest();
 
         // v1: pre-select a loopback port for the ACP subprocess's internal
         // HTTP API and pass it explicitly via --port/--hostname. opencode
@@ -221,7 +236,7 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
         let beforeSnapshot: Set<number> | null = null;
         let v1Port: number | null = null;
         if (isV2) {
-            beforeSnapshot = await listLoopbackListeners();
+            if (!this.useV2AcpUpdates) beforeSnapshot = await listLoopbackListeners();
             this.baseUrl = null;
         } else {
             v1Port = await allocateFreePort(hostname);
@@ -231,7 +246,10 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
         const backend = isV2
             ? createOpencodeBackend({
                 cwd: session.path,
-                majorVersion: 'v2' as OpencodeFlavorVersion
+                majorVersion: 'v2' as OpencodeFlavorVersion,
+                ...(this.useV2AcpUpdates ? {
+                    onSessionUpdate: (sessionId: string, update: unknown) => this.handleV2AcpUpdate(sessionId, update)
+                } : {})
             })
             : createOpencodeBackend({
                 cwd: session.path,
@@ -283,7 +301,7 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
         // OPENCODE_PASSWORD (injected into the serve --stdio child env by
         // the acp parent) must be found; otherwise /compact stays disabled
         // exactly like the pre-v2 "not yet supported" fallback.
-        if (isV2) {
+        if (isV2 && !this.useV2AcpUpdates) {
             const acpPid = backend.getProcessPid?.() ?? null;
             // v2's random port is owned by the `serve --stdio` process, not
             // the acp parent — and the tree can own OTHER listeners too
@@ -313,12 +331,8 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
             }
         }
 
-        // Upstream retries are announced only on the agent's own event
-        // stream — not as ACP notifications and not on stderr. Measured
-        // against a provider stubbed to answer 429: 40 minutes, 85 retries,
-        // zero ACP updates, zero stderr bytes, and a prompt that never
-        // settled. Without this the user watches a session that looks like
-        // it is thinking and never learns it is rate limited.
+        // OpenCode v1 reports retries on its HTTP event stream. The same
+        // stream supplies retry and transcript events for v2 sessions with REST access.
         //
         // Attached here rather than at spawn time because the stream is
         // filtered by ACP session id, which only exists once new/loadSession
@@ -326,8 +340,6 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
         // nothing else, so it is deliberately neither awaited nor
         // error-checked; the subscription reports its own failures at debug
         // level and keeps the session running.
-        // v2 keeps baseUrl null until discovery succeeds above; skipping the
-        // subscription then only degrades upstream-retry visibility.
         const restBaseUrl = this.v2RestInfo?.baseUrl ?? this.baseUrl;
         if (restBaseUrl) {
         const nativeHeaders = this.v2RestInfo ? {
@@ -452,7 +464,25 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
         // here — the same flag requestExit() already set — keeps
         // availability from ever un-flipping once a switch/exit is
         // underway.
-        if (!this.shouldExit && (this.v2RestInfo !== null || this.baseUrl !== null)) {
+        if (this.useV2AcpUpdates) {
+            // The command catalog can arrive after the session replies. Only an
+            // early /compact waits for it. The rest of remote startup continues.
+            const catalog = new AbortController();
+            this.v2CompactCommandCatalog = AbortSignal.any([catalog.signal, AbortSignal.timeout(V2_COMMAND_CATALOG_WAIT_MS)]);
+            const publishCompactAvailability = () => {
+                // The caller treats false as a remote teardown notification.
+                if (!this.shouldExit && backend.hasAvailableCommand(acpSessionId, 'compact')) {
+                    this.options.onCompactAvailabilityChange?.(true);
+                }
+            };
+            backend.setAvailableCommandsUpdateListener(sessionId => {
+                if (sessionId !== acpSessionId) return;
+                catalog.abort();
+                publishCompactAvailability();
+            });
+            if (backend.hasSessionAvailableCommands(acpSessionId)) catalog.abort();
+            publishCompactAvailability();
+        } else if (!this.shouldExit && (this.v2RestInfo !== null || this.baseUrl !== null)) {
             this.options.onCompactAvailabilityChange?.(true);
         }
 
@@ -965,6 +995,7 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
             }
 
             this.stallErrorReportedForPrompt = false;
+            this.lastAcpRetryAttempt = 0;
             session.onThinkingChange(true);
             this.promptInFlight = true;
             session.client.updateAgentState?.((state) => ({ ...state, steeringActive: true }));
@@ -979,7 +1010,14 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
                 await this.nativeTranscript?.refresh();
                 void backend.refreshSessionInfo(acpSessionId, session.path);
             } catch (error) {
-                logger.warn('[opencode-remote] prompt failed', error);
+                const details = error as { code?: unknown; data?: { errorName?: unknown } } | null;
+                const providerErrorName = details?.data?.errorName;
+                logger.warn('[opencode-remote] prompt failed', {
+                    errorName: typeof providerErrorName === 'string'
+                        ? providerErrorName : error instanceof Error ? error.name : undefined,
+                    message: truncateOpencodeProviderText(error instanceof Error ? error.message : String(error)),
+                    code: details?.code
+                });
                 this.reportPromptFailure(error);
             } finally {
                 this.promptInFlight = false;
@@ -1034,6 +1072,7 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
      * comment on RemoteLauncherBase for exactly when this fires.
      */
     protected onLeavingRemote(): void {
+        if (this.useV2AcpUpdates) this.backend?.setAvailableCommandsUpdateListener(null);
         this.options.onCompactAvailabilityChange?.(false);
     }
 
@@ -1100,6 +1139,26 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
         if (isStall) {
             void this.clearStalledPrompt();
         }
+    }
+
+    private handleV2AcpUpdate(sessionId: string, update: unknown): void {
+        if (this.shouldExit || sessionId !== this.activeAcpSessionId || !isObject(update)) return;
+        if (update.sessionUpdate === 'compaction_update') {
+            this.onAcpCompactionUpdate?.(update);
+            return;
+        }
+        if ((!this.promptInFlight && !this.onAcpCompactionUpdate) || update.sessionUpdate !== 'session_info_update'
+            || !isObject(update._meta)) return;
+
+        const pending = update._meta['opencode/retry'];
+        if (pending === null) {
+            this.lastAcpRetryAttempt = 0;
+            return;
+        }
+        const retry = parseOpencodeV2RetryStatus(pending);
+        if (!retry || retry.attempt === this.lastAcpRetryAttempt) return;
+        this.lastAcpRetryAttempt = retry.attempt;
+        if (isReportableRetryAttempt(retry.attempt)) this.surfaceUpstreamRetry(retry);
     }
 
     /**
@@ -1249,7 +1308,6 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
         localId?: string
     ): Promise<void> {
         const session = this.session;
-        session.sendSessionEvent({ type: 'message', message: '📦 Compaction started' });
 
         try {
             const isCancelled = (): boolean =>
@@ -1258,6 +1316,26 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
                 || this.compactResultSuppressed;
 
             const backend = this.backend;
+            if (backend && this.useV2AcpUpdates) {
+                if (isCancelled()) return;
+                const catalog = this.v2CompactCommandCatalog;
+                if (catalog && !catalog.aborted && !backend.hasAvailableCommand(acpSessionId, 'compact')) {
+                    this.compactOperationPhase = 'await-commands';
+                    await once(catalog, 'abort', { signal: compactAbortController.signal }).catch(error => {
+                        if (!compactAbortController.signal.aborted) throw error;
+                    });
+                    if (isCancelled()) return;
+                }
+                if (!backend.hasAvailableCommand(acpSessionId, 'compact')) {
+                    session.sendSessionEvent({ type: 'message', message: 'OpenCode does not advertise /compact for this session.' });
+                    return;
+                }
+            }
+            session.sendSessionEvent({ type: 'message', message: '📦 Compaction started' });
+            if (backend && this.useV2AcpUpdates) {
+                await this.runV2AcpCompact(backend, acpSessionId, isCancelled);
+                return;
+            }
             const v2Rest = this.majorVersion === 'v2' ? this.v2RestInfo : null;
             const baseUrl = v2Rest?.baseUrl ?? this.baseUrl;
             if (!baseUrl || !backend) {
@@ -1521,6 +1599,64 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
         }
     }
 
+    private async runV2AcpCompact(
+        backend: AcpSdkBackend, sessionId: string, isCancelled: () => boolean
+    ): Promise<void> {
+        if (isCancelled()) return;
+
+        // ACP gives the terminal update the same ID as the start. Ignore
+        // orphan updates, including replayed results from an older compact.
+        let compactionId: string | undefined;
+        let result: Record<string, unknown> | undefined;
+        this.lastAcpRetryAttempt = 0;
+        this.onAcpCompactionUpdate = update => {
+            if (this.compactOperationPhase !== 'summarize' || typeof update.compactionId !== 'string') return;
+            if (update.status === 'in_progress') {
+                compactionId ??= update.compactionId;
+            } else if (update.compactionId === compactionId
+                && (update.status === 'completed' || update.status === 'failed' || update.status === 'cancelled')) {
+                result ??= update;
+            }
+        };
+
+        try {
+            const sent = await backend.prompt(sessionId, [{ type: 'text', text: '/compact' }], () => {}, {
+                preserveChildUpdates: true,
+                shouldSend: () => {
+                    if (isCancelled()) return false;
+                    this.compactOperationPhase = 'summarize';
+                    return true;
+                }
+            });
+            if (!sent || isCancelled()) return;
+
+            if (result?.status === 'completed' && compactionId) {
+                // A provider can compact its context without generating a text summary.
+                const summary = Array.isArray(result.summary) ? result.summary.flatMap(part =>
+                    isObject(part) && part.type === 'text' && typeof part.text === 'string' ? [part.text] : []
+                ).join('\n') : '';
+                this.session.client.sendAgentMessage({ type: 'compact-summary', summary },
+                    opencodeCompactionEventId(sessionId, compactionId));
+                return;
+            }
+            let message = '📦 Compaction result could not be verified.';
+            if (result?.status === 'failed') {
+                const reason = typeof result.error === 'string' && result.error.trim()
+                    ? truncateOpencodeProviderText(result.error) : 'OpenCode reported a failure.';
+                message = '📦 Compaction failed: ' + reason;
+            } else if (result?.status === 'cancelled') {
+                message = '📦 Compaction cancelled.';
+            }
+            this.session.sendSessionEvent({ type: 'message', message });
+        } catch (error) {
+            if (!isCancelled()) {
+                this.session.sendSessionEvent({ type: 'message', message: formatOpencodePromptError(error) });
+            }
+        } finally {
+            this.onAcpCompactionUpdate = null;
+        }
+    }
+
     private handleAgentMessage(message: AgentMessage): void {
         // v1 ACP strips the native summary/parent metadata (and old versions
         // strip message IDs too). The native transcript owns these text streams.
@@ -1616,6 +1752,7 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
             // waits for an in-flight POST to complete server-side.
             if (
                 leavingRemote
+                || this.compactOperationPhase === 'await-commands'
                 || this.compactOperationPhase === 'snapshot'
                 || this.compactOperationPhase === 'post-summarize'
                 || this.compactOperationPhase === 'verification'

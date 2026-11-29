@@ -1,3 +1,8 @@
+import { CursorImportActions } from './CursorImportActions'
+import { CursorSessionImportDialog } from '@/components/CursorSessionImportDialog'
+import { useLocalSessionImport } from '@/hooks/useLocalSessionImport'
+import type { LocalSessionImportApi, LocalSessionListItem } from '@/lib/localSessionImport'
+import { apiErrorMessage } from '@/api/client'
 import { useProjectPreferences } from '@/hooks/useProjectPreferences'
 import { ProjectManager } from './ProjectManager'
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
@@ -247,6 +252,21 @@ export function NewSession(props: {
     const [isBulkImportingOpencodeSessions, setIsBulkImportingOpencodeSessions] = useState(false)
     const [isOpencodeImportDialogOpen, setIsOpencodeImportDialogOpen] = useState(false)
     const opencodeLoadGenerationRef = useRef(0)
+    const cursorImportApiAdapter = useMemo<LocalSessionImportApi>(() => ({
+        getLocalSessions: (_flavor, cwd, adapterMachineId) => props.api.getCursorSessions(cwd ?? null, adapterMachineId ?? null),
+        importLocalSessions: (_flavor, payload) => props.api.importCursorSessions(payload)
+    }), [props.api])
+    const cursorImport = useLocalSessionImport({
+        api: cursorImportApiAdapter,
+        flavor: 'cursor',
+        directory,
+        machineId,
+        auto: false
+    })
+    const [selectedCursorImportSessionId, setSelectedCursorImportSessionId] = useState<string | null>(null)
+    const [isImportingCursorSession, setIsImportingCursorSession] = useState(false)
+    const [isBulkImportingCursorSessions, setIsBulkImportingCursorSessions] = useState(false)
+    const [isCursorImportDialogOpen, setIsCursorImportDialogOpen] = useState(false)
     const [isCreating, setIsCreating] = useState(false)
     const createInFlightRef = useRef(false)
     const [isBulkImportingCodexSessions, setIsBulkImportingCodexSessions] = useState(false)
@@ -267,6 +287,8 @@ export function NewSession(props: {
         || isBulkImportingPiSessions
         || isImportingOpencodeSession
         || isBulkImportingOpencodeSessions
+        || isImportingCursorSession
+        || isBulkImportingCursorSessions
     )
     const worktreeInputRef = useRef<HTMLInputElement>(null)
     const preserveRestoredDraftRef = useRef(Boolean(continueFrom || editorDraft))
@@ -1244,6 +1266,18 @@ export function NewSession(props: {
         }
     }, [agent, machineId, props.api, trimmedDirectory, t])
 
+    useEffect(() => {
+        setSelectedCursorImportSessionId((current) => current && cursorImport.sessions.some((session) => session.id === current) ? current : null)
+    }, [cursorImport.sessions])
+
+    const formatCursorImportError = useCallback((code?: string, message?: string): string => {
+        if (!code) return message?.trim() || t('cursorImport.failed.body')
+        const key = `cursorImport.error.${code}` as const
+        const localized = t(key)
+        if (localized !== key) return localized
+        return message?.trim() || t('cursorImport.failed.body')
+    }, [t])
+
     const formatOpencodeImportError = useCallback((_code?: string, message?: string): string => {
         return message?.trim() || t('opencodeSync.failed.body')
     }, [t])
@@ -1568,6 +1602,66 @@ export function NewSession(props: {
         trimmedDirectory
     ])
 
+    const handleBulkImportCursorSessions = useCallback(async (sessionIds: string[]) => {
+        if (isBulkImportingCursorSessions || cursorImport.isLoading) return
+        setIsBulkImportingCursorSessions(true)
+        try {
+            const result = await props.api.importCursorSessions({
+                sessionIds,
+                cwd: trimmedDirectory || null,
+                machineId: cursorImport.machineId ?? machineId
+            })
+            const importedCount = result.results.filter((item) => item.hapiSessionId && !item.error && item.action === 'created').length
+            const failed = result.results.filter((item) => item.error)
+            if (importedCount > 0) {
+                addToast({
+                    title: t('cursorImport.success.title'),
+                    body: t('cursorImport.success.body', { n: importedCount }),
+                    sessionId: '',
+                    url: ''
+                })
+                await refetchSessions()
+                await cursorImport.refresh()
+            }
+            if (failed.length > 0) {
+                const first = failed[0]!.error!
+                addToast({
+                    title: t('cursorImport.failed.title'),
+                    body: t('cursorImport.failed.partial', {
+                        failed: failed.length,
+                        reason: formatCursorImportError(first.code, first.message)
+                    }),
+                    sessionId: '',
+                    url: ''
+                })
+                return
+            }
+            setIsCursorImportDialogOpen(false)
+            setSelectedCursorImportSessionId(null)
+        } catch (importError) {
+            addToast({
+                title: t('cursorImport.failed.title'),
+                body: apiErrorMessage(importError, t('cursorImport.failed.body')),
+                sessionId: '',
+                url: ''
+            })
+        } finally {
+            setIsBulkImportingCursorSessions(false)
+        }
+    }, [
+        addToast,
+        cursorImport.isLoading,
+        cursorImport.machineId,
+        cursorImport.refresh,
+        formatCursorImportError,
+        isBulkImportingCursorSessions,
+        machineId,
+        props.api,
+        refetchSessions,
+        t,
+        trimmedDirectory
+    ])
+
     const selectedCodexImportSession = useMemo(
         () => codexImportSessions.find((session) => session.id === selectedCodexImportSessionId) ?? null,
         [codexImportSessions, selectedCodexImportSessionId]
@@ -1579,6 +1673,10 @@ export function NewSession(props: {
     const selectedOpencodeImportSession = useMemo(
         () => opencodeImportSessions.find((session) => session.id === selectedOpencodeImportSessionId) ?? null,
         [opencodeImportSessions, selectedOpencodeImportSessionId]
+    )
+    const selectedCursorImportSession = useMemo(
+        () => cursorImport.sessions.find((session) => session.id === selectedCursorImportSessionId) ?? null,
+        [cursorImport.sessions, selectedCursorImportSessionId]
     )
     // Pi history import reopens the native session as-is; the launch-only
     // model/effort controls would silently not apply, so hide them.
@@ -1858,6 +1956,11 @@ export function NewSession(props: {
         if (session.cwd?.trim()) setDirectory(session.cwd.trim())
     }, [])
 
+    const handleSelectCursorImportSession = useCallback((session: LocalSessionListItem) => {
+        setSelectedCursorImportSessionId(session.id)
+        if (session.cwd?.trim()) setDirectory(session.cwd.trim())
+    }, [])
+
     const handlePathClick = useCallback((path: string) => {
         defaultApplied.current = true
         setDirectory(path)
@@ -1962,7 +2065,7 @@ export function NewSession(props: {
     async function handleCreate() {
         if (!machineId || !trimmedDirectory || createInFlightRef.current) return
 
-        if (props.onStartChat && (initialPrompt.trim() || initialImages.length) && !continueFrom && !selectedCodexImportSession && !selectedPiImportSession) {
+        if (props.onStartChat && (initialPrompt.trim() || initialImages.length) && !continueFrom && !selectedCodexImportSession && !selectedPiImportSession && !selectedCursorImportSession) {
             props.onStartChat(buildCompositionState())
             return
         }
@@ -2106,6 +2209,29 @@ export function NewSession(props: {
                 return
             }
 
+            if (agent === 'cursor' && selectedCursorImportSession) {
+                setIsImportingCursorSession(true)
+                const result = await props.api.importCursorSessions({
+                    sessionIds: [selectedCursorImportSession.id],
+                    cwd: selectedCursorImportSession.cwd ?? trimmedDirectory,
+                    machineId: cursorImport.machineId ?? machineId
+                })
+                const imported = result.results.find((item) => item.cursorSessionId === selectedCursorImportSession.id)
+                if (imported?.error) {
+                    setIsImportingCursorSession(false)
+                    haptic.notification('error')
+                    setError(formatCursorImportError(imported.error.code, imported.error.message))
+                    return
+                }
+                if (!imported?.hapiSessionId) throw new Error(result.error || t('cursorImport.failed.body'))
+                const reopened = await props.api.reopenSession(imported.hapiSessionId)
+                haptic.notification('success')
+                clearNewSessionFormDraft()
+                setLastUsedMachineId(machineId)
+                props.onSuccess(reopened.sessionId)
+                return
+            }
+
             const result = await spawnSession({ ...buildLaunchInput(), machineId, groupId: targetGroupId })
 
 
@@ -2139,6 +2265,7 @@ export function NewSession(props: {
             setIsImportingCodexSession(false)
             setIsImportingPiSession(false)
             setIsImportingOpencodeSession(false)
+            setIsImportingCursorSession(false)
             haptic.notification('error')
             setError(e instanceof Error ? e.message : 'Failed to create session')
         } finally {
@@ -2385,6 +2512,19 @@ export function NewSession(props: {
                     onClear={() => setSelectedOpencodeImportSessionId(null)}
                 />
             ) : null}
+            {!props.editor && !continueFrom && agent === 'cursor' ? (
+                <CursorImportActions
+                    selectedSession={selectedCursorImportSession}
+                    isLoading={cursorImport.isLoading}
+                    isDisabled={isFormDisabled}
+                    error={cursorImport.error}
+                    onChooseHistory={() => {
+                        setIsCursorImportDialogOpen(true)
+                        void cursorImport.refresh()
+                    }}
+                    onClear={() => setSelectedCursorImportSessionId(null)}
+                />
+            ) : null}
             <ModelChoices
                 options={modelPreferences.loading ? [] : visibleModelChoices}
                 showAgent={effectiveFilter === 'all'}
@@ -2483,7 +2623,7 @@ export function NewSession(props: {
                     await modelPreferences.save(preference)
                     if (preference.agent === agent && preference.modelId === displayedModel && preference.speed) {
                         if (agent === 'codex') setServiceTier(preference.speed)
-                        if (agent === 'cursor' && cursorSpeedOptions && preference.speed !== 'ultrafast') setModel(cursorSpeedOptions[preference.speed])
+                        if (agent === 'cursor' && cursorSpeedOptions && (preference.speed === 'standard' || preference.speed === 'fast')) setModel(preference.speed === 'standard' ? cursorSpeedOptions.standard : cursorSpeedOptions.fast)
                     }
                     if ((preference.agent === 'codex' && preference.modelId === model) || (preference.agent === 'opencode' && preference.modelId === opencodeEffectiveModelId)) setModelReasoningEffort('default')
                     if (preference.agent === 'agy' && preference.modelId === agyBase && preference.reasoningEffort) {
@@ -2497,7 +2637,7 @@ export function NewSession(props: {
                         if (fallback) applyModelChoice(fallback)
                     }
                 }} /> : null}
-            {!projectManagerOpen && !modelManagerOpen && props.onStartChat && !props.editor && !continueFrom && !selectedCodexImportSession && !selectedPiImportSession ? <div className="px-3 py-3">
+            {!projectManagerOpen && !modelManagerOpen && props.onStartChat && !props.editor && !continueFrom && !selectedCodexImportSession && !selectedPiImportSession && !selectedCursorImportSession ? <div className="px-3 py-3">
                 <InitialPrompt label={t('newSession.initialPrompt')} value={initialPrompt} onChange={setInitialPrompt}
                     images={initialImages} onImagesChange={setInitialImages} onReadingChange={setReadingImages}
                     agent={agent} disabled={isFormDisabled} placeholder={t('batch.promptPlaceholder')}
@@ -2510,7 +2650,7 @@ export function NewSession(props: {
             ) : null}
 
             {!props.editor ? <ActionButtons
-                isPending={isCreating || isPending || isImportingCodexSession || isImportingPiSession}
+                isPending={isCreating || isPending || isImportingCodexSession || isImportingPiSession || isImportingCursorSession}
                 canCreate={canCreate}
                 isDisabled={isFormDisabled || readingImages}
                 createLabel={createLabel}
@@ -2519,7 +2659,7 @@ export function NewSession(props: {
                 managing={projectManagerOpen || modelManagerOpen}
                 onManageProjects={() => { setModelManagerOpen(false); setProjectManagerOpen(open => !open) }}
                 manageProjectsOpen={projectManagerOpen}
-                onAddChat={props.onAddChat && !selectedCodexImportSession && !selectedPiImportSession ? handleAddChat : undefined}
+                onAddChat={props.onAddChat && !selectedCodexImportSession && !selectedPiImportSession && !selectedCursorImportSession ? handleAddChat : undefined}
                 onManageModels={modelManagerOpen || (effectiveFilter !== 'all' && effectiveFilter === agent && agent !== 'dsh' && showPiLaunchConfig) ? () => { setProjectManagerOpen(false); setModelManagerOpen(open => !open) } : undefined}
                 manageModelsOpen={modelManagerOpen}
                 showManageModelsOnMobile={agent === 'agy'}
@@ -2587,6 +2727,26 @@ export function NewSession(props: {
                 }}
                 isPending={isBulkImportingOpencodeSessions}
                 isLoading={isLoadingOpencodeImportSessions}
+            />
+            <CursorSessionImportDialog
+                isOpen={isCursorImportDialogOpen}
+                onClose={() => setIsCursorImportDialogOpen(false)}
+                sessions={cursorImport.sessions}
+                currentSessionId={selectedCursorImportSessionId}
+                currentWorkDirectory={trimmedDirectory}
+                onConfirm={async (sessionIds) => {
+                    if (sessionIds.length === 1) {
+                        const session = cursorImport.sessions.find((candidate) => candidate.id === sessionIds[0])
+                        if (session) {
+                            handleSelectCursorImportSession(session)
+                            setIsCursorImportDialogOpen(false)
+                        }
+                        return
+                    }
+                    await handleBulkImportCursorSessions(sessionIds)
+                }}
+                isPending={isBulkImportingCursorSessions}
+                isLoading={cursorImport.isLoading}
             />
             <ConfirmDialog
                 isOpen={isDuplicateMergeConfirmOpen && duplicateSessionGroups.length > 0}

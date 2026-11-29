@@ -1,3 +1,5 @@
+import { usesSessionModelReasoningEffort } from '@hapi/protocol'
+
 /** Labels shared by SessionHeader and composer StatusBar for supported reasoning providers. */
 
 export function formatCompactReasoningLabel(effort?: string | null): string {
@@ -21,7 +23,7 @@ export function getReasoningEffortForFlavor(
     modelReasoningEffort?: string | null,
     effort?: string | null
 ): string | null {
-    if (agentFlavor === 'codex' || agentFlavor === 'opencode') {
+    if (usesSessionModelReasoningEffort(agentFlavor)) {
         return modelReasoningEffort?.trim() || null
     }
     if (agentFlavor === 'pi') {
@@ -34,16 +36,6 @@ export function shouldShowReasoningStatusLabel(
     agentFlavor: string | null | undefined,
     reasoningEffort?: string | null
 ): boolean {
-    // Codex and OpenCode keep a reasoning label, including an unset default.
-    if (agentFlavor === 'codex' || agentFlavor === 'opencode') return true
-    // Pi has no meaningful default for non-reasoning models; only show a real level.
+    if (usesSessionModelReasoningEffort(agentFlavor)) return true
     return agentFlavor === 'pi' && Boolean(reasoningEffort?.trim())
-}
-
-/** Codex-only aliases retained for tool-card and thread call sites. */
-export const formatCompactCodexReasoningLabel = formatCompactReasoningLabel
-export const formatCodexReasoningLabel = formatReasoningLabel
-
-export function shouldShowCodexReasoningLabel(agentFlavor: string | null | undefined): boolean {
-    return agentFlavor === 'codex' || agentFlavor === 'opencode'
 }
