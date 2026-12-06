@@ -24,7 +24,7 @@ export function getOpencodeReasoningEffortRefetchInterval(
     if (!enabled) {
         return false
     }
-    const targetModelId = data?.targetModelId ?? sessionModel
+    const targetModelId = sessionModel ?? data?.targetModelId
     if (
         data
         && data.currentModelId
@@ -57,6 +57,7 @@ export function useOpencodeReasoningEffortOptions(args: {
     options: Array<{ value: string; name?: string }>
     currentValue: string | null
     isLoading: boolean
+    isModelPending: boolean
     error: string | null
 } {
     const { api, sessionId, sessionModel } = args
@@ -101,7 +102,7 @@ export function useOpencodeReasoningEffortOptions(args: {
                 mismatchBaselineRef.current = 0
             }
             latestUpdateCountRef.current = totalUpdateCount
-            const targetModelId = data?.targetModelId ?? sessionModel
+            const targetModelId = sessionModel ?? data?.targetModelId
             const mismatchActive = Boolean(
                 data
                 && data.currentModelId
@@ -124,9 +125,10 @@ export function useOpencodeReasoningEffortOptions(args: {
         || query.data.currentModelId === targetModelId
 
     return {
-        options: optionsAreCurrent ? (query.data?.options ?? []) : [],
-        currentValue: optionsAreCurrent ? (query.data?.currentValue ?? null) : null,
+        options: optionsAreCurrent && query.data?.success ? (query.data.options ?? []) : [],
+        currentValue: optionsAreCurrent && query.data?.success ? (query.data.currentValue ?? null) : null,
         isLoading: query.isLoading,
+        isModelPending: !optionsAreCurrent,
         error: query.data?.success === false
             ? (query.data.error ?? 'Failed to load OpenCode reasoning effort options')
             : query.error instanceof Error

@@ -306,16 +306,16 @@ export function SessionHeader(props: {
         || null
     const projectLabel = projectDirectory ? basename(projectDirectory) : null
     const projectHue = projectDirectory ? getProjectLabelHue(projectDirectory) : null
-    const modelChip = modelLabel
-        ? modelChipText({
-            name: modelLabel.value,
-            wireId: session.model,
-            flavor: agentFlavor,
-            modelReasoningEffort: session.modelReasoningEffort,
-            effort: session.effort,
-            speedLabel,
-        })
-        : null
+    const modelChip = !modelLabel ? null
+        : agentFlavor === 'opencode' ? modelLabel.value
+            : modelChipText({
+                name: modelLabel.value,
+                wireId: session.model,
+                flavor: agentFlavor,
+                modelReasoningEffort: session.modelReasoningEffort,
+                effort: session.effort,
+                speedLabel,
+            })
     const showMobileModel = headerMetadata.model && modelChip !== null
     const mobileSecondary = selectMobileSessionHeaderSecondary({
         project: headerMetadata.project && projectLabel !== null,
@@ -337,10 +337,7 @@ export function SessionHeader(props: {
         : mobileSecondary === 'worktree' ? worktreeBranch
         : mobileSecondary === 'fastMode' ? speedLabel
         : null
-    const mobileModelChip = modelChip?.startsWith('Muse Spark ')
-        ? modelChip.replace(/\s+Contributor\b/, '')
-        : modelChip
-    const mobileSummary = showMobileModel ? mobileModelChip : mobileSecondaryValue
+    const mobileSummary = showMobileModel ? modelChip : mobileSecondaryValue
 
     const [menuOpen, setMenuOpen] = useState(false)
     const [detailsOpen, setDetailsOpen] = useState(false)
@@ -554,7 +551,7 @@ export function SessionHeader(props: {
             onClick={() => setDetailsOpen(true)}
         >
             {headerMetadata.agent && agentLabel ? <AgentFlavorIcon flavor={session.metadata?.flavor} className="h-3.5 w-3.5 shrink-0 -translate-y-px" /> : null}
-            <span data-testid={showMobileModel ? 'session-header-mobile-model' : undefined} className="truncate">{mobileSummary}</span>
+            <span data-testid={showMobileModel ? 'session-header-mobile-model' : undefined} className={showMobileModel && agentFlavor === 'opencode' ? 'line-clamp-2 [overflow-wrap:anywhere]' : 'truncate'}>{mobileSummary}</span>
             {showMobileModel && isModelChanging ? <ModelChangingStatus /> : null}
         </button>
     ) : null)
@@ -639,7 +636,7 @@ export function SessionHeader(props: {
                                     {headerMetadata.showLabels ? `${t('session.item.machine')}: ` : ''}{machineLabel}
                                 </span>
                             ) : null}
-                            {headerMetadata.reasoning && reasoningLabel && !modelChip ? (
+                            {headerMetadata.reasoning && reasoningLabel && (!modelChip || agentFlavor === 'opencode') ? (
                                 <span data-testid="session-header-reasoning">
                                     {reasoningLabel}
                                 </span>
@@ -754,7 +751,7 @@ export function SessionHeader(props: {
                     </DialogHeader>
                     <dl className="mt-4 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
                         {agentLabel ? <><dt className="text-[var(--app-hint)]">{t('session.item.agent')}</dt><dd className="min-w-0 break-all">{agentLabel}</dd></> : null}
-                        {modelLabel ? <><dt className="text-[var(--app-hint)]">{t('session.item.model')}</dt><dd className="min-w-0 break-all">{prettyModelName(modelLabel.value)}</dd></> : null}
+                        {modelLabel ? <><dt className="text-[var(--app-hint)]">{t('session.item.model')}</dt><dd className="min-w-0 break-all">{agentFlavor === 'opencode' ? modelLabel.value : prettyModelName(modelLabel.value)}</dd></> : null}
                         {gitBranch ? <><dt className="text-[var(--app-hint)]">{t('session.item.branch')}</dt><dd className="min-w-0 break-all select-text">{gitBranch}</dd></> : null}
                         {reasoningEffort ? <><dt className="text-[var(--app-hint)]">{t('settings.display.sessionHeader.reasoning')}</dt><dd className="min-w-0 break-all">{formatCodexReasoningEffortLabel(reasoningEffort)}</dd></> : null}
                         {machineLabel ? <><dt className="text-[var(--app-hint)]">{t('session.item.machine')}</dt><dd className="min-w-0 break-all">{machineLabel}</dd></> : null}

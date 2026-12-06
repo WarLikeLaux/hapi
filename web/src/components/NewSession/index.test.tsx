@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render as renderWithTestingLibrary, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import type { ApiClient } from '@/api/client'
 import type { ClaudeModelSummary, CodexModelsResponse, Machine, OpencodeModelsResponse, PiModelSummary } from '@/types/api'
@@ -13,6 +13,13 @@ import {
     savePreferredLaunchSettings,
     savePreferredYoloMode
 } from './preferences'
+
+function render(ui: ReactNode) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    return renderWithTestingLibrary(ui, {
+        wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    })
+}
 
 const mocks = vi.hoisted(() => ({
     popularModels: [] as Array<{ agent: 'codex' | 'cursor' | 'opencode'; model: string; sessionCount: number; lastUsedAt: number }>,
@@ -2262,6 +2269,27 @@ describe('NewSession launch preferences', () => {
         await waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({
             agent: 'opencode', model: 'vclaude/claude-sonnet-5-5'
         })))
+    })
+
+    it('shows only saved aliases and OpenCode catalog names in Manage models', async () => {
+        mocks.directoryExists = true
+        const deepseek = 'opencode-go/deepseek-v4.1-flash'
+        const muse = 'opencode-go/muse-spark-1.3-contributor'
+        mocks.opencodeModels = [
+            { modelId: deepseek, name: 'OpenCode Go / DeepSeek V4.1 Flash 1017' },
+            { modelId: muse, name: 'OpenCode Go / Muse Spark 1.3 Contributor' },
+        ]
+        mocks.modelPreferences = [
+            { agent: 'opencode', modelId: deepseek, pinned: true, alias: null },
+            { agent: 'opencode', modelId: muse, pinned: true, alias: 'My Muse (High)' },
+        ]
+        render(<NewSession initialAgent="opencode" api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory={'C:\repo'} onSuccess={mocks.onSuccess} onCancel={() => {}} />)
+        await act(async () => {})
+        fireEvent.click(screen.getByRole('radio', { name: 'OpenCode' }))
+        fireEvent.click(await screen.findByRole('button', { name: 'Manage models' }))
+
+        expect(await screen.findByRole('textbox', { name: 'Alias for OpenCode Go / DeepSeek V4.1 Flash 1017' })).toHaveValue('')
+        expect(screen.getByRole('textbox', { name: 'Alias for My Muse (High)' })).toHaveValue('My Muse (High)')
     })
 
     it('launches DeepSeek V4.1 Flash from the quick pick even when the discovered catalog omits it', async () => {

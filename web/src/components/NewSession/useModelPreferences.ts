@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { queryKeys } from '@/lib/query-keys'
 import type { ApiClient, ModelPreference } from '@/api/client'
 
 export function useModelPreferences(api: ApiClient) {
+    const queryClient = useQueryClient()
     const [preferences, setPreferences] = useState<ModelPreference[]>([])
     const [error, setError] = useState<string | null>(null)
     const [loading, setLoading] = useState(true)
@@ -30,6 +33,7 @@ export function useModelPreferences(api: ApiClient) {
                     }
                     return next
                 })
+                void queryClient.invalidateQueries({ queryKey: queryKeys.modelPreferences })
                 setError(null)
             } catch {
                 setError('newSession.models.saveFailed')
@@ -37,13 +41,14 @@ export function useModelPreferences(api: ApiClient) {
         })
         pendingWrite.current = write
         return write
-    }, [api])
+    }, [api, queryClient])
 
     const reorder = useCallback((agent: ModelPreference['agent'], modelIds: string[]) => {
         const write = pendingWrite.current.then(async () => {
             try {
                 const result = await api.reorderModelPreferences(agent, modelIds)
                 setPreferences(result.preferences)
+                void queryClient.invalidateQueries({ queryKey: queryKeys.modelPreferences })
                 setError(null)
             } catch {
                 setError('newSession.models.saveFailed')
@@ -51,7 +56,7 @@ export function useModelPreferences(api: ApiClient) {
         })
         pendingWrite.current = write
         return write
-    }, [api])
+    }, [api, queryClient])
 
     return { preferences, error, loading, save, reorder }
 }

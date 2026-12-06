@@ -57,7 +57,6 @@ import { Autocomplete } from '@/components/ChatInput/Autocomplete'
 import type { AgentActivity } from '@/lib/agentActivity'
 import { getSessionSpeedLabel } from '@/lib/sessionFastMode'
 import { modelChipText } from '@/lib/modelChipLabel'
-import { OPENCODE_HARDCODED_LABEL } from '@/components/NewSession/hardcodedModels'
 import { StatusBar, type StatusBarInputTranslation } from '@/components/AssistantChat/StatusBar'
 import {
     ComposerButtons,
@@ -298,39 +297,48 @@ function settingsChipClass(selected: boolean): string {
 
 type CompactChoice = { key: string; label: string; selected: boolean; onSelect: () => void }
 
-function CompactChoices({ options, disabled, limitDesktop = false }: {
+function CompactChoices({ options, disabled, limitDesktop = false, primaryOptions }: {
     options: CompactChoice[]
     disabled: boolean
     limitDesktop?: boolean
+    primaryOptions?: CompactChoice[]
 }) {
     const { t } = useTranslation()
     const [position, setPosition] = useState<{ left: number; bottom: number } | null>(null)
     const selectedIndex = options.findIndex((option) => option.selected)
     const visible = (index: number) => index < (selectedIndex >= 2 ? 1 : 2) || index === selectedIndex
+    const popupOptions = primaryOptions
+        ? options.filter((option) => !primaryOptions.includes(option))
+        : options
+    const hasPopup = primaryOptions ? popupOptions.length > 0 : options.length > 2
     return (
-        <div className="flex min-w-0 flex-1 flex-wrap gap-2 max-sm:flex-nowrap">
-            {options.map((option, index) => (
+        <div className={`flex min-w-0 flex-1 flex-wrap gap-2 ${primaryOptions ? 'max-sm:gap-1.5' : 'max-sm:flex-nowrap'}`}>
+            {(primaryOptions ?? options).map((option, index) => (
                 <button key={option.key} type="button" aria-pressed={option.selected} disabled={disabled}
-                    className={`${settingsChipClass(option.selected)} min-w-0 max-w-full truncate ${!visible(index) ? (limitDesktop ? 'hidden' : 'max-sm:hidden') : ''} ${limitDesktop && options.length > 2 && selectedIndex >= 0 && index !== selectedIndex ? 'max-sm:hidden' : ''}`}
+                    className={`${settingsChipClass(option.selected)} min-w-0 max-w-full ${primaryOptions
+                        ? 'break-words text-left'
+                        : `truncate ${!visible(index) ? (limitDesktop ? 'hidden' : 'max-sm:hidden') : ''} ${limitDesktop && options.length > 2 && selectedIndex >= 0 && index !== selectedIndex ? 'max-sm:hidden' : ''}`}`}
                     onClick={option.onSelect} onMouseDown={(event) => event.preventDefault()}>
                     {option.label}
                 </button>
             ))}
-            {options.length > 2 ? (
-                <button type="button" aria-label={t('chat.message.showMore')} aria-expanded={position !== null}
+            {hasPopup ? (
+                <button type="button" aria-label={t(primaryOptions ? 'misc.otherModels' : 'chat.message.showMore')} aria-expanded={position !== null}
                     disabled={disabled} className={`${settingsChipClass(false)} shrink-0 ${limitDesktop ? '' : 'sm:hidden'}`}
                     onClick={(event) => {
                         if (position) { setPosition(null); return }
                         const rect = event.currentTarget.getBoundingClientRect()
                         setPosition({ left: Math.max(8, Math.min(rect.right - 220, window.innerWidth - 228)), bottom: window.innerHeight - rect.top + 8 })
                     }}>
-                    {limitDesktop ? <><span className="sm:hidden">…</span><span className="max-sm:hidden">{t('misc.otherModels')}</span></> : '…'}
+                    {primaryOptions ? t('misc.otherModels')
+                        : limitDesktop ? <><span className="sm:hidden">…</span><span className="max-sm:hidden">{t('misc.otherModels')}</span></>
+                            : '…'}
                 </button>
             ) : null}
-            {position && createPortal(
+            {position && hasPopup && createPortal(
                 <div data-compact-choices-popup className="fixed z-[100] flex max-h-60 w-[220px] flex-col gap-1 overflow-y-auto rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-2 shadow-lg"
                     style={{ left: position.left, bottom: position.bottom }}>
-                    {options.map((option) => (
+                    {popupOptions.map((option) => (
                         <button key={option.key} type="button" aria-pressed={option.selected} disabled={disabled}
                             className={`${settingsChipClass(option.selected)} text-left`} onClick={() => { setPosition(null); option.onSelect() }}>
                             {option.label}
@@ -388,6 +396,9 @@ export function HappyComposer(props: {
      *  pick was sent. Used to keep the bottom pill truthful instead of sitting
      *  on a bare "Default" while a real model is in use. */
     minimaxCurrentModelId?: string | null
+    opencodePinnedModelIds?: string[]
+    opencodeCurrentEffort?: string | null
+    opencodeEffortStatus?: 'loading' | 'switching' | 'ready'
     availableModelReasoningEffortOptions?: Array<{ value: string; name?: string }>
     /** Codex: the effort codex's own config uses when nothing is set — names the no-pick option. */
     defaultModelReasoningEffort?: string | null
@@ -1851,7 +1862,21 @@ export function HappyComposer(props: {
             && modelEffortOptions
             && modelEffortOptions.length > 1
         )
-    const showModelReasoningEffortSettings = Boolean(onModelReasoningEffortChange && codexReasoningEffortOptions.length > 0)
+    const isOpencode = agentFlavor === 'opencode'
+    const selectedReasoningEffort = isOpencode
+        && !codexReasoningEffortOptions.some((option) => option.value === modelReasoningEffort)
+        ? props.opencodeCurrentEffort : modelReasoningEffort
+    const showModelReasoningEffortSettings = Boolean(onModelReasoningEffortChange
+        && codexReasoningEffortOptions.length > (isOpencode ? 1 : 0))
+    const singleOpencodeEffort = isOpencode && codexReasoningEffortOptions.length === 1
+        ? codexReasoningEffortOptions[0].label : null
+    const opencodeEffortMessage = singleOpencodeEffort
+        ? t('composer.opencodeEffort.single', { level: singleOpencodeEffort })
+        : props.opencodeEffortStatus === 'switching' ? t('composer.opencodeEffort.switching')
+            : props.opencodeEffortStatus === 'loading' ? t('composer.opencodeEffort.loading')
+                : props.opencodeEffortStatus === 'ready' ? t('composer.opencodeEffort.unavailable') : null
+    const showOpencodeEffortMessage = Boolean(isOpencode && onModelReasoningEffortChange
+        && !showModelReasoningEffortSettings && opencodeEffortMessage)
     // For Pi: hide effort while the selected model is unresolved (catalog
     // still loading/failed) or explicitly has reasoning: false — the generic
     // fallback levels would mutate a set_thinking_level the model may reject.
@@ -1866,6 +1891,7 @@ export function HappyComposer(props: {
         || showModelSettings
         || showModelEffortSettings
         || showModelReasoningEffortSettings
+        || showOpencodeEffortMessage
         || showEffortSettings
         || showFastModeSettings
     )
@@ -1971,8 +1997,8 @@ export function HappyComposer(props: {
                     ? codexReasoningEffortOptions.filter((option) => option.value !== null)
                     : codexReasoningEffortOptions
                 const current = effortAction === 'cycle' && agentFlavor !== 'codex'
-                    ? modelReasoningEffort
-                    : modelReasoningEffort ?? defaultModelReasoningEffort
+                    ? selectedReasoningEffort
+                    : selectedReasoningEffort ?? defaultModelReasoningEffort
                 changeEffort(options, current, handleModelReasoningEffortChange)
             } else if (showEffortSettings) {
                 const current = agentFlavor === 'pi' && !effort
@@ -1994,7 +2020,7 @@ export function HappyComposer(props: {
         controlsDisabled, collaborationMode, onCollaborationModeChange,
         showCopilotAgentModeSettings, copilotAgentMode, handleCopilotAgentModeChange,
         permissionModes, permissionMode, onPermissionModeChange,
-        showModelReasoningEffortSettings, codexReasoningEffortOptions, modelReasoningEffort, defaultModelReasoningEffort, handleModelReasoningEffortChange,
+        showModelReasoningEffortSettings, codexReasoningEffortOptions, selectedReasoningEffort, defaultModelReasoningEffort, handleModelReasoningEffortChange,
         showEffortSettings, effort, selectedPiModel, claudeEffortOptions, handleEffortChange,
         showModelEffortSettings, modelEffortOptions, selectedModelVariant, handleModelEffortChange])
     const modelValueLabel = useMemo(() => {
@@ -2015,7 +2041,6 @@ export function HappyComposer(props: {
             return selectedMinimaxModel.name ?? selectedMinimaxModel.modelId
         }
         if (modelOptions.length === 0) {
-            if (agentFlavor === 'opencode') return model?.trim() || OPENCODE_HARDCODED_LABEL
             return model?.trim() || undefined
         }
         const rawKey = selectedModelBase !== undefined ? selectedModelBase : model
@@ -2057,17 +2082,16 @@ export function HappyComposer(props: {
     const reasoningEffortValueLabel = useMemo(() => {
         if (isNarrowViewport) return undefined
         if (!onModelReasoningEffortChange) return undefined
-        if (agentFlavor !== 'codex' && agentFlavor !== 'opencode') return undefined
+        if (agentFlavor !== 'codex') return undefined
         // Same gate as the sheet section: without rows there is nothing to show.
         if (codexReasoningEffortOptions.length === 0) return undefined
-        const effectiveEffort = modelReasoningEffort
-            ?? (agentFlavor === 'codex' ? defaultModelReasoningEffort : null)
+        const effectiveEffort = modelReasoningEffort ?? defaultModelReasoningEffort
         const option = codexReasoningEffortOptions.find((candidate) => candidate.value === effectiveEffort)
         return option?.label ?? (effectiveEffort ? formatCodexReasoningEffortLabel(effectiveEffort) : 'Default')
     }, [isNarrowViewport, onModelReasoningEffortChange, agentFlavor, modelReasoningEffort, defaultModelReasoningEffort, codexReasoningEffortOptions])
     // One pill: icon + pretty name + Fast + (Effort). Effort is display-only.
     const modelPillLabel = useMemo(() => {
-        if (!modelValueLabel) return undefined
+        if (!modelValueLabel || isOpencode) return modelValueLabel
         return modelChipText({
             name: modelValueLabel,
             wireId: model,
@@ -2077,7 +2101,7 @@ export function HappyComposer(props: {
             effortLabel: effortValueLabel ?? reasoningEffortValueLabel,
             speedLabel: getSessionSpeedLabel(agentFlavor, serviceTier, model),
         })
-    }, [modelValueLabel, model, agentFlavor, modelReasoningEffort, effort, effortValueLabel, reasoningEffortValueLabel, serviceTier, isGlmBrandedClaude])
+    }, [modelValueLabel, isOpencode, model, agentFlavor, modelReasoningEffort, effort, effortValueLabel, reasoningEffortValueLabel, serviceTier, isGlmBrandedClaude])
 
     // Wrapper for DOM onClick consumers: never leak the MouseEvent into the
     // `section` parameter (the gear must always open the full sheet).
@@ -2102,15 +2126,46 @@ export function HappyComposer(props: {
         const sheetOthersOn = settingsSection === null && !cursorVariantDrillDownActive
         const sheetModelSettings = showModelSettings && sheetModelAreaOn
         const sheetModelEffortSettings = showModelEffortSettings && (cursorVariantDrillDownActive || settingsSection !== 'model')
-        const sheetModelReasoningEffortSettings = showModelReasoningEffortSettings && sheetEffortAreaOn
+        const sheetModelReasoningEffortSettings = (showModelReasoningEffortSettings || showOpencodeEffortMessage) && sheetEffortAreaOn
         const sheetEffortSettings = showEffortSettings && sheetEffortAreaOn
         const sheetFastModeSettings = showFastModeSettings && sheetOthersOn
         const sheetCopilotAgentModeSettings = showCopilotAgentModeSettings && sheetOthersOn
         const sheetModelAreaSettings = sheetModelSettings || sheetModelEffortSettings || sheetModelReasoningEffortSettings || sheetEffortSettings
         if (showSettings && ((showModelSettings && settingsSection === null) || sheetCopilotAgentModeSettings || sheetModelSettings || sheetModelEffortSettings || sheetModelReasoningEffortSettings || sheetEffortSettings || sheetFastModeSettings)) {
+            const reasoningChoices = codexReasoningEffortOptions
+                .filter((option) => !defaultModelReasoningEffort || option.value !== defaultModelReasoningEffort)
+                .map((option) => ({
+                    key: option.value ?? 'default',
+                    label: option.label,
+                    selected: selectedReasoningEffort === option.value
+                        || (option.value === null && selectedReasoningEffort === defaultModelReasoningEffort),
+                    onSelect: () => handleModelReasoningEffortChange(option.value),
+                }))
+            const modelChoices = agentFlavor === 'pi'
+                ? (piModelGroups ?? []).flatMap((group) => group.models.map((item) => ({
+                    key: `${item.provider}:${item.modelId}`,
+                    label: `${item.name ?? item.modelId} · ${group.label}`,
+                    selected: piSelectedModel ? piSelectedModel.provider === item.provider && piSelectedModel.modelId === item.modelId : model === item.modelId,
+                    onSelect: () => handleModelChange({ provider: item.provider, modelId: item.modelId })
+                })))
+                : modelOptions.map((option) => ({
+                    key: option.value ?? 'default',
+                    label: option.label,
+                    selected: (selectedModelBase !== undefined ? selectedModelBase : agentFlavor === 'cursor' && (!model || model === 'default' || model === 'auto') ? 'auto' : (!model || model === 'default' || model === 'auto' ? null : model)) === option.value,
+                    onSelect: () => resolveModelVariantsForBase ? handleCursorModelRowClick(option.value) : handleModelChange(option.value)
+                }))
+            const modelSettings = showModelSettings && !cursorVariantDrillDownActive ? (
+                <div className="flex min-w-0 items-center gap-3 px-3 py-2.5" role="group" aria-label={t('newSession.model')}>
+                    <ChoiceLabel kind="model" />
+                    <CompactChoices limitDesktop disabled={modelEffortControlsDisabled} options={modelChoices}
+                        primaryOptions={isOpencode ? modelChoices.filter((option) =>
+                            option.selected || props.opencodePinnedModelIds?.includes(option.key)) : undefined} />
+                </div>
+            ) : null
             return (
                 <div ref={settingsOverlayRef} className={`${overlayPositionClass} w-full`}>
                     <FloatingOverlay key={`${settingsSection ?? 'overview'}-${cursorVariantDrillDownActive}`} maxHeight={420}>
+                        {isOpencode ? modelSettings : null}
                         {sheetFastModeSettings ? (
                             <div className="flex min-w-0 items-center gap-3 px-3 py-2.5" role="group" aria-label={t('newSession.speed')}>
                                 <ChoiceLabel kind="speed" />
@@ -2157,18 +2212,19 @@ export function HappyComposer(props: {
                             />
                         ) : null}
 
-                        {(sheetModelSettings || sheetModelEffortSettings) && sheetModelReasoningEffortSettings ? (
+                        {(sheetModelSettings || sheetModelEffortSettings || (isOpencode && modelSettings)) && sheetModelReasoningEffortSettings ? (
                             <div className="mx-3 h-px bg-[var(--app-divider)]" />
                         ) : null}
 
                         {sheetModelReasoningEffortSettings ? (
                             <div className="flex min-w-0 items-center gap-3 px-3 py-2.5" role="group" aria-label={t('newSession.effort')}>
                                 <ChoiceLabel kind="effort" />
-                                <CompactChoices disabled={controlsDisabled} options={codexReasoningEffortOptions
-                                    .filter((option) => !defaultModelReasoningEffort || option.value !== defaultModelReasoningEffort)
-                                    .map((option) => ({ key: option.value ?? 'default', label: option.label,
-                                        selected: modelReasoningEffort === option.value || (option.value === null && modelReasoningEffort === defaultModelReasoningEffort),
-                                        onSelect: () => handleModelReasoningEffortChange(option.value) }))} />
+                                {showOpencodeEffortMessage ? (
+                                    <span role="status" className="min-w-0 text-xs text-[var(--app-hint)]">{opencodeEffortMessage}</span>
+                                ) : (
+                                    <CompactChoices disabled={controlsDisabled} options={reasoningChoices}
+                                        primaryOptions={isOpencode ? reasoningChoices : undefined} />
+                                )}
                             </div>
                         ) : null}
 
@@ -2182,21 +2238,7 @@ export function HappyComposer(props: {
                             </div>
                         ) : null}
 
-                        {showModelSettings && !cursorVariantDrillDownActive ? (
-                            <div className="flex min-w-0 items-center gap-3 px-3 py-2.5" role="group" aria-label={t('newSession.model')}>
-                                <ChoiceLabel kind="model" />
-                                <CompactChoices limitDesktop disabled={modelEffortControlsDisabled} options={agentFlavor === 'pi'
-                                    ? (piModelGroups ?? []).flatMap((group) => group.models.map((item) => ({
-                                        key: `${item.provider}:${item.modelId}`, label: `${item.name ?? item.modelId} · ${group.label}`,
-                                        selected: piSelectedModel ? piSelectedModel.provider === item.provider && piSelectedModel.modelId === item.modelId : model === item.modelId,
-                                        onSelect: () => handleModelChange({ provider: item.provider, modelId: item.modelId })
-                                    })))
-                                    : modelOptions.map((option) => ({ key: option.value ?? 'default', label: option.label,
-                                        selected: (selectedModelBase !== undefined ? selectedModelBase : agentFlavor === 'cursor' && (!model || model === 'default' || model === 'auto') ? 'auto' : (!model || model === 'default' || model === 'auto' ? null : model)) === option.value,
-                                        onSelect: () => resolveModelVariantsForBase ? handleCursorModelRowClick(option.value) : handleModelChange(option.value)
-                                    }))} />
-                            </div>
-                        ) : null}
+                        {!isOpencode ? modelSettings : null}
 
                         {sheetModelAreaSettings && sheetCopilotAgentModeSettings ? (
                             <div className="mx-3 h-px bg-[var(--app-divider)]" />
@@ -2266,6 +2308,10 @@ export function HappyComposer(props: {
         selectedModelBase,
         selectedModelVariant,
         showModelReasoningEffortSettings,
+        showOpencodeEffortMessage,
+        opencodeEffortMessage,
+        isOpencode,
+        props.opencodePinnedModelIds,
         showEffortSettings,
         modelEffortControlsDisabled,
         showFastModeSettings,
@@ -2280,7 +2326,7 @@ export function HappyComposer(props: {
         selectedIndex,
         controlsDisabled,
         model,
-        modelReasoningEffort,
+        selectedReasoningEffort,
         effort,
         displayedServiceTier,
         copilotAgentModeOptions,

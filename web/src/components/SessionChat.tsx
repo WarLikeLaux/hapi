@@ -135,7 +135,7 @@ import {
     resolveSessionCursorVariantSelectValue
 } from '@/lib/sessionChatCursorModel'
 import { buildCursorEffortPickerOptionsWithDefaultFirst } from '@/lib/cursorModelOptions'
-import { useOpencodeModels } from '@/hooks/queries/useOpencodeModels'
+import { useOpencodeSessionModels } from '@/hooks/queries/useOpencodeModels'
 import { useGrokModels } from '@/hooks/queries/useGrokModels'
 import { useCopilotModels } from '@/hooks/queries/useCopilotModels'
 import { useCopilotReasoningEffortOptions } from '@/hooks/queries/useCopilotReasoningEffortOptions'
@@ -1249,28 +1249,21 @@ function SessionChatInner(props: SessionChatProps) {
             : null,
         [agentFlavor, codexModelsState.models, props.session.model]
     )
-    const opencodeModelsState = useOpencodeModels({
+    const isOpencode = agentFlavor === 'opencode'
+    const opencodeModels = useOpencodeSessionModels({
         api: props.api,
         sessionId: props.session.id,
-        enabled: agentFlavor === 'opencode' && props.session.active
+        enabled: isOpencode,
+        active: props.session.active,
+        model: isOpencode ? props.session.model : undefined,
     })
+    const opencodeEffortEnabled = isOpencode && props.session.active && !controlledByUser
     const opencodeReasoningEffortState = useOpencodeReasoningEffortOptions({
         api: props.api,
         sessionId: props.session.id,
-        // Quick-pick models have fixed efforts; there is no effort picker.
-        enabled: false,
-        sessionModel: props.session.model
+        enabled: opencodeEffortEnabled,
+        sessionModel: props.session.model,
     })
-    const opencodeModelOptions = useMemo(() => {
-        if (agentFlavor !== 'opencode') {
-            return undefined
-        }
-
-        return opencodeModelsState.availableModels.map((opencodeModel) => ({
-            value: opencodeModel.modelId,
-            label: opencodeModel.name ?? opencodeModel.modelId
-        }))
-    }, [agentFlavor, opencodeModelsState.availableModels])
     const grokModelsState = useGrokModels({
         api: props.api,
         sessionId: props.session.id,
@@ -2636,7 +2629,13 @@ function SessionChatInner(props: SessionChatProps) {
                         permissionMode={props.session.permissionMode}
                         collaborationMode={codexCollaborationModeSupported ? props.session.collaborationMode : undefined}
                         copilotAgentMode={agentFlavor === 'copilot' ? props.session.copilotAgentMode : undefined}
-                        model={agentFlavor === 'agy' ? agyCurrentModel : props.session.model}
+                        model={isOpencode ? opencodeModels.modelId : agentFlavor === 'agy' ? agyCurrentModel : props.session.model}
+                        opencodePinnedModelIds={isOpencode ? opencodeModels.pinnedIds : undefined}
+                        opencodeEffortStatus={opencodeEffortEnabled
+                            ? opencodeReasoningEffortState.isModelPending ? 'switching'
+                                : opencodeReasoningEffortState.isLoading ? 'loading' : 'ready'
+                            : undefined}
+                        opencodeCurrentEffort={isOpencode ? opencodeReasoningEffortState.currentValue : undefined}
                         modelReasoningEffort={supportsModelReasoningEffort ? props.session.modelReasoningEffort : undefined}
                         defaultModelReasoningEffort={agentFlavor === 'codex'
                             ? resolveCodexModel(codexModelsState.models, props.session.model)?.defaultReasoningEffort
@@ -2661,7 +2660,7 @@ function SessionChatInner(props: SessionChatProps) {
                                             : cursorPicker.modelOptions
                                     )
                                     : agentFlavor === 'opencode'
-                                        ? opencodeModelOptions
+                                        ? opencodeModels.options
                                         : agentFlavor === 'grok'
                                             ? grokModelOptions
                                         : agentFlavor === 'copilot'
@@ -2690,7 +2689,7 @@ function SessionChatInner(props: SessionChatProps) {
                         availableModelReasoningEffortOptions={
                             agentFlavor === 'codex'
                                 ? codexReasoningEffortOptions
-                                : agentFlavor === 'opencode' && opencodeReasoningEffortState.options.length > 0
+                                : isOpencode
                                     ? opencodeReasoningEffortState.options
                                     : undefined
                         }

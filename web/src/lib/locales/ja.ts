@@ -860,6 +860,10 @@ export default {
   // 入力欄のボタン
   'composer.settings': '設定',
   'composer.effortDefault': 'デフォルトの推論強度',
+  'composer.opencodeEffort.single': '選べる強度は {level} のみです',
+  'composer.opencodeEffort.switching': 'OpenCode がモデルを切り替えると推論強度が更新されます。',
+  'composer.opencodeEffort.loading': '推論強度を読み込み中…',
+  'composer.opencodeEffort.unavailable': 'OpenCode からこのモデルの推論強度が報告されていません。',
   'composer.terminal': 'ターミナル',
   'composer.abort': '中止',
   'composer.switchRemote': 'リモートモードに切り替え',

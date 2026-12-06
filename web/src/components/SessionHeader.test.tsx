@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '@/types/api'
 import type { ApiClient } from '@/api/client'
@@ -413,6 +413,26 @@ describe('SessionHeader', () => {
 
         expect(screen.getByTestId('session-header-machine')).toHaveTextContent(/oos-linux/)
         expect(screen.queryByTestId('session-header-age')).not.toBeInTheDocument()
+    })
+
+    it('uses the saved OpenCode alias for an inactive session', async () => {
+        const model = 'gigachat/GigaChat-4-708B-A41B'
+        const api = {
+            getModelPreferences: async () => ({
+                preferences: [{ agent: 'opencode', modelId: model, pinned: true, alias: 'GigaChat 4' }]
+            }),
+            getMachines: async () => ({ machines: [] }),
+            getScratchlist: async () => ({ entries: [] }),
+        } as unknown as ApiClient
+
+        renderHeaderWithApi(baseSession({
+            active: false,
+            model,
+            metadata: { flavor: 'opencode', path: '/repo', host: 'machine' },
+        }), api)
+
+        const headerModel = within(screen.getByTestId('session-header-model'))
+        expect(await headerModel.findByText('GigaChat 4', { exact: true })).toBeVisible()
     })
 
     it('shows the model as an icon, a pretty name, and capitalized effort', () => {

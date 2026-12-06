@@ -61,29 +61,6 @@ describe('getCodexComposerReasoningEffortOptions', () => {
         expect(getCodexComposerReasoningEffortOptions(null, 'opencode', [])).toEqual([])
     })
 
-    it('builds OpenCode options from ACP-reported values', () => {
-        expect(getCodexComposerReasoningEffortOptions('low', 'opencode', [
-            { value: 'low', name: 'Low' },
-            { value: 'medium', name: 'Medium' }
-        ])).toEqual([
-            { value: null, label: 'Default' },
-            { value: 'low', label: 'Low' },
-            { value: 'medium', label: 'Medium' }
-        ])
-    })
-
-    it('preserves unsupported current OpenCode values in the dropdown', () => {
-        expect(getCodexComposerReasoningEffortOptions('high', 'opencode', [
-            { value: 'low', name: 'Low' },
-            { value: 'medium', name: 'Medium' }
-        ])).toEqual([
-            { value: null, label: 'Default' },
-            { value: 'high', label: 'High' },
-            { value: 'low', label: 'Low' },
-            { value: 'medium', label: 'Medium' }
-        ])
-    })
-
     it('names the no-pick option after the config default effort (Codex)', () => {
         expect(getCodexComposerReasoningEffortOptions(null, 'codex', null, 'high')).toEqual([
             { value: null, label: 'High' },

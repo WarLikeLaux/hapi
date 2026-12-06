@@ -44,7 +44,7 @@ import { useTranslation } from '@/lib/use-translation'
 import { getClaudeGlmBranded, useClaudeGlmBranding } from '@/lib/claudeGlmBranding'
 import { getCodexModelReasoningEfforts, resolveCodexModel } from '@/lib/codexModelCapabilities'
 import { getSessionSpeedLabel } from '@/lib/sessionFastMode'
-import { modelChipText, prettyModelName } from '@/lib/modelChipLabel'
+import { getOpencodeModelDisplayLabel, modelChipText, prettyModelName } from '@/lib/modelChipLabel'
 import {
     buildNewSessionCursorModelCatalog,
     CURSOR_COMPOSER_STANDARD_WIRE,
@@ -1733,6 +1733,14 @@ export function NewSession(props: {
             manageModelOptions.push({ value: preference.modelId, label: agent === 'codex' ? codexPickerModelLabel(preference.modelId) : preference.modelId })
         }
     }
+    const labelManagedOpencodeModel = ({ value }: { value: string }) => ({
+        value,
+        label: getOpencodeModelDisplayLabel(
+            value,
+            opencodeModelsState.availableModels.find((entry) => entry.modelId === value)?.name,
+            modelPreferences.preferences.find((row) => row.agent === 'opencode' && row.modelId === value)?.alias
+        )
+    })
     const selectedModel = agent === 'agy' ? agyBase
         : agent === 'opencode' ? opencodeSelectedModel ?? OPENCODE_HARDCODED_MODEL_ID
         : agent === 'cursor' ? cursorSpeedOptions?.standard ?? model : model
@@ -2598,8 +2606,8 @@ export function NewSession(props: {
             </> : null}
             {!props.editor && modelManagerOpen && effectiveFilter !== 'all' && effectiveFilter === agent && showPiLaunchConfig ? <ModelManager
                 agent={agent}
-                options={agent === 'opencode' ? manageModelOptions.map(option => ({ ...option, label: modelChoiceLabel(option.label) })) : manageModelOptions}
-                shown={visibleModelChoices.filter(choice => choice.agent === agent).map(choice => agent === 'opencode' ? { ...choice, label: modelChoiceLabel(choice.label) } : choice)}
+                options={agent === 'opencode' ? manageModelOptions.map(labelManagedOpencodeModel) : manageModelOptions}
+                shown={visibleModelChoices.filter(choice => choice.agent === agent).map(choice => agent === 'opencode' ? labelManagedOpencodeModel(choice) : choice)}
                 getSpeedOptions={agent === 'codex' ? id => getCodexSpeedOptions(id === 'auto' ? null : id, codexModelsState.models) : agent === 'cursor' ? id => getCursorModelSpeedOptions(id, [...cursorModelsState.availableModels, ...cursorModelsState.cliModelSkus]) ? STANDARD_FAST_SPEEDS : [] : undefined}
                 getEffortOptions={agent === 'codex' ? id => getCodexModelReasoningEfforts(codexModelsState.models, id) ?? ['low', 'medium', 'high', 'xhigh'] : agent === 'opencode' ? id => opencodeVariantsState.variants?.[id] ?? [] : agent === 'agy' ? id => agyGroups.find(group => group.value === id)?.variants.map(item => item.effort) ?? [] : undefined}
                 preferences={modelPreferences.preferences} error={modelPreferences.error} onSave={async preference => {

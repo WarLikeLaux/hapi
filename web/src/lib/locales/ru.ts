@@ -826,6 +826,10 @@ export default {
   // Кнопки редактора
   'composer.settings': 'Настройки',
   'composer.effortDefault': 'Уровень по умолчанию',
+  'composer.opencodeEffort.single': 'Единственный доступный уровень: {level}',
+  'composer.opencodeEffort.switching': 'Уровни рассуждений обновятся, когда OpenCode переключит модель.',
+  'composer.opencodeEffort.loading': 'Загрузка уровней рассуждений…',
+  'composer.opencodeEffort.unavailable': 'OpenCode не сообщил уровни рассуждений для этой модели.',
   'composer.terminal': 'Терминал',
   'composer.abort': 'Прервать',
   'composer.switchRemote': 'Переключиться в удалённый режим',
@@ -1396,6 +1400,7 @@ export default {
   'misc.permissionMode': 'Режим разрешений',
   'misc.model': 'Модель',
   'misc.reasoningEffort': 'Уровень рассуждений',
+  'misc.otherModels': 'Другие модели',
   'misc.effort': 'Уровень рассуждений',
   'misc.fastMode': 'Быстрый режим',
   'misc.fastModeStandard': 'Стандартный',

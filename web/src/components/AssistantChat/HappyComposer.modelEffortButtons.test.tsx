@@ -165,6 +165,75 @@ describe('HappyComposer generic model/effort value buttons', () => {
         expect(screen.getByRole('button', { name: 'Settings' })).toBeTruthy()
     })
 
+    it('shows the same OpenCode model label in the composer and above the effort picker', () => {
+        const model = 'opencode-go/deepseek-v4.1-flash'
+        const label = 'DeepSeek (Home)'
+        const setEffort = vi.fn()
+        renderComposer('opencode', {
+            model,
+            modelReasoningEffort: 'ultra',
+            opencodeCurrentEffort: 'max',
+            availableModelOptions: [{ value: model, label }],
+            availableModelReasoningEffortOptions: [
+                { value: 'low', name: 'Low' }, { value: 'high', name: 'High' },
+                { value: 'max', name: 'Max' }, { value: 'default', name: 'Default' }
+            ],
+            onModelReasoningEffortChange: setEffort,
+        })
+
+        expect(screen.getByText(label)).toBeVisible()
+        fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+        expect(within(screen.getByRole('group', { name: 'Model' })).getByRole('button', { name: label })).toBeVisible()
+        const [modelGroup, effortGroup] = screen.getAllByRole('group')
+        expect(modelGroup).toHaveAccessibleName('Model')
+        expect(effortGroup).toHaveAccessibleName('Effort')
+        const effort = within(effortGroup)
+        expect(effort.getByRole('button', { name: 'Max' })).toHaveAttribute('aria-pressed', 'true')
+        expect(effort.queryByRole('button', { name: 'Ultra' })).toBeNull()
+        fireEvent.click(effort.getByRole('button', { name: 'Low' }))
+        fireEvent.click(effort.getByRole('button', { name: 'Default' }))
+        expect(setEffort.mock.calls).toEqual([['low'], ['default']])
+    })
+
+    it('explains a single available OpenCode effort level without offering a choice', () => {
+        const setEffort = vi.fn()
+        renderComposer('opencode', {
+            availableModelReasoningEffortOptions: [{ value: 'max', name: 'Max' }],
+            onModelReasoningEffortChange: setEffort,
+        })
+
+        fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+        const effort = within(screen.getByRole('group', { name: 'Effort' }))
+        expect(effort.getByText('Only available level: Max')).toBeVisible()
+        expect(effort.queryByRole('button')).toBeNull()
+    })
+
+    it('keeps the active OpenCode model and pins visible and puts the rest in Other models', () => {
+        const model = 'opencode-go/deepseek-v4.1-flash'
+        const pinned = 'opencode-go/muse-spark-1.3-contributor'
+        const fable = 'Anthropic / Claude Fable 5'
+        const onModelChange = vi.fn()
+        renderComposer('opencode', {
+            model,
+            availableModelOptions: [
+                { value: pinned, label: 'Muse Spark' },
+                { value: 'anthropic/claude-fable-5', label: fable },
+                { value: model, label: 'DeepSeek Flash' }
+            ],
+            opencodePinnedModelIds: [pinned],
+            onModelChange,
+        })
+
+        fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+        const models = within(screen.getByRole('group', { name: 'Model' }))
+        expect(models.getByRole('button', { name: 'Muse Spark' })).toBeVisible()
+        expect(models.getByRole('button', { name: 'DeepSeek Flash' })).toHaveAttribute('aria-pressed', 'true')
+        expect(models.queryByRole('button', { name: fable })).toBeNull()
+        fireEvent.click(models.getByRole('button', { name: 'Other models' }))
+        fireEvent.click(screen.getByRole('button', { name: fable }))
+        expect(onModelChange).toHaveBeenCalledWith('anthropic/claude-fable-5')
+    })
+
     it('shows the model pill for flavors without effort support', () => {
         renderComposer('codex')
         expect(screen.getByText('Sonnet 4')).toBeTruthy()
