@@ -4,6 +4,8 @@ import { MessageQueue2 } from '@/utils/MessageQueue2';
 import { MessageBuffer } from '@/ui/ink/messageBuffer';
 import type { OpencodeMode, PermissionMode } from './types';
 import { OpenCodeRuntimeGate } from './rewind';
+import type { FormElicitationRequest, FormElicitationResponse } from '@/agent/types';
+import type { AgentState } from '@/api/types';
 
 const harness = vi.hoisted(() => ({
     servePid: null as number | null,
@@ -30,6 +32,7 @@ const harness = vi.hoisted(() => ({
     // The message callback backend.prompt() receives, so tests can emit
     // AgentMessages (e.g. live vs settled text) without a real backend.
     promptOnMessage: null as null | ((message: unknown) => void),
+    askQuestion: null as null | ((request: FormElicitationRequest) => Promise<FormElicitationResponse>),
     cancelPrompt: vi.fn(async (_sessionId: string) => {}),
     // Lets a test take full manual control of when a given prompt() call
     // resolves, instead of the fixed-one-tick setImmediate delay below —
@@ -166,6 +169,9 @@ vi.mock('./utils/opencodeBackend', () => ({
             harness.refreshSessionInfoCalls.push({ sessionId, cwd });
         }),
         onPermissionRequest: vi.fn(),
+        onFormElicitation: (handler: NonNullable<typeof harness.askQuestion>) => {
+            harness.askQuestion = handler;
+        },
         disconnect: vi.fn(async () => {
             harness.cleanupEvents.push('cleanup:disconnect');
             if (harness.disconnectImpl) {
@@ -213,11 +219,18 @@ vi.mock('@/codex/utils/buildHapiMcpBridge', () => ({
     }
 }));
 
-vi.mock('./utils/permissionHandler', () => ({
-    OpencodePermissionHandler: class {
-        async cancelAll(): Promise<void> { harness.cleanupEvents.push('cleanup:permission'); if (harness.permissionCancelError) throw harness.permissionCancelError; }
-    }
-}));
+vi.mock('./utils/permissionHandler', async (importOriginal) => {
+    const { OpencodePermissionHandler } = await importOriginal<typeof import('./utils/permissionHandler')>();
+    return {
+        OpencodePermissionHandler: class extends OpencodePermissionHandler {
+            override async cancelAll(reason: string): Promise<void> {
+                harness.cleanupEvents.push('cleanup:permission');
+                if (harness.permissionCancelError) throw harness.permissionCancelError;
+                await super.cancelAll(reason);
+            }
+        }
+    };
+});
 
 vi.mock('@/ui/ink/OpencodeDisplay', () => ({
     OpencodeDisplay: () => null
@@ -428,10 +441,15 @@ function createSessionStub(
     const pushKeepAlive = vi.fn();
     const emitMessagesConsumedCalls: Array<{ localIds: string[]; options?: { clearQueuedThinkingGrace?: boolean } }> = [];
     const thinkingChangeCalls: boolean[] = [];
+    let agentState: AgentState = {};
+    let killHandler: (() => void | Promise<void>) | undefined;
 
     const client = {
         sessionId: 'hapi-opencode-test',
         getMetadata: vi.fn(() => null),
+        updateAgentState(updater: (state: AgentState) => AgentState) {
+            agentState = updater(agentState);
+        },
         updateMetadata: vi.fn(),
         rpcHandlerManager: {
             registerHandler(method: string, handler: (params: unknown) => unknown) {
@@ -470,6 +488,9 @@ function createSessionStub(
         },
         setModel,
         setModelReasoningEffort,
+        setKillHandler(handler: NonNullable<typeof killHandler>) {
+            killHandler = handler;
+        },
         pushKeepAlive,
         onThinkingChange(thinking: boolean) {
             session.thinking = thinking;
@@ -487,7 +508,7 @@ function createSessionStub(
         sendUserMessage(_text: string) {}
     };
 
-    return { session, sessionEvents, sentAgentMessages, agentMessages: sentAgentMessages, claudeSessionMessages, rpcHandlers, setModel, setModelReasoningEffort, pushKeepAlive, emitMessagesConsumedCalls, thinkingChangeCalls };
+    return { session, sessionEvents, sentAgentMessages, agentMessages: sentAgentMessages, claudeSessionMessages, rpcHandlers, setModel, setModelReasoningEffort, pushKeepAlive, emitMessagesConsumedCalls, thinkingChangeCalls, getAgentState: () => agentState, kill: () => killHandler?.() };
 }
 
 function createCompactMode(model?: string): OpencodeMode {
@@ -542,6 +563,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
         compactHarness.resultImpl = null;
         harness.promptImpl = null;
         harness.promptOnMessage = null;
+        harness.askQuestion = null;
         harness.sessionModelsMetadata = undefined;
         harness.cancelPromptImpl = null;
         harness.newSessionImpl = null;
@@ -564,6 +586,71 @@ describe('opencodeRemoteLauncher inline model switch', () => {
         for (const name of ['createOpencodeBackend', 'detectOpencodeFlavorVersion', 'discoverOpencodeV2RestPort', 'listLoopbackListeners']) {
             backendModuleFns[name]?.mockClear();
         }
+    });
+
+    it('presents and answers an OpenCode question on a second prompt and settles an unanswered form on shutdown', async () => {
+        harness.detectedVersion = 'v2';
+        const mode = createMode();
+        const { session, sentAgentMessages, rpcHandlers, getAgentState, kill } = createSessionStub([
+            { message: 'First prompt without a question', mode },
+            { message: 'Ask me which runtime to use', mode }
+        ]);
+        const question = {
+            header: 'Runtime', question: 'Which runtime?',
+            options: [{ label: 'Bun' }, { label: 'Node' }]
+        };
+        const input = { questions: [{ ...question, multiSelect: false, allowFreeText: false }] };
+        const form = {
+            sessionId: 'acp-session-1',
+            message: question.question,
+            requestedSchema: {
+                type: 'object',
+                properties: {
+                    q0: {
+                        type: 'string', title: question.header, description: question.question,
+                        oneOf: [{ const: 'bun', title: 'Bun' }, { const: 'node', title: 'Node' }]
+                    }
+                }
+            }
+        };
+        let pending: AgentState['requests'] = null;
+        const formResults: FormElicitationResponse[] = [];
+        harness.promptImpl = async () => {
+            if (harness.promptCount === 1) return;
+            harness.promptOnMessage!({
+                type: 'tool_call', id: 'tool-1', name: 'question', status: 'in_progress',
+                input: { questions: [{ ...question, multiple: false, custom: false }] }
+            });
+            const answer = harness.askQuestion!({ ...form, toolCallId: 'tool-1', requestId: 'request-1' });
+            pending = getAgentState().requests;
+            await rpcHandlers.get('permission')!({ id: 'request-1', approved: true, answers: { '0': ['Bun'] } });
+            formResults.push(await answer);
+
+            const unanswered = harness.askQuestion!({ ...form, toolCallId: 'tool-2', requestId: 'request-2' });
+            await kill();
+            if (getAgentState().requests?.['request-2']) {
+                // Allow the mock prompt to exit on failure so the assertions below can report it.
+                await rpcHandlers.get('permission')!({ id: 'request-2', approved: false });
+            }
+            formResults.push(await unanswered);
+        };
+
+        await opencodeRemoteLauncher(session as never);
+
+        expect.soft(pending).toMatchObject({
+            'request-1': { tool: 'AskUserQuestion', toolCallId: 'tool-1', arguments: input }
+        });
+        expect.soft(sentAgentMessages).toContainEqual(expect.objectContaining({
+            type: 'tool-call', name: 'AskUserQuestion', callId: 'tool-1', input
+        }));
+        expect(formResults).toEqual([{ action: 'accept', content: { q0: 'bun' } }, { action: 'cancel' }]);
+        expect(getAgentState()).toMatchObject({
+            requests: {},
+            completedRequests: {
+                'request-1': { status: 'approved', answers: { '0': ['Bun'] } },
+                'request-2': { status: 'canceled', reason: 'Session terminated' }
+            }
+        });
     });
 
     it('sends usage and response timing for the completed OpenCode prompt', async () => {
