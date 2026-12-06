@@ -106,15 +106,16 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
     })
     const { reasoningCollapsed } = useReasoningCollapse()
     const chatContext = useOptionalHappyChatContext()
+    const collapseLiveReasoning = chatContext?.metadata?.flavor === 'opencode' || reasoningCollapsed
 
     useEffect(() => {
         if (!isStreaming) return
-        const nextOpen = !reasoningCollapsed
+        const nextOpen = !collapseLiveReasoning
         if (nextOpen) {
             followLatestRef.current = true
         }
         setIsOpen(nextOpen)
-    }, [isStreaming, reasoningCollapsed])
+    }, [isStreaming, collapseLiveReasoning])
 
     useEffect(() => {
         if (isOpen || followLatestRef.current) return
@@ -206,6 +207,7 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
         <div data-hapi-share-exclude="true" className="aui-reasoning-group my-3 overflow-hidden rounded-2xl bg-[var(--app-reasoning-bg)]">
             <button
                 type="button"
+                aria-expanded={isOpen}
                 onClick={handleToggle}
                 className={cn(
                     'flex w-full items-center gap-1.5 px-3.5 py-2.5 text-left text-xs font-medium',
@@ -223,6 +225,7 @@ export const ReasoningGroup: FC<HappyReasoningGroupProps> = ({
             </button>
 
             <div
+                inert={!isOpen}
                 className={cn(
                     'overflow-hidden transition-all duration-200 ease-in-out',
                     isOpen ? 'max-h-[5000px] opacity-100' : 'max-h-0 opacity-0'

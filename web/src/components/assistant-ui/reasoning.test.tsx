@@ -4,12 +4,13 @@ import React from 'react'
 
 // ReasoningGroup consumes assistant-ui message state. Mock it so the message
 // status and per-part status can be controlled per test.
-const { mockMessage, onNestedScrollFollowChange } = vi.hoisted(() => ({
+const { mockMessage, chatMetadata, onNestedScrollFollowChange } = vi.hoisted(() => ({
     mockMessage: {
         status: null as { type: string } | null,
         content: [] as { type: string }[],
         parts: [] as { type: string; status: { type: string } }[],
     },
+    chatMetadata: { flavor: undefined as string | undefined },
     onNestedScrollFollowChange: vi.fn(),
 }))
 
@@ -38,7 +39,7 @@ vi.mock('@/components/assistant-ui/markdown-text', () => ({
 }))
 
 vi.mock('@/components/AssistantChat/context', () => ({
-    useOptionalHappyChatContext: () => ({ onNestedScrollFollowChange }),
+    useOptionalHappyChatContext: () => ({ metadata: chatMetadata, onNestedScrollFollowChange }),
 }))
 
 import { Reasoning, ReasoningGroup } from './reasoning'
@@ -83,6 +84,7 @@ describe('ReasoningGroup', () => {
         mockMessage.status = null
         mockMessage.content = []
         mockMessage.parts = []
+        chatMetadata.flavor = 'codex'
         onNestedScrollFollowChange.mockReset()
         vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
             callback(0)
@@ -113,6 +115,16 @@ describe('ReasoningGroup', () => {
                 <div data-testid="reasoning-content">thinking text</div>
             </ReasoningGroup>
         )
+        expect(isCollapsed(container)).toBe(false)
+    })
+
+    it('keeps live OpenCode reasoning collapsed until opened by the reader', () => {
+        chatMetadata.flavor = 'opencode'
+        setStreaming()
+        const { container } = renderGroup()
+
+        expect(isCollapsed(container)).toBe(true)
+        fireEvent.click(screen.getByRole('button', { name: 'Reasoning' }))
         expect(isCollapsed(container)).toBe(false)
     })
 

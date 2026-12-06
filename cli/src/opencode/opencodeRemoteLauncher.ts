@@ -53,6 +53,7 @@ import {
     type OpencodeRetryStatus
 } from './utils/opencodeEventStream';
 import { OpencodePermissionHandler } from './utils/permissionHandler';
+import { presentQuestionToolCall } from './utils/opencodeQuestion';
 import { isAcpIndeterminateError } from '@/agent/backends/acp/AcpStdioTransport';
 import { getOpencodeNativeToolInstruction, PLAN_MODE_INSTRUCTION } from './utils/systemPrompt';
 import { resolveThoughtLevelEffort } from './thoughtLevelEffort';
@@ -532,6 +533,7 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
             backend,
             () => session.getPermissionMode() as PermissionMode | undefined
         );
+        session.setKillHandler(() => this.permissionHandler?.cancelAll('Session terminated'));
         this.applyDisplayMode(session.getPermissionMode() as PermissionMode);
 
         this.setupAbortHandlers(session.client.rpcHandlerManager, {
@@ -1003,6 +1005,7 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
             const promptStartedAt = performance.now();
             let durationMs: number | undefined;
             try {
+                this.permissionHandler?.beginTurn();
                 await backend.prompt(acpSessionId, promptContent, (message: AgentMessage) => {
                     this.handleAgentMessage(message);
                 });
@@ -1661,7 +1664,7 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
         // v1 ACP strips the native summary/parent metadata (and old versions
         // strip message IDs too). The native transcript owns these text streams.
         if (this.nativeTranscript && this.majorVersion === 'v1' && (message.type === 'text' || message.type === 'reasoning')) return;
-        const converted = convertAgentMessage(message, this.currentBackendModel);
+        const converted = convertAgentMessage(presentQuestionToolCall(message), this.currentBackendModel);
         if (converted) {
             this.session.sendAgentMessage(converted);
         }
