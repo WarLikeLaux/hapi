@@ -3,7 +3,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import type { ApiClient } from '@/api/client'
-import type { ClaudeModelSummary, Machine, PiModelSummary } from '@/types/api'
+import type { ClaudeModelSummary, CodexModelsResponse, Machine, OpencodeModelsResponse, PiModelSummary } from '@/types/api'
 import { setClaudeGlmBranded } from '@/lib/claudeGlmBranding'
 import { ImagePreviewProvider } from '@/components/ImagePreview'
 import { saveNewSessionFormDraft } from './newSessionFormDraft'
@@ -35,6 +35,7 @@ const mocks = vi.hoisted(() => ({
     dshModels: [] as Array<{ modelId: string; name?: string }>,
     dshModelsLoading: false,
     directoryExists: undefined as boolean | undefined,
+    existingProjectPaths: [] as string[],
     copilotModels: [] as Array<{ modelId: string; name?: string }>,
     copilotModelsLoading: false,
     kimiModels: [] as Array<{ modelId: string; name?: string; provider?: string }>,
@@ -120,7 +121,7 @@ vi.mock('@/hooks/useLastUsedMachine', () => ({
 }))
 vi.mock('@/hooks/useMachinePathsExists', () => ({
     useMachinePathsExists: () => ({
-        pathExistence: { 'C:\\repo': mocks.directoryExists },
+        pathExistence: { 'C:\\repo': mocks.directoryExists, ...Object.fromEntries(mocks.existingProjectPaths.map(path => [path, true])) },
         outsideWorkspaceRoots: new Set<string>(),
         checkPathsExists: mocks.checkPathsExists
     })
@@ -143,57 +144,60 @@ vi.mock('@/hooks/useActiveSuggestions', () => ({
 }))
 vi.mock('@/hooks/useNarrowViewport', () => ({ useNarrowViewport: () => mocks.narrowViewport }))
 vi.mock('@/hooks/queries/usePopularModels', () => ({ usePopularModels: () => ({ models: mocks.popularModels, isLoading: false }) }))
-vi.mock('@/hooks/queries/useCodexModels', () => ({
-    useCodexModels: () => ({
-        models: [
-            {
-                id: 'gpt-6.1-terra',
-                displayName: mocks.codexTerraName,
-                isDefault: false,
-                defaultReasoningEffort: 'low',
-                supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
-                serviceTiers: ['priority', 'fast']
-            },
-            {
-                id: 'gpt-6-sol',
-                displayName: 'GPT-6 Sol',
-                isDefault: false,
-                defaultReasoningEffort: 'medium',
-                supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh'],
-                serviceTiers: ['priority', 'fast']
-            },
-            {
-                id: 'gpt-6.1-sol',
-                displayName: 'GPT-6.1 Sol',
-                isDefault: true,
-                defaultReasoningEffort: 'high',
-                supportedReasoningEfforts: ['low', 'high', 'xhigh'],
-                serviceTiers: ['priority', 'fast']
-            },
-            {
-                id: 'gpt-6-luna',
-                defaultReasoningEffort: 'medium',
-                displayName: 'GPT-6 Luna',
-                isDefault: false,
-                supportedReasoningEfforts: ['low', 'high', 'max']
-            },
-            {
-                id: 'gpt-5.6-sol',
-                displayName: 'GPT-5.6 Sol',
-                isDefault: false,
-                supportedReasoningEfforts: ['low', 'high', 'xhigh']
-            },
-            {
-                id: 'gpt-5.6-terra',
-                displayName: 'GPT-5.6 Terra',
-                isDefault: false,
-                supportedReasoningEfforts: ['low', 'high', 'max']
-            }
-        ].map(model => ({ ...model, isDefault: model.id === mocks.codexDefaultModelId })),
-        isLoading: mocks.codexModelsLoading,
-        error: mocks.codexModelsError
-    })
-}))
+vi.mock('@/hooks/queries/useCodexModels', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/hooks/queries/useCodexModels')>()
+    return {
+        useCodexModels: (args: Parameters<typeof actual.useCodexModels>[0]) => mocks.useRealCatalogHooks ? actual.useCodexModels(args) : ({
+            models: [
+                {
+                    id: 'gpt-6.1-terra',
+                    displayName: mocks.codexTerraName,
+                    isDefault: false,
+                    defaultReasoningEffort: 'low',
+                    supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+                    serviceTiers: ['priority', 'fast']
+                },
+                {
+                    id: 'gpt-6-sol',
+                    displayName: 'GPT-6 Sol',
+                    isDefault: false,
+                    defaultReasoningEffort: 'medium',
+                    supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh'],
+                    serviceTiers: ['priority', 'fast']
+                },
+                {
+                    id: 'gpt-6.1-sol',
+                    displayName: 'GPT-6.1 Sol',
+                    isDefault: true,
+                    defaultReasoningEffort: 'high',
+                    supportedReasoningEfforts: ['low', 'high', 'xhigh'],
+                    serviceTiers: ['priority', 'fast']
+                },
+                {
+                    id: 'gpt-6-luna',
+                    defaultReasoningEffort: 'medium',
+                    displayName: 'GPT-6 Luna',
+                    isDefault: false,
+                    supportedReasoningEfforts: ['low', 'high', 'max']
+                },
+                {
+                    id: 'gpt-5.6-sol',
+                    displayName: 'GPT-5.6 Sol',
+                    isDefault: false,
+                    supportedReasoningEfforts: ['low', 'high', 'xhigh']
+                },
+                {
+                    id: 'gpt-5.6-terra',
+                    displayName: 'GPT-5.6 Terra',
+                    isDefault: false,
+                    supportedReasoningEfforts: ['low', 'high', 'max']
+                }
+            ].map(model => ({ ...model, isDefault: model.id === mocks.codexDefaultModelId })),
+            isLoading: mocks.codexModelsLoading,
+            error: mocks.codexModelsError
+        })
+    }
+})
 vi.mock('@/hooks/queries/useAgyModels', () => ({
     useAgyModels: (args: { enabled?: boolean }) => ({
         availableModels: args.enabled ? mocks.agyModels : [],
@@ -322,9 +326,6 @@ vi.mock('@/components/PiSessionImportDialog', () => ({
         </>
     ) : null
 }))
-vi.mock('./DirectorySection', () => ({ DirectorySection: (props: { directory: string; onDirectoryChange: (v: string) => void }) => (
-    <input aria-label="directory-test" value={props.directory} onChange={e => props.onDirectoryChange(e.target.value)} />
-) }))
 vi.mock('@/hooks/useSessionContextHubSync', () => ({
     useSessionContextHubSync: () => ({
         ready: true,
@@ -467,6 +468,7 @@ describe('NewSession launch preferences', () => {
         mocks.agyModelsLoading = false
         mocks.agyModels = [{ modelId: 'gemini-3.6-flash-low', name: 'Gemini 3.6 Flash (Low)' }]
         mocks.directoryExists = true
+        mocks.existingProjectPaths = []
         mocks.copilotModels = []
         mocks.copilotModelsLoading = false
         mocks.kimiModels = []
@@ -832,7 +834,7 @@ describe('NewSession launch preferences', () => {
         expect(screen.queryByRole('article')).toBeNull()
         expect(await screen.findByRole('button', { name: 'GPT-6 Luna' })).toHaveAttribute('aria-pressed', 'true')
         expect(screen.getByRole('textbox', { name: /^groups\.name(?: |$)/ })).toHaveValue('Review')
-        expect(screen.getByLabelText('directory-test')).toHaveValue('C:\\repo')
+        expect(screen.getByRole('textbox', { name: 'newSession.directory' })).toHaveValue('C:\\repo')
         await waitFor(() => expect(screen.getByTestId('create')).toBeEnabled())
         mocks.spawnSession.mockResolvedValue({ type: 'success', sessionId: 'returned-chat' })
         fireEvent.click(screen.getByTestId('create'))
@@ -1008,7 +1010,7 @@ describe('NewSession launch preferences', () => {
         expect(await within(second).findByRole('button', { name: 'GPT-6 Luna' })).toHaveAttribute('aria-pressed', 'true')
         fireEvent.change(within(second).getByRole('textbox', { name: 'batch.chatPrompt' }), { target: { value: ownPrompt } })
         fireEvent.click(within(second).getByRole('button', { name: 'batch.otherProject' }))
-        fireEvent.change(within(second).getByLabelText('directory-test'), { target: { value: 'C:\\other' } })
+        fireEvent.change(within(second).getByRole('textbox', { name: 'newSession.directory' }), { target: { value: 'C:\\other' } })
         fireEvent.click(within(second).getByRole('button', { expanded: true }))
         expect(within(second).queryByRole('region', { name: 'batch.showCustomPrompt' })).toBeNull()
         const ownPreview = within(second).getByRole('button', { name: 'batch.showCustomPrompt' })
@@ -1078,14 +1080,14 @@ describe('NewSession launch preferences', () => {
         mocks.projectPreferences = [{ machineId: 'machine-1', path: '/code/hapi', alias: 'HAPI', section: 'auto', priority: false, isDefault: true }]
         const view = render(<NewSession api={api} machines={[machine]} onSuccess={mocks.onSuccess} onCancel={() => {}} />)
         await act(async () => {})
-        fireEvent.change(screen.getByLabelText('directory-test'), { target: { value: '/code/manual' } })
+        fireEvent.change(screen.getByRole('textbox', { name: 'newSession.directory' }), { target: { value: '/code/manual' } })
         mocks.projectsLoading = false
         view.rerender(<NewSession api={api} machines={[machine]} onSuccess={mocks.onSuccess} onCancel={() => {}} />)
-        expect(screen.getByLabelText('directory-test')).toHaveValue('/code/manual')
+        expect(screen.getByRole('textbox', { name: 'newSession.directory' })).toHaveValue('/code/manual')
         view.unmount()
         render(<NewSession api={api} machines={[machine]} onSuccess={mocks.onSuccess} onCancel={() => {}} />)
         await act(async () => {})
-        await waitFor(() => expect(screen.getByLabelText('directory-test')).toHaveValue('/code/hapi'))
+        await waitFor(() => expect(screen.getByRole('textbox', { name: 'newSession.directory' })).toHaveValue('/code/hapi'))
     })
 
     it('creates an optional named group and reuses its request after a failed launch', async () => {
@@ -1448,6 +1450,34 @@ describe('NewSession launch preferences', () => {
         expect(within(screen.getByRole('region', { name: 'newSession.model' })).getAllByRole('button')
             .slice(0, 3).map(button => button.getAttribute('aria-label')))
             .toEqual(['GPT-6.1 Terra', 'GPT-6 Sol', 'GPT-6.1 Sol'])
+    })
+
+    it('keeps GPT model names readable before discovery and when Codex supplies only IDs', async () => {
+        mocks.useRealCatalogHooks = true
+        const catalog = Promise.withResolvers<CodexModelsResponse>()
+        const getMachineCodexModels = vi.fn(() => catalog.promise)
+        const catalogApi = { ...api, getMachineCodexModels } as unknown as ApiClient
+        const client = new QueryClient()
+        render(<QueryClientProvider client={client}>
+            <NewSession api={catalogApi} machines={[machine]} initialMachineId="machine-1" initialDirectory={'C:\\repo'} onSuccess={mocks.onSuccess} onCancel={() => {}} />
+        </QueryClientProvider>)
+
+        const terraBadge = () => screen.getByRole('button', { name: 'GPT-6.1 Terra', pressed: true })
+        await waitFor(() => expect(getMachineCodexModels).toHaveBeenCalled())
+        expect(terraBadge()).toBeVisible()
+
+        catalog.resolve({
+            success: true,
+            models: [
+                { id: 'gpt-6.1-terra', displayName: 'gpt-6.1-terra', isDefault: true },
+                { id: 'gpt-5.6-sol', displayName: 'gpt-5.6-sol', isDefault: false },
+            ]
+        })
+        await waitFor(() => expect(screen.getByTestId('create')).toBeEnabled())
+        expect(terraBadge()).toBeVisible()
+        fireEvent.click(screen.getByRole('radio', { name: 'Codex' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Manage models' }))
+        expect(screen.getByRole('option', { name: 'GPT-5.6 Sol' })).toHaveValue('gpt-5.6-sol')
     })
 
     it('uses the Codex catalog name until a user alias replaces it', async () => {
@@ -2247,6 +2277,49 @@ describe('NewSession launch preferences', () => {
         fireEvent.click(screen.getByTestId('create'))
         await waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({
             agent: 'opencode', model: 'opencode-go/deepseek-v4.1-flash'
+        })))
+    })
+
+    it('keeps and launches the chosen OpenCode model after switching projects', async () => {
+        mocks.useRealCatalogHooks = true
+        const nextDirectory = 'C:\\other'
+        mocks.existingProjectPaths = [nextDirectory]
+        mocks.projectPreferences = [{ machineId: machine.id, path: nextDirectory, alias: 'Other project', section: 'work', priority: false, isDefault: false }]
+        const modelId = 'opencode-go/deepseek-v4.1-flash'
+        const models: OpencodeModelsResponse = {
+            success: true,
+            currentModelId: OPENCODE_HARDCODED_MODEL_ID,
+            availableModels: [
+                { modelId: OPENCODE_HARDCODED_MODEL_ID, name: 'Gemini 4 Argon' },
+                { modelId, name: 'DeepSeek V4.1 Flash' },
+            ],
+        }
+        const nextCatalog = Promise.withResolvers<OpencodeModelsResponse>()
+        const getMachineOpencodeModelsForCwd = vi.fn(async (_machineId: string, cwd: string) =>
+            cwd === nextDirectory ? nextCatalog.promise : models)
+        const catalogApi = {
+            ...api,
+            getMachineOpencodeModelsForCwd,
+            getMachineOpencodeModelVariants: async () => ({ success: true, variants: { [modelId]: ['max'] } }),
+        } as unknown as ApiClient
+        mocks.spawnSession.mockResolvedValue({ type: 'success', sessionId: 'opencode-session' })
+        const client = new QueryClient()
+        render(<QueryClientProvider client={client}>
+            <NewSession initialAgent="opencode" api={catalogApi} machines={[machine]} initialMachineId={machine.id} initialDirectory={'C:\\repo'} onSuccess={mocks.onSuccess} onCancel={() => {}} />
+        </QueryClientProvider>)
+
+        const deepSeekBadge = () => screen.getByRole('button', { name: 'DeepSeek V4.1 Flash (Max)' })
+        fireEvent.click(await screen.findByRole('button', { name: 'DeepSeek V4.1 Flash (Max)' }))
+        expect(deepSeekBadge()).toHaveAttribute('aria-pressed', 'true')
+        fireEvent.click(screen.getByRole('button', { name: nextDirectory }))
+        await waitFor(() => expect(getMachineOpencodeModelsForCwd).toHaveBeenCalledWith(machine.id, nextDirectory))
+        expect(deepSeekBadge()).toHaveAttribute('aria-pressed', 'true')
+
+        nextCatalog.resolve(models)
+        await waitFor(() => expect(screen.getByTestId('create')).toBeEnabled())
+        fireEvent.click(screen.getByTestId('create'))
+        await waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({
+            agent: 'opencode', directory: nextDirectory, model: modelId,
         })))
     })
 
