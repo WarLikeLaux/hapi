@@ -2,6 +2,7 @@ import { ForkPreviewDialog } from '@/components/AssistantChat/ForkPreviewDialog'
 import { useForkFlow } from '@/hooks/useForkFlow'
 import { useGroupPin } from '@/hooks/useGroupPin'
 import { isSessionBusy } from '@hapi/protocol'
+import { useIsMutating } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '@/api/client'
 import type { SessionSummary } from '@/types/api'
@@ -12,7 +13,7 @@ import { usePlatform } from '@/hooks/usePlatform'
 import { useLongPress } from '@/hooks/useLongPress'
 import { useCursorChatStoreStatus } from '@/hooks/queries/useCursorChatStoreStatus'
 import { resolveCursorReopenGate } from '@/lib/sessionResume'
-import { useSessionActions } from '@/hooks/mutations/useSessionActions'
+import { sessionArchiveMutationKey, useSessionActions } from '@/hooks/mutations/useSessionActions'
 import { retargetSharePendingTransfer } from '@/lib/sharePendingState'
 import { transferComposerDraftThenNavigate } from '@/lib/composer-draft-transfer'
 import { formatReopenError } from '@/lib/reopenError'
@@ -89,6 +90,7 @@ export function SessionItemActions(props: {
         s.id,
         s.metadata?.flavor ?? null
     )
+    const isArchiving = useIsMutating({ mutationKey: sessionArchiveMutationKey(s.id), exact: true }) > 0
     const [reopenError, setReopenError] = useState<string | null>(null)
 
     const handleSetMuted = async (muted: boolean) => {
@@ -322,7 +324,7 @@ export function SessionItemActions(props: {
                 sessionName={sessionName}
                 active={s.active}
                 onConfirm={archiveSession}
-                isPending={isPending}
+                isPending={isPending || isArchiving}
             />
         ) : null}
 

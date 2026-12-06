@@ -33,6 +33,7 @@ export function ArchiveSessionDialog(props: ArchiveSessionDialogProps) {
             onConfirm={props.onConfirm}
             isPending={props.isPending}
             allowDismissWhilePending
+            closeOnConfirm
             onBackgroundError={(message) => addToast({
                 title: t('dialog.archive.error'), body: message,
                 sessionId: props.sessionId, url: `/sessions/${props.sessionId}`
