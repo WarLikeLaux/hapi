@@ -44,7 +44,7 @@ import { useTranslation } from '@/lib/use-translation'
 import { getClaudeGlmBranded, useClaudeGlmBranding } from '@/lib/claudeGlmBranding'
 import { getCodexModelReasoningEfforts, resolveCodexModel } from '@/lib/codexModelCapabilities'
 import { getSessionSpeedLabel } from '@/lib/sessionFastMode'
-import { modelChipText } from '@/lib/modelChipLabel'
+import { modelChipText, prettyModelName } from '@/lib/modelChipLabel'
 import {
     buildNewSessionCursorModelCatalog,
     CURSOR_COMPOSER_STANDARD_WIRE,
@@ -133,6 +133,13 @@ function codexCreateModelOrDefault(model: string | null | undefined): string {
         ? CODEX_DEFAULT_MODEL_ID : model
 }
 
+function codexPickerModelLabel(id: string, displayName?: string): string {
+    if (!id.startsWith('gpt-')) return displayName || id
+    // Codex discovery can return the model ID as its display name.
+    if (displayName && displayName.toLowerCase() !== id) return displayName
+    return prettyModelName(id).replace(/^GPT (?=\d)/, 'GPT-')
+}
+
 export function NewSession(props: {
     onAddChat?: (state: SessionEditorState) => void
     onStartChat?: (state: SessionEditorState) => void
@@ -203,7 +210,7 @@ export function NewSession(props: {
     const [effort, setEffort] = useState<LaunchEffort>(() => editorDraft?.effort ?? continueFrom?.effort ?? 'auto')
     const [modelReasoningEffort, setModelReasoningEffort] = useState<CodexReasoningEffort>(() =>
         editorDraft?.modelReasoningEffort ?? continueFrom?.modelReasoningEffort ?? 'default')
-    const [opencodeSelectedModel, setOpencodeSelectedModel] = useState<string | null | undefined>(() => {
+    const [opencodeSelectedModel, setOpencodeSelectedModel] = useState<string | null>(() => {
         const selected = editorDraft?.agent === 'opencode' ? editorDraft.model : continueAgent === 'opencode' ? continueFrom?.model : null
         return selected && selected !== 'auto' ? selected : null
     })
@@ -465,18 +472,18 @@ export function NewSession(props: {
         // is skipped (picking the option already launches it) unless the user
         // explicitly pinned that id.
         const defaultModel = resolveCodexModel(codexModelsState.models, 'auto')
-        const options = [{ value: 'auto', label: defaultModel?.displayName ?? 'Default' }]
+        const options = [{ value: 'auto', label: defaultModel ? codexPickerModelLabel(defaultModel.id, defaultModel.displayName) : 'Default' }]
         for (const codexModel of codexModelsState.models) {
             if (codexModel.id === defaultModel?.id && model !== codexModel.id) {
                 continue
             }
             options.push({
                 value: codexModel.id,
-                label: codexModel.displayName
+                label: codexPickerModelLabel(codexModel.id, codexModel.displayName)
             })
         }
         if (model !== 'auto' && !options.some((option) => option.value === model)) {
-            options.splice(1, 0, { value: model, label: model })
+            options.splice(1, 0, { value: model, label: codexPickerModelLabel(model) })
         }
         return options
     }, [codexModelsState.models, model])
@@ -962,43 +969,12 @@ export function NewSession(props: {
     ])
 
     useEffect(() => {
-        // Restore a remembered model when it is still advertised for this cwd;
-        // otherwise auto-pick the backend default.
-        if (
-            agent !== 'opencode'
-            || deferredDirectoryExists !== true
-            || !opencodeModelsState.availableModels.length
-            || opencodeModelsState.isLoading
-            || opencodeModelsState.error
-        ) {
-            return
-        }
-        // Preserve explicit choices, including Default (null) and quick picks
-        // missing from a stale catalog. Only undefined needs initialization.
-        if (opencodeSelectedModel !== undefined) {
-            return
-        }
-        const fallback = opencodeModelsState.currentModelId
-            ?? opencodeModelsState.availableModels[0]?.modelId
-            ?? null
-        setOpencodeSelectedModel(fallback)
-    }, [
-        agent,
-        deferredDirectoryExists,
-        opencodeModelsState.availableModels,
-        opencodeModelsState.currentModelId,
-        opencodeModelsState.error,
-        opencodeModelsState.isLoading,
-        opencodeSelectedModel,
-        machineId
-    ])
-    useEffect(() => {
-        // A different launch target starts at its own configured default.
+        // Project catalogs reload independently of the model selected for launch.
         if (preserveRestoredDraftRef.current) {
             return
         }
         setOpencodeSelectedModel(null)
-    }, [agent, machineId, deferredDirectory])
+    }, [agent, machineId])
 
     const usesNativeSelect = usesNativePermissionSelect(agent)
     const usesSharedPermissionMode = usesSharedPermissionModeState(agent)
@@ -1728,8 +1704,8 @@ export function NewSession(props: {
         label: agyGroups.find(group => group.value === AGY_QUICK_MODEL_ID)?.label ?? AGY_HIGH_MODEL_LABEL
     }
     const quickModels: Partial<Record<AgentType, readonly { value: string; label: string }[]>> = {
-        codex: CODEX_HARDCODED_OPTIONS.map(option => ({
-            ...option, label: resolveCodexModel(codexModelsState.models, option.value)?.displayName ?? option.value
+        codex: CODEX_HARDCODED_OPTIONS.map(({ value }) => ({
+            value, label: codexPickerModelLabel(value, resolveCodexModel(codexModelsState.models, value)?.displayName)
         })),
         claude: claudeGlmBranded ? [
             { value: 'auto', label: CLAUDE_GLM_HARDCODED_LABEL },
@@ -1754,7 +1730,7 @@ export function NewSession(props: {
                 : [...(quickModels[agent] ?? []), ...launchModelOptions.filter(option => agent !== 'codex' || (option.value !== 'auto' && option.value !== 'gpt-6-astra'))]
     for (const preference of modelPreferences.preferences) {
         if (preference.agent === agent && !manageModelOptions.some(option => option.value === preference.modelId)) {
-            manageModelOptions.push({ value: preference.modelId, label: preference.modelId })
+            manageModelOptions.push({ value: preference.modelId, label: agent === 'codex' ? codexPickerModelLabel(preference.modelId) : preference.modelId })
         }
     }
     const selectedModel = agent === 'agy' ? agyBase
@@ -1779,7 +1755,8 @@ export function NewSession(props: {
             for (const preference of savedForFlavor) {
                 if (preference.pinned && !preference.hidden && !choicesForFlavor.some(option => option.value === preference.modelId)) {
                     const known = catalogOptions.find(option => option.value === preference.modelId)
-                    choicesForFlavor.push({ value: preference.modelId, label: known?.label ?? preference.modelId })
+                    const fallbackLabel = flavor === 'codex' ? codexPickerModelLabel(preference.modelId) : preference.modelId
+                    choicesForFlavor.push({ value: preference.modelId, label: known?.label ?? fallbackLabel })
                 }
             }
             const options = choicesForFlavor.map(option => {
@@ -1793,9 +1770,14 @@ export function NewSession(props: {
             })
             if ((quickModels[flavor] || savedForFlavor.length > 0) && flavor === agent && agentChoicePending.current !== flavor && !options.some(option => option.value === displayedModel) && !savedForFlavor.some(row => row.modelId === displayedModel && row.hidden)) {
                 const customLabel = savedForFlavor.find(row => row.modelId === displayedModel)?.alias
-                options.unshift({ value: displayedModel, customLabel: Boolean(customLabel), label: customLabel ?? (displayedModel === 'auto'
+                const codexLabel = agent === 'codex' && displayedModel !== 'auto'
+                    ? codexPickerModelLabel(displayedModel, resolveCodexModel(codexModelsState.models, displayedModel)?.displayName)
+                    : undefined
+                const label = displayedModel === 'auto'
                     ? nativeDefaultModelName ?? t('newSession.model.default')
-                    : (agent === 'codex' ? resolveCodexModel(codexModelsState.models, displayedModel)?.displayName : undefined) ?? (flavor === 'agy' ? catalogOptions.find(option => option.value === displayedModel)?.label : undefined) ?? namedLaunchModelOptions.find(option => option.value === displayedModel)?.label ?? displayedModel) })
+                    : codexLabel ?? (flavor === 'agy' ? catalogOptions.find(option => option.value === displayedModel)?.label : undefined)
+                        ?? namedLaunchModelOptions.find(option => option.value === displayedModel)?.label ?? displayedModel
+                options.unshift({ value: displayedModel, customLabel: Boolean(customLabel), label: customLabel ?? label })
             }
             return options.map(option => ({ ...option, agent: flavor }))
         })
