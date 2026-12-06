@@ -13,6 +13,7 @@ export const queryKeys = {
     quotas: ['quotas'] as const,
     sqliteStorage: ['sqlite-storage'] as const,
     hubSettings: ['hub-settings'] as const,
+    modelPreferences: ['model-preferences'] as const,
     workspacePins: ['workspace-pins'] as const,
     usageSummary: (range: string, timeZone: string) => ['usage-summary', range, timeZone] as const,
     machineAgentQuotas: (machineId: string) => ['machine-agent-quotas', machineId] as const,

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render } from '@testing-library/react'
+import { cleanup, render, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { ApiClient } from '@/api/client'
@@ -9,6 +9,11 @@ import { ToastProvider } from '@/lib/toast-context'
 import { SessionChat } from './SessionChat'
 
 type ComposerProps = {
+    model?: string | null
+    opencodeCurrentEffort?: string | null
+    availableModelOptions?: Array<{ value: string; label: string }>
+    availableModelReasoningEffortOptions?: Array<{ value: string; name?: string }>
+    opencodePinnedModelIds?: string[]
     onModelChange?: unknown
     onEffortChange?: unknown
     onModelReasoningEffortChange?: unknown
@@ -48,6 +53,7 @@ const api = {
     getSessionCursorModels: vi.fn(async () => ok({ availableModels: [], currentModelId: null })),
     getMachineAgyModels: vi.fn(async () => ok({ availableModels: [], currentModelId: null })),
     getMachineClaudeModels: vi.fn(async () => ok({ availableModels: [] })),
+    getModelPreferences: vi.fn(async () => ({ preferences: [] })),
     getSessionOpencodeModels: vi.fn(async () => ok({ availableModels: [], currentModelId: null })),
     getSessionOpencodeReasoningEffortOptions: vi.fn(async () => ok({ options: [], currentValue: null })),
     getSessionGrokModels: vi.fn(async () => ok({ availableModels: [], currentModelId: null })),
@@ -113,6 +119,51 @@ function shell(session: Session): ReactNode {
 afterEach(() => {
     cleanup()
     state.captured = null
+})
+
+it('combines OpenCode session discovery with the user’s model preferences', async () => {
+    const model = 'opencode-go/deepseek-v4.1-flash'
+    const pinned = 'opencode-go/muse-spark-1.3-contributor'
+    const hidden = 'opencode-go/gemini-4-argon'
+    const fable = 'anthropic/claude-fable-5'
+    vi.mocked(api.getSessionOpencodeModels).mockResolvedValueOnce({
+        success: true,
+        currentModelId: model,
+        availableModels: [
+            { modelId: fable, name: 'Anthropic / Claude Fable 5' },
+            { modelId: hidden, name: 'Gemini Argon' },
+            { modelId: model, name: 'OpenCode Go / DeepSeek V4.1 Flash 1017' },
+            { modelId: pinned, name: 'OpenCode Go / Muse Spark 1.3 Contributor' },
+        ]
+    })
+    vi.mocked(api.getModelPreferences).mockResolvedValueOnce({
+        preferences: [
+            { agent: 'opencode', modelId: pinned, pinned: true, alias: null },
+            { agent: 'opencode', modelId: model, pinned: false, alias: 'DeepSeek (Home)' },
+            { agent: 'opencode', modelId: hidden, pinned: true, hidden: true, alias: null },
+        ]
+    })
+    vi.mocked(api.getSessionOpencodeReasoningEffortOptions).mockResolvedValueOnce({
+        success: true,
+        currentModelId: model,
+        options: [{ value: 'low', name: 'Low' }, { value: 'max', name: 'Max' }],
+        currentValue: 'max',
+    })
+
+    render(shell(makeSession('opencode', false)))
+    await waitFor(() => {
+        expect(state.captured?.model).toBe(model)
+        expect(state.captured?.opencodeCurrentEffort).toBe('max')
+        expect(state.captured?.opencodePinnedModelIds).toEqual([pinned])
+        expect(state.captured?.availableModelOptions).toEqual([
+            { value: pinned, label: 'OpenCode Go / Muse Spark 1.3 Contributor' },
+            { value: fable, label: 'Anthropic / Claude Fable 5' },
+            { value: model, label: 'DeepSeek (Home)' },
+        ])
+        expect(state.captured?.availableModelReasoningEffortOptions).toEqual([
+            { value: 'low', name: 'Low' }, { value: 'max', name: 'Max' }
+        ])
+    })
 })
 
 const FLAVORS = [

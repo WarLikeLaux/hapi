@@ -1209,6 +1209,10 @@ export default {
   // Composer buttons
   'composer.settings': '设置',
   'composer.effortDefault': '默认强度',
+  'composer.opencodeEffort.single': '唯一可用的级别：{level}',
+  'composer.opencodeEffort.switching': 'OpenCode 切换模型后将更新推理强度。',
+  'composer.opencodeEffort.loading': '正在加载推理强度…',
+  'composer.opencodeEffort.unavailable': 'OpenCode 未提供此模型的推理强度。',
   'composer.terminal': '终端',
   'composer.abort': '中止',
   'composer.switchRemote': '切换到远程模式',

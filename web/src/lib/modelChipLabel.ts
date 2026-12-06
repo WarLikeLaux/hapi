@@ -116,6 +116,10 @@ export function modelChipText(args: {
     return effort ? `${name} (${effort})` : name
 }
 
+export function getOpencodeModelDisplayLabel(modelId: string, catalogName?: string | null, alias?: string | null): string {
+    return alias?.trim() || catalogName?.trim() || modelId
+}
+
 export function prettyModelName(label: string): string {
     return parseSlug(label).name
 }

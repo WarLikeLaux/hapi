@@ -96,10 +96,12 @@ export function getCodexComposerReasoningEffortOptions(
     const normalizedDefaultEffort = defaultEffort?.trim().toLowerCase() || null
 
     if (requiresRuntimeEffortOptions(flavor)) {
-        if (!dynamicOptions || dynamicOptions.length === 0) {
-            return []
-        }
-        return buildDynamicReasoningEffortOptions(normalizedCurrentEffort, dynamicOptions)
+        // OpenCode's ACP option can advertise its own literal "default" value.
+        // Keep the advertised values intact, including that native reset.
+        return (dynamicOptions ?? []).map(({ value, name }) => ({
+            value,
+            label: name ?? formatCodexReasoningEffortLabel(value),
+        }))
     }
 
     if (usesFixedEffortOptions(flavor)) {

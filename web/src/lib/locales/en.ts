@@ -1215,6 +1215,10 @@ export default {
   // Composer buttons
   'composer.settings': 'Settings',
   'composer.effortDefault': 'Default effort',
+  'composer.opencodeEffort.single': 'Only available level: {level}',
+  'composer.opencodeEffort.switching': 'Effort levels will update after OpenCode switches models.',
+  'composer.opencodeEffort.loading': 'Loading effort levels…',
+  'composer.opencodeEffort.unavailable': 'OpenCode didn’t report effort levels for this model.',
   'composer.terminal': 'Terminal',
   'composer.abort': 'Abort',
   'composer.switchRemote': 'Switch to remote mode',
