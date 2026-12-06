@@ -20,6 +20,7 @@ type ConfirmDialogProps = {
     isPending: boolean
     isConfirmDisabled?: boolean
     allowDismissWhilePending?: boolean
+    closeOnConfirm?: boolean
     /** Error-dialog mode: a single Retry action, dismissed via Esc/backdrop/X. */
     hideCancel?: boolean
     /** Stay open after a successful confirm (the caller unmounts or swaps the
@@ -43,6 +44,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
         isPending,
         isConfirmDisabled = false,
         allowDismissWhilePending = false,
+        closeOnConfirm = false,
         hideCancel = false,
         keepOpenAfterConfirm = false,
         onBackgroundError,
@@ -67,15 +69,16 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
 
     const handleConfirm = async () => {
         setError(null)
+        if (closeOnConfirm) onClose()
         try {
             await onConfirm()
-            if (!keepOpenAfterConfirm) onClose()
+            if (!closeOnConfirm && !keepOpenAfterConfirm) onClose()
         } catch (err) {
             const message =
                 err instanceof Error && err.message
                     ? err.message
                     : t('dialog.error.default')
-            if (openRef.current) {
+            if (!closeOnConfirm && openRef.current) {
                 setError(message)
             } else {
                 onBackgroundError?.(message)
