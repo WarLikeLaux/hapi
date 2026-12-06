@@ -54,6 +54,8 @@ import {
 } from './utils/opencodeEventStream';
 import { OpencodePermissionHandler } from './utils/permissionHandler';
 import { presentQuestionToolCall } from './utils/opencodeQuestion';
+import { OpencodeV2Steering } from './utils/OpencodeV2Steering';
+import type { OpencodeSteerCancelHandler } from './utils/opencodeV2Steer';
 import { isAcpIndeterminateError } from '@/agent/backends/acp/AcpStdioTransport';
 import { getOpencodeNativeToolInstruction, PLAN_MODE_INSTRUCTION } from './utils/systemPrompt';
 import { resolveThoughtLevelEffort } from './thoughtLevelEffort';
@@ -62,6 +64,7 @@ import { readOpenCodeRewindIntent } from './rewind';
 type OpencodeRemoteLauncherOptions = {
     onModelRollback?: (model: string | null) => void;
     onReasoningEffortRollback?: (effort: string | null) => void;
+    onSteerCancelHandlerChange?: (handler: OpencodeSteerCancelHandler | null) => void;
     // Called with `true` once the ACP backend + internal HTTP baseUrl are
     // ready (so /compact can actually run) and with `false` whenever this
     // session leaves remote mode. runOpencode.ts uses this to decide whether
@@ -174,10 +177,11 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
     private eventStream: OpencodeEventSubscription | null = null;
     private nativeTranscript: OpencodeNativeTranscript | null = null;
     private stallErrorReportedForPrompt = false;
-    /** True while a backend.prompt turn is in flight (steer window). */
-    private promptInFlight = false;
+    /** A steer belongs to the ACP prompt that was in flight at reservation time. */
+    private steerWindow: AbortController | null = null;
     /** Concurrent soft-steer session/prompt RPCs still running after kickoff. */
     private softSteerWaiters: Promise<void>[] = [];
+    private v2Steering: OpencodeV2Steering | null = null;
     /** opencode major version detected once per session; v2 changes spawn args and baseUrl discovery. */
     private majorVersion: OpencodeFlavorVersion | null = null;
     /** v2-only REST access discovered after spawn; null unless both port and OPENCODE_PASSWORD were found. */
@@ -332,6 +336,14 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
             }
         }
 
+        if (this.v2RestInfo) {
+            const steering = new OpencodeV2Steering(session, this.v2RestInfo, acpSessionId, text => {
+                this.messageBuffer.addMessage(text, 'user');
+            });
+            this.v2Steering = steering;
+            this.options.onSteerCancelHandlerChange?.(localId => steering.cancelOne(localId));
+        }
+
         // OpenCode v1 reports retries on its HTTP event stream. The same
         // stream supplies retry and transcript events for v2 sessions with REST access.
         //
@@ -391,7 +403,10 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
             mode: this.majorVersion ?? 'v1',
             onRetry: (retry) => this.surfaceUpstreamRetry(retry),
             onConnected: () => { void this.nativeTranscript?.refresh(); },
-            onEvent: (type, properties, eventId) => this.nativeTranscript?.event(type, properties, eventId)
+            onEvent: (type, properties, eventId) => {
+                this.v2Steering?.event(type, properties);
+                this.nativeTranscript?.event(type, properties, eventId);
+            }
         });
         }
 
@@ -542,10 +557,8 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
             // handleAbort's `leavingRemote` doc comment.
             onAbort: () => this.handleAbort(false),
             onSwitch: () => this.handleSwitchRequest()
-        });
+        }, () => this.abortController.abort());
 
-        // Soft steer = concurrent session/prompt without canceling the
-        // in-flight turn (same as Cursor ACP GUI "Send").
         session.client.rpcHandlerManager.registerHandler(
             RPC_METHODS.SteerQueuedMessage,
             async (payload: unknown) => {
@@ -555,21 +568,34 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
                 if (!localId) {
                     return { steered: false, error: 'Missing localId' };
                 }
-                const backend = this.backend;
-                const acpSessionId = this.activeAcpSessionId;
-                if (!this.promptInFlight || !acpSessionId || !backend) {
+                if (isV2 && !this.v2Steering) {
+                    return { steered: false, error: 'OpenCode v2 internal API unavailable' };
+                }
+                const turnSignal = this.steerWindow?.signal;
+                const waitSignal = this.abortController.signal;
+                if (!turnSignal || waitSignal.aborted || this.shouldExit || !backend.isPromptRequestInFlight()) {
                     return { steered: false, error: 'No active steerable turn' };
+                }
+                if (this.v2Steering?.isCancelling(localId)) {
+                    return { steered: false, error: 'Steer is being cancelled' };
                 }
                 const taken = session.queue.takeByLocalId(localId);
                 if (!taken) {
                     return { steered: false, error: 'Message not in queue' };
                 }
-                if (taken.item.isolate) {
+                if (taken.item.isolate || taken.item.mode.operation) {
                     session.queue.restoreReservation(taken);
                     return { steered: false, error: 'Control commands cannot be steered' };
                 }
+                if (taken.item.mode.images?.length) {
+                    session.queue.restoreReservation(taken);
+                    return { steered: false, error: 'Messages with images cannot be steered' };
+                }
                 if (!session.queue.beginReservationDispatch(taken)) {
                     return { steered: false, error: 'Steer cancelled' };
+                }
+                if (this.v2Steering) {
+                    return this.v2Steering.steer(localId, taken, Date.now(), AbortSignal.any([turnSignal, waitSignal]));
                 }
                 const dispatchStatePersisted = await session.client.setSteerDeliveryState([localId], 'dispatching');
                 if (!dispatchStatePersisted) {
@@ -578,12 +604,32 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
                     return { steered: false, error: 'Steer state is indeterminate' };
                 }
                 if (taken.state !== 'dispatching') {
-                    session.client.emitSteerIndeterminate([localId]);
                     return { steered: false, error: 'Steer cancelled' };
                 }
-                // Completion can arrive after the response; retain the dispatch time for timeline ordering.
+                const markUnknown = () => {
+                    if (session.queue.markReservationIndeterminate(taken)) {
+                        session.client.emitSteerIndeterminate([localId]);
+                    }
+                };
+                const restoreQueued = async () => {
+                    if (taken.originIndeterminate || !await session.client.setSteerDeliveryState([localId], 'queued')) {
+                        markUnknown();
+                        return;
+                    }
+                    if (!this.shouldExit && !session.queue.isClosed()) {
+                        session.queue.restoreReservation(taken);
+                    } else if (session.queue.markReservationIndeterminate(taken)) {
+                        session.queue.releaseIndeterminateReservation(localId);
+                    }
+                };
+                if (turnSignal.aborted || waitSignal.aborted || this.shouldExit || !backend.isPromptRequestInFlight()) {
+                    await restoreQueued();
+                    return { steered: false, error: 'Active turn changed' };
+                }
+                // Preserve timeline order when delivery is confirmed after dispatch.
                 const invokedAt = Date.now();
-                let steer: { dispatched: Promise<void>; completed: Promise<string | null> };
+                // OpenCode v1 accepts concurrent ACP prompts.
+                let steer: ReturnType<AcpSdkBackend['beginSoftSteerPrompt']>;
                 try {
                     steer = backend.beginSoftSteerPrompt(acpSessionId, [{
                         type: 'text',
@@ -591,64 +637,59 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
                     }]);
                 } catch (error) {
                     if (isAcpIndeterminateError(error)) {
-                        if (session.queue.markReservationIndeterminate(taken)) {
-                            session.client.emitSteerIndeterminate([localId]);
-                        }
+                        markUnknown();
                         return { steered: false, error: 'Steer outcome is being reconciled' };
                     }
-                    if (!taken.originIndeterminate && await session.client.setSteerDeliveryState([localId], 'queued')) {
-                        session.queue.restoreReservation(taken);
-                    } else {
-                        session.queue.markReservationIndeterminate(taken);
-                        session.client.emitSteerIndeterminate([localId]);
-                    }
+                    await restoreQueued();
                     return { steered: false, error: 'Failed to soft-steer into active turn' };
                 }
-                const steerDone = Promise.all([steer.dispatched, steer.completed]).then(() => {}, (error) => {
-                    logger.debug('[opencode-remote] soft-steer completion failed after dispatch', error);
+
+                const settle = async () => {
+                    try {
+                        await steer.dispatched;
+                    } catch (error) {
+                        if (isAcpIndeterminateError(error)) markUnknown();
+                        else await restoreQueued();
+                        throw error;
+                    }
+
+                    waitSignal.addEventListener('abort', markUnknown, { once: true });
+                    if (waitSignal.aborted) markUnknown();
+                    try {
+                        if (await steer.completed === 'cancelled') {
+                            markUnknown();
+                        } else if (session.queue.commitReservation(taken)) {
+                            this.messageBuffer.addMessage(taken.item.message, 'user');
+                            session.client.emitMessagesConsumed([localId], {
+                                steered: true, invokedAt,
+                                ...(waitSignal.aborted ? { clearQueuedThinkingGrace: true } : {})
+                            });
+                        }
+                    } catch (error) {
+                        markUnknown();
+                        throw error;
+                    } finally {
+                        waitSignal.removeEventListener('abort', markUnknown);
+                    }
+                };
+                const steerDone = settle().catch((error) => {
+                    logger.debug('[opencode-remote] soft-steer failed', error);
                 });
                 this.softSteerWaiters.push(steerDone);
-                const removeWaiter = () => {
-                    this.softSteerWaiters = this.softSteerWaiters.filter((p) => p !== steerDone);
-                };
-                void steerDone.then(removeWaiter);
+                void steerDone.then(() => {
+                    this.softSteerWaiters = this.softSteerWaiters.filter(p => p !== steerDone);
+                });
                 try {
                     await steer.dispatched;
                 } catch (error) {
-                    if (isAcpIndeterminateError(error)) {
-                        if (session.queue.markReservationIndeterminate(taken)) {
-                            session.client.emitSteerIndeterminate([localId]);
-                        }
-                        return { steered: false, error: 'Steer outcome is being reconciled' };
-                    }
-                    if (!taken.originIndeterminate && await session.client.setSteerDeliveryState([localId], 'queued')) {
-                        session.queue.restoreReservation(taken);
-                    } else {
-                        session.queue.markReservationIndeterminate(taken);
-                        session.client.emitSteerIndeterminate([localId]);
-                    }
-                    return { steered: false, error: 'Failed to soft-steer into active turn' };
+                    await steerDone;
+                    return {
+                        steered: false,
+                        error: isAcpIndeterminateError(error)
+                            ? 'Steer outcome is being reconciled'
+                            : 'Failed to soft-steer into active turn'
+                    };
                 }
-                void steer.completed.then(() => {
-                    if (session.queue.commitReservation(taken)) {
-                        this.messageBuffer.addMessage(taken.item.message, 'user');
-                        session.client.emitMessagesConsumed([localId], { steered: true, invokedAt });
-                    }
-                }, (error) => {
-                    if (isAcpIndeterminateError(error)) {
-                        if (session.queue.markReservationIndeterminate(taken)) {
-                            session.client.emitSteerIndeterminate([localId]);
-                        }
-                        return;
-                    }
-                    void (async () => {
-                        if (!taken.originIndeterminate && await session.client.setSteerDeliveryState([localId], 'queued')) {
-                            session.queue.restoreReservation(taken);
-                        } else if (session.queue.markReservationIndeterminate(taken)) {
-                            session.client.emitSteerIndeterminate([localId]);
-                        }
-                    })();
-                });
                 return { steered: true };
             }
         );
@@ -671,14 +712,23 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
             }
         }
 
-        while (!this.shouldExit) {
+        while (true) {
+            session.takeDequeuedRuntimeRelease()?.();
+            await this.waitForAbortBarrier();
+            if (this.shouldExit) break;
             const waitSignal = this.abortController.signal;
             const batch = await session.queue.waitForMessagesAndGetAsString(waitSignal);
             if (!batch) {
-                if (waitSignal.aborted && !this.shouldExit) {
+                if (waitSignal.aborted) {
                     continue;
                 }
                 break;
+            }
+
+            if (this.shouldExit) break;
+            if (waitSignal.aborted) {
+                if (!session.queue.isClosed()) session.queue.unshiftBatch(batch);
+                continue;
             }
 
             // /clear is deliberately a queue operation rather than a direct
@@ -963,13 +1013,14 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
             }
             const usageController = new AbortController();
             this.roundUsageAbortController = usageController;
-            const signal = usageController.signal;
+            const signal = AbortSignal.any([usageController.signal, waitSignal]);
             const rest = this.v2RestInfo
                 ? { baseUrl: this.v2RestInfo.baseUrl, api: { version: 'v2' as const, password: this.v2RestInfo.password } }
                 : this.baseUrl ? { baseUrl: this.baseUrl } : null;
             const usageRequest = rest ? { ...rest, sessionId: acpSessionId, signal } : null;
             const snapshot = usageRequest ? await captureOpencodeRoundSnapshot(usageRequest) : null;
             if (signal.aborted || this.shouldExit) {
+                if (!this.shouldExit && !session.queue.isClosed()) session.queue.unshiftBatch(batch);
                 this.roundUsageAbortController = null;
                 session.onThinkingChange(false);
                 if (session.queue.size() === 0 && !this.shouldExit) sendReady();
@@ -999,18 +1050,31 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
             this.stallErrorReportedForPrompt = false;
             this.lastAcpRetryAttempt = 0;
             session.onThinkingChange(true);
-            this.promptInFlight = true;
-            session.client.updateAgentState?.((state) => ({ ...state, steeringActive: true }));
-
             const promptStartedAt = performance.now();
             let durationMs: number | undefined;
             try {
                 this.permissionHandler?.beginTurn();
-                await backend.prompt(acpSessionId, promptContent, (message: AgentMessage) => {
+                const sent = await backend.prompt(acpSessionId, promptContent, (message: AgentMessage) => {
                     this.handleAgentMessage(message);
+                }, {
+                    shouldSend: () => !signal.aborted && !this.shouldExit,
+                    timing: {
+                        onSent: () => {
+                            if (signal.aborted || this.shouldExit) return;
+                            this.steerWindow = new AbortController();
+                            session.client.updateAgentState?.((state) => ({
+                                ...state, steeringActive: !isV2 || this.v2Steering !== null
+                            }));
+                        },
+                        onAnswered: () => this.closeSteerWindow()
+                    }
                 });
+                if (!sent) {
+                    if (!this.shouldExit && !session.queue.isClosed()) session.queue.unshiftBatch(batch);
+                    continue;
+                }
                 durationMs = performance.now() - promptStartedAt;
-                await this.nativeTranscript?.refresh();
+                if (!signal.aborted) await this.nativeTranscript?.refresh();
                 void backend.refreshSessionInfo(acpSessionId, session.path);
             } catch (error) {
                 const details = error as { code?: unknown; data?: { errorName?: unknown } } | null;
@@ -1021,27 +1085,27 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
                     message: truncateOpencodeProviderText(error instanceof Error ? error.message : String(error)),
                     code: details?.code
                 });
-                this.reportPromptFailure(error);
+                if (!signal.aborted) this.reportPromptFailure(error);
             } finally {
-                this.promptInFlight = false;
-                session.client.updateAgentState?.((state) => ({ ...state, steeringActive: false }));
-                if (this.softSteerWaiters.length > 0 && !this.shouldExit) {
-                    const waitSignal = this.abortController.signal;
-                    let releaseWait!: () => void;
-                    const abortListener = () => releaseWait();
-                    if (!waitSignal.aborted) {
-                        waitSignal.addEventListener('abort', abortListener, { once: true });
+                this.closeSteerWindow();
+                if (this.softSteerWaiters.length > 0) {
+                    if (!waitSignal.aborted && !this.shouldExit) {
+                        const settled = new AbortController();
+                        try {
+                            await Promise.race([
+                                Promise.allSettled([...this.softSteerWaiters]),
+                                once(waitSignal, 'abort', { signal: settled.signal })
+                            ]);
+                        } finally {
+                            settled.abort();
+                        }
                     }
-                    try {
-                        await Promise.race([
-                            Promise.allSettled([...this.softSteerWaiters]),
-                            new Promise<void>((resolve) => { releaseWait = resolve; })
-                        ]);
-                    } finally {
-                        waitSignal.removeEventListener('abort', abortListener);
-                    }
+                    // A concurrent v1 steer can fail to answer after cancel. The
+                    // foreground handler has drained, so its output is safe now.
+                    if (this.softSteerWaiters.length > 0) backend.abortSoftSteers?.();
                     this.softSteerWaiters = [];
                 }
+                if (!waitSignal.aborted && !this.shouldExit) await this.v2Steering?.cancelPending(false);
                 if (usageRequest && snapshot && durationMs !== undefined && !signal.aborted && !this.shouldExit) {
                     const result = await fetchOpencodeRoundSummary({
                         ...usageRequest, promptText: messageText, snapshot, durationMs
@@ -1051,6 +1115,7 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
                     }
                 }
                 this.roundUsageAbortController = null;
+                if (!this.shouldExit) await this.waitForAbortBarrier();
                 session.onThinkingChange(false);
                 await this.permissionHandler?.cancelAll('Prompt finished');
                 if (session.queue.size() === 0 && !this.shouldExit) {
@@ -1075,11 +1140,17 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
      * comment on RemoteLauncherBase for exactly when this fires.
      */
     protected onLeavingRemote(): void {
+        this.closeSteerWindow();
         if (this.useV2AcpUpdates) this.backend?.setAvailableCommandsUpdateListener(null);
         this.options.onCompactAvailabilityChange?.(false);
     }
 
     protected async cleanup(): Promise<void> {
+        this.closeSteerWindow();
+        this.session.takeDequeuedRuntimeRelease()?.();
+        this.options.onSteerCancelHandlerChange?.(null);
+        await this.v2Steering?.cancelPending(true);
+        this.v2Steering = null;
         // Before anything that can fail: a stream left open would keep
         // reconnecting to a subprocess that is on its way out.
         this.nativeTranscript?.close();
@@ -1150,7 +1221,7 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
             this.onAcpCompactionUpdate?.(update);
             return;
         }
-        if ((!this.promptInFlight && !this.onAcpCompactionUpdate) || update.sessionUpdate !== 'session_info_update'
+        if ((!this.steerWindow && !this.onAcpCompactionUpdate) || update.sessionUpdate !== 'session_info_update'
             || !isObject(update._meta)) return;
 
         const pending = update._meta['opencode/retry'];
@@ -1240,6 +1311,13 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
         this.messageBuffer.addMessage(message, 'status');
     }
 
+    private closeSteerWindow(): void {
+        if (!this.steerWindow) return;
+        this.steerWindow.abort();
+        this.steerWindow = null;
+        this.session.client.updateAgentState?.((state) => ({ ...state, steeringActive: false }));
+    }
+
     private async clearStalledPrompt(): Promise<void> {
         const backend = this.backend;
         const sessionId = this.activeAcpSessionId;
@@ -1247,6 +1325,8 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
             return;
         }
 
+        this.closeSteerWindow();
+        this.roundUsageAbortController?.abort();
         this.session.onThinkingChange(false);
         try {
             await backend.cancelPrompt(sessionId);
@@ -1734,6 +1814,9 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
      * disconnects the ACP subprocess right after.
      */
     private async handleAbort(leavingRemote = false): Promise<void> {
+        const waitingForPrompt = this.steerWindow !== null || this.backend?.isPromptRequestInFlight() === true;
+        this.closeSteerWindow();
+        this.abortController.abort();
         this.roundUsageAbortController?.abort();
         // A hostile-review sweep found that a plain Stop during an in-flight
         // compact — which deliberately leaves the operation running for real
@@ -1764,17 +1847,19 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
             }
         }
         const backend = this.backend;
-        if (backend && this.session.sessionId) {
-            await backend.cancelPrompt(this.session.sessionId);
-            backend.abortSoftSteers?.();
+        const sessionId = this.activeAcpSessionId;
+        const cancelSteers = this.v2Steering?.cancelPending(leavingRemote);
+        try {
+            if (backend && sessionId) await backend.cancelPrompt(sessionId);
+            await this.permissionHandler?.cancelAll('User aborted');
+        } finally {
+            try {
+                await cancelSteers;
+            } finally {
+                if (leavingRemote || this.shouldExit) this.session.queue.reset({ preserveDispatchingReservations: true });
+                this.abortController = new AbortController();
+            }
         }
-        await this.permissionHandler?.cancelAll('User aborted');
-        this.session.queue.reset();
-        this.promptInFlight = false;
-        this.softSteerWaiters = [];
-        this.session.client.updateAgentState?.((state) => ({ ...state, steeringActive: false }));
-        this.abortController.abort();
-        this.abortController = new AbortController();
         // Re-read here (not the snapshot taken above, before the awaits) in
         // case a concurrent leavingRemote=true call for the same compact
         // interleaved with this one and already aborted it — RPC dispatch
@@ -1789,22 +1874,22 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
             leavingRemote,
             compactAborted: activeCompactAbortController?.signal.aborted ?? false
         });
-        if (decision.shouldClearThinking) {
+        if (decision.shouldClearThinking && !waitingForPrompt) {
             this.session.onThinkingChange(false);
         }
         this.messageBuffer.addMessage(decision.message, 'status');
     }
 
     private async handleExitFromUi(): Promise<void> {
-        await this.requestExit('exit', () => this.handleAbort(true));
+        await this.requestExit('exit', () => this.runAbortUnderBarrier(() => this.handleAbort(true)));
     }
 
     private async handleSwitchFromUi(): Promise<void> {
-        await this.requestExit('switch', () => this.handleAbort(true));
+        await this.requestExit('switch', () => this.runAbortUnderBarrier(() => this.handleAbort(true)));
     }
 
     private async handleSwitchRequest(): Promise<void> {
-        await this.requestExit('switch', () => this.handleAbort(true));
+        await this.requestExit('switch', () => this.runAbortUnderBarrier(() => this.handleAbort(true)));
     }
 }
 

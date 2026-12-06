@@ -22,7 +22,7 @@ describe('OpenCode v2 steer receipts', () => {
         const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
         expect(url).toBe('http://127.0.0.1:1234/api/session/ses_native/prompt');
         expect(init.method).toBe('POST');
-        expect(JSON.parse(String(init.body))).toEqual({ id: 'msg_input', text: 'correction', delivery: 'steer' });
+        expect(JSON.parse(String(init.body))).toEqual({ id: 'msg_input', text: 'correction', delivery: 'steer', resume: false });
         expect(init.headers).toMatchObject({ authorization: 'Basic ' + Buffer.from('opencode:test-only').toString('base64') });
     });
 

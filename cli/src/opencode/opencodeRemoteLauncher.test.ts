@@ -1,5 +1,6 @@
 import { OPENCODE_PROVIDER_TEXT_MAX_LENGTH } from './utils/opencodeErrorText';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AcpSdkBackend } from '@/agent/backends/acp/AcpSdkBackend';
 import { MessageQueue2 } from '@/utils/MessageQueue2';
 import { MessageBuffer } from '@/ui/ink/messageBuffer';
 import type { OpencodeMode, PermissionMode } from './types';
@@ -9,6 +10,7 @@ import type { AgentState } from '@/api/types';
 
 const harness = vi.hoisted(() => ({
     servePid: null as number | null,
+    realBackend: null as AcpSdkBackend | null,
     servePidCalls: [] as number[][],
     setModelArgs: [] as Array<{ sessionId: string; modelId: string; flavor?: string }>,
     setConfigOptionArgs: [] as Array<{ sessionId: string; configId: string; value: string }>,
@@ -98,6 +100,7 @@ vi.mock('./utils/opencodeBackend', () => ({
     allocateFreePort: vi.fn(async () => 48273),
     createOpencodeBackend: vi.fn((opts?: Record<string, unknown>) => {
         harness.createBackendArgs.push(opts ?? {});
+        if (harness.realBackend) return harness.realBackend;
         return {
         initialize: vi.fn(async () => {}),
         newSession: vi.fn(async () => {
@@ -132,12 +135,13 @@ vi.mock('./utils/opencodeBackend', () => ({
                 harness.thoughtLevelOption = { ...harness.thoughtLevelOption, currentValue: value };
             }
         }),
-        prompt: vi.fn(async (_sessionId: string, content: unknown[], onMessage?: (message: unknown) => void, options?: { shouldSend?: () => boolean }) => {
+        prompt: vi.fn(async (_sessionId: string, content: unknown[], onMessage?: (message: unknown) => void, options?: { shouldSend?: () => boolean; timing?: { onSent?: () => void; onAnswered?: () => void } }) => {
             if (options?.shouldSend?.() === false) return false;
             harness.promptOnMessage = onMessage ?? null;
             harness.promptContents.push(content);
             harness.events.push('prompt:start');
             harness.promptCount++;
+            options?.timing?.onSent?.();
             if (harness.hangPrompt) {
                 await new Promise<void>((resolve) => {
                     harness.resolvePrompt = resolve;
@@ -148,6 +152,7 @@ vi.mock('./utils/opencodeBackend', () => ({
                 await new Promise<void>((resolve) => setImmediate(resolve));
             }
             harness.events.push('prompt:end');
+            options?.timing?.onAnswered?.();
             return true;
         }),
         beginSoftSteerPrompt: vi.fn(() => ({ dispatched: Promise.resolve(), completed: harness.softSteerCompletion! })),
@@ -477,6 +482,7 @@ function createSessionStub(
         client,
         queue,
         runtimeGate: new OpenCodeRuntimeGate(),
+        takeDequeuedRuntimeRelease: () => undefined,
         sessionId: null as string | null,
         thinking: false,
         model: null as string | null,
@@ -542,6 +548,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
         harness.thoughtLevelLookups = [];
         harness.stderrHandler = null;
         harness.servePid = null;
+        harness.realBackend = null;
         harness.servePidCalls = [];
         harness.hangPrompt = false;
         harness.resolvePrompt = null;
@@ -714,6 +721,158 @@ describe('opencodeRemoteLauncher inline model switch', () => {
         harness.resolvePrompt!();
         session.queue.close();
         await run;
+    });
+
+    it('steers into a single v2 ACP prompt and interrupts it through ACP on Stop', async () => {
+        harness.detectedVersion = 'v2';
+        harness.servePid = 999;
+        harness.discoveredPort = 41234;
+        harness.discoveredPassword = 'test-password';
+        const acpUpdates: string[] = [];
+        harness.realBackend = new AcpSdkBackend({
+            command: process.execPath,
+            args: ['-e', String.raw`
+                const { createInterface } = require('node:readline');
+                const sessionId = 'acp-session-1';
+                const send = payload => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...payload }) + '\n');
+                const update = text => send({ method: 'session/update', params: {
+                    sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } }
+                } });
+                let active;
+                createInterface({ input: process.stdin }).on('line', line => {
+                    const { id, method, params } = JSON.parse(line);
+                    if (method === 'initialize') send({ id, result: { protocolVersion: 1 } });
+                    if (method === 'session/new') send({ id, result: { sessionId } });
+                    if (method === 'session/prompt') {
+                        if (active !== undefined) {
+                            send({ id, error: { code: -32603, message: 'Session already has an active ACP prompt' } });
+                            return;
+                        }
+                        active = id;
+                        update('Running: ' + params.prompt[0].text);
+                    }
+                    if (method === 'session/cancel' && params.sessionId === sessionId && active !== undefined) {
+                        update('Cancelled by ACP');
+                        send({ id: active, result: { stopReason: 'cancelled' } });
+                        active = undefined;
+                    }
+                    if (method === 'session/list') send({ id, result: { sessions: [] } });
+                });
+            `],
+            flavor: 'opencode',
+            toolCallLifetimeStore: null,
+            onSessionUpdate: (_id, update) => {
+                const content = (update as { content?: { text?: string } }).content;
+                if (content?.text) acpUpdates.push(content.text);
+            }
+        });
+        const mode = createMode();
+        const { session, rpcHandlers, sessionEvents, emitMessagesConsumedCalls, getAgentState } = createSessionStub(
+            [{ message: 'initial prompt', mode }], { keepOpen: true }
+        );
+        type InboxItem = { id: string; text: string; delivery: string; resume: boolean };
+        const inbox = new Map<string, InboxItem>();
+        vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+            const path = new URL(input).pathname;
+            if (path.endsWith('/prompt') && init?.method === 'POST') {
+                const item = JSON.parse(String(init.body)) as InboxItem;
+                inbox.set(item.text, item);
+                return Response.json({ data: {
+                    id: item.id, sessionID: 'acp-session-1', type: 'user',
+                    delivery: item.delivery, payload: { text: item.text }
+                } });
+            }
+            if (path.endsWith('/inbox')) {
+                return Response.json({ data: [...inbox.values()].map(item => ({
+                    id: item.id, sessionID: 'acp-session-1', type: 'user', payload: { text: item.text }
+                })) });
+            }
+            if (init?.method === 'DELETE') {
+                for (const [text, item] of inbox) {
+                    if (path.endsWith('/inbox/' + item.id)) inbox.delete(text);
+                }
+                return new Response(null, { status: 204 });
+            }
+            if (path.includes('/message/')) return new Response(null, { status: 404 });
+            return Response.json({ data: [] });
+        });
+        const run = opencodeRemoteLauncher(session as never);
+        try {
+            await vi.waitFor(() => expect(acpUpdates[0]).toMatch(/initial prompt$/));
+            for (const localId of ['first correction', 'second correction']) {
+                session.queue.push(localId, mode, localId);
+                await expect(rpcHandlers.get('steer-queued-message')!({ localId })).resolves.toEqual({ steered: true });
+                const nativeInput = inbox.get(localId);
+                expect(nativeInput).toMatchObject({ text: localId, delivery: 'steer', resume: false });
+                expect(emitMessagesConsumedCalls.some(call => call.localIds.includes(localId))).toBe(false);
+                harness.eventStreamOptions[0].onEvent!('session.inbox.delivered', {
+                    sessionID: 'acp-session-1', inboxID: nativeInput!.id
+                });
+                expect(emitMessagesConsumedCalls.filter(call => call.localIds.includes(localId)))
+                    .toEqual([{ localIds: [localId], options: { steered: true, invokedAt: expect.any(Number) } }]);
+                inbox.delete(localId);
+            }
+            const localId = 'pending correction';
+            session.queue.push(localId, mode, localId);
+            await expect(rpcHandlers.get('steer-queued-message')!({ localId })).resolves.toEqual({ steered: true });
+
+            await rpcHandlers.get('abort')!({});
+            expect(inbox.has(localId)).toBe(false);
+            expect(emitMessagesConsumedCalls.some(call => call.localIds.includes(localId))).toBe(false);
+            await vi.waitFor(() => expect(acpUpdates.slice(1)).toEqual([
+                'Cancelled by ACP', 'Running: pending correction'
+            ]), { timeout: 2_500 });
+            await rpcHandlers.get('abort')!({});
+            await vi.waitFor(() => expect(sessionEvents).toContainEqual({ type: 'ready' }), { timeout: 2_500 });
+            expect(acpUpdates.at(-1)).toBe('Cancelled by ACP');
+            expect(getAgentState().steeringActive).toBe(false);
+            expect(session.thinking).toBe(false);
+        } finally {
+            session.queue.close();
+            await rpcHandlers.get('abort')?.({});
+            await run;
+            vi.unstubAllGlobals();
+        }
+    }, 8_000);
+
+    it('keeps queued input behind a Stop until cancellation settles and publishes ready after repeated Stops', async () => {
+        harness.hangPrompt = true;
+        const mode = createMode();
+        const { session, rpcHandlers, sessionEvents, getAgentState } = createSessionStub(
+            [{ message: 'first prompt', mode }], { keepOpen: true }
+        );
+        let finishCancel: (() => void) | undefined;
+        harness.cancelPromptImpl = () => {
+            harness.resolvePrompt?.();
+            return new Promise<void>(resolve => { finishCancel = resolve; });
+        };
+        const run = opencodeRemoteLauncher(session as never);
+        try {
+            await vi.waitFor(() => expect(harness.resolvePrompt).not.toBeNull());
+            session.queue.push('queued follow-up', mode, 'follow-up');
+            const abort = rpcHandlers.get('abort')!;
+            const stop = abort({});
+            await vi.waitFor(() => expect(finishCancel).toBeTypeOf('function'));
+            expect(harness.promptCount).toBe(1);
+            expect(getAgentState().steeringActive).toBe(false);
+            expect(harness.cancelPrompt).toHaveBeenCalledWith('acp-session-1');
+            finishCancel!();
+            await stop;
+            await vi.waitFor(() => expect(harness.promptCount).toBe(2));
+            expect(harness.promptContents[1]).toEqual([{ type: 'text', text: 'queued follow-up' }]);
+
+            harness.cancelPromptImpl = async () => { harness.resolvePrompt?.(); };
+            await abort({});
+            await abort({});
+            await vi.waitFor(() => expect(sessionEvents).toContainEqual({ type: 'ready' }));
+            expect(session.thinking).toBe(false);
+            expect(harness.promptCount).toBe(2);
+        } finally {
+            finishCancel?.();
+            session.queue.close();
+            harness.resolvePrompt?.();
+            await run;
+        }
     });
 
     it('reaches /clear only after the earlier prompt settles, without starting another OpenCode turn', async () => {

@@ -12,6 +12,7 @@ type InputContext = {
     inputId: string;
     text?: string;
     fetchImpl?: FetchLike;
+    signal?: AbortSignal;
 };
 
 export type OpencodeV2InputState = 'pending' | 'delivered' | 'missing' | 'unknown';
@@ -43,7 +44,7 @@ function request(opts: InputContext, url: string, init?: RequestInit): Promise<R
         },
         // Bound only HTTP admission/readback, never model execution. This is
         // the native transcript's existing read budget, below the hub RPC budget.
-        signal: AbortSignal.timeout(10_000)
+        signal: opts.signal ?? AbortSignal.timeout(10_000)
     });
 }
 
@@ -53,12 +54,13 @@ function matchesUser(value: unknown, opts: InputContext, inbox: boolean): boolea
     return typeof text === 'string' && (opts.text === undefined || text === opts.text);
 }
 
-/** OpenCode's experimental v2 API: admission is durable, but is not delivery. */
+// The active execution reads the inbox at its next step boundary. Admission
+// must not wake a new execution if Stop races with the POST.
 export async function admitOpencodeV2Steer(opts: InputContext & { text: string }): Promise<OpencodeV2Admission> {
     try {
         const response = await request(opts, `${sessionUrl(opts)}/prompt`, {
             method: 'POST',
-            body: JSON.stringify({ id: opts.inputId, text: opts.text, delivery: 'steer' })
+            body: JSON.stringify({ id: opts.inputId, text: opts.text, delivery: 'steer', resume: false })
         });
         if ([400, 401, 403, 404, 422].includes(response.status)) return 'rejected';
         if (!response.ok) return 'unknown';
