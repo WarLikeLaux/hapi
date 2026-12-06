@@ -88,6 +88,7 @@ export async function opencodeLoop(opts: OpencodeLoopOptions): Promise<void> {
         runRemote: (instance) => opencodeRemoteLauncher(instance, {
             onModelRollback: opts.onModelRollback,
             onReasoningEffortRollback: opts.onReasoningEffortRollback,
+            onSteerCancelHandlerChange: opts.onSteerCancelHandlerChange,
             onCompactAvailabilityChange: opts.onCompactAvailabilityChange,
             isLocalIdCancelled: opts.isLocalIdCancelled,
             onClearRequested: opts.onClearRequested,

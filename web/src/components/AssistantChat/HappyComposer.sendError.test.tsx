@@ -1,7 +1,10 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ComponentProps, ReactNode, TextareaHTMLAttributes } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { ApiClient } from '@/api/client'
+import { useSessionActions } from '@/hooks/mutations/useSessionActions'
 import { I18nProvider } from '@/lib/i18n-context'
 import { DEFAULT_CHAT_SHORTCUTS } from '@/lib/chatShortcuts'
 import { setChatShortcuts } from '@/hooks/useChatShortcuts'
@@ -35,6 +38,7 @@ const runtime = vi.hoisted(() => ({
     pendingSendIntentRef: null as null | { current: ComposerSendIntent },
     sentIntents: [] as ComposerSendIntent[],
     modelChanges: [] as Array<{ provider: string; modelId: string } | string | null>,
+    cancelRun: () => {},
     pendingHydration: null as Promise<void> | null,
     dictationEnabled: false,
     dictation: { status: 'connected', supported: true, partialTranscript: '', error: null, toggle: vi.fn(), stopAndSend: vi.fn() },
@@ -62,7 +66,7 @@ vi.mock('@assistant-ui/react', async () => {
             },
             addAttachment: async () => {},
         }),
-        thread: () => ({ cancelRun: () => {} }),
+        thread: () => ({ cancelRun: () => runtime.cancelRun() }),
     }
     return {
         useAui: () => api,
@@ -135,6 +139,8 @@ vi.mock('@/components/AssistantChat/SortableComposerAttachments', () => ({
 vi.mock('@/components/AssistantChat/ComposerButtons', () => ({
     ComposerButtons: (props: {
         onSend: () => void
+        abortDisabled: boolean
+        onAbort: () => void
         onSchedule: (pending: PendingSchedule) => void
         onClearSchedule: () => void
         pendingSchedule: PendingSchedule | null
@@ -146,6 +152,7 @@ vi.mock('@/components/AssistantChat/ComposerButtons', () => ({
         modelValueLabel?: string
     }) => (
         <div>
+            <button type="button" disabled={props.abortDisabled} onClick={props.onAbort}>Abort</button>
             <button type="button" onClick={props.onExpandedToggle}>
                 {props.expanded ? 'collapse' : 'expand'}
             </button>
@@ -185,6 +192,7 @@ function ComposerHarness(props: {
     initialText: string
     initialSchedule?: PendingSchedule | null
     piRunning?: boolean
+    abortPending?: boolean
     controls: { current: HarnessControls | null }
     steerQueuedHeadRef?: { current: (() => boolean) | null }
 }) {
@@ -254,6 +262,7 @@ function ComposerHarness(props: {
                 key={composerKey}
                 sessionId={composerKey}
                 disabled={isSending}
+                isAborting={props.abortPending}
                 pendingSchedule={schedule}
                 sendAcceptance={sendAcceptance}
                 sendSettlement={sendSettlement}
@@ -314,6 +323,45 @@ function fail(
 function send() {
     fireEvent.click(screen.getByRole('button', { name: 'send' }))
 }
+
+it.each(['success', 'failure'] as const)('allows another Stop after %s while the session is still busy', async (outcome) => {
+    let finish!: () => void
+    let fail!: (error: Error) => void
+    const response = new Promise<void>((resolve, reject) => { finish = resolve; fail = reject })
+    const abortSession = vi.fn().mockImplementationOnce(() => response).mockResolvedValue(undefined)
+    const api = { abortSession } as unknown as ApiClient
+    const queryClient = new QueryClient()
+    let settled: Promise<unknown> | undefined
+    function StopHarness() {
+        const actions = useSessionActions(api, 'session-stop', 'opencode')
+        runtime.cancelRun = () => {
+            settled = actions.abortSession().then(() => null, (error: Error) => error)
+        }
+        return <ComposerHarness initialText="" piRunning abortPending={actions.isAborting} controls={{ current: null }} />
+    }
+    try {
+        render(<QueryClientProvider client={queryClient}><StopHarness /></QueryClientProvider>)
+        const stop = screen.getByRole('button', { name: 'Abort' })
+        fireEvent.click(stop)
+        await waitFor(() => expect(stop).toBeDisabled())
+        expect(abortSession).toHaveBeenCalledExactlyOnceWith('session-stop')
+        fireEvent.click(stop)
+        expect(abortSession).toHaveBeenCalledTimes(1)
+        const failure = new Error('Abort RPC failed')
+        await act(async () => {
+            if (outcome === 'success') finish()
+            else fail(failure)
+            expect(await settled).toBe(outcome === 'success' ? null : failure)
+        })
+        await waitFor(() => expect(stop).toBeEnabled())
+        expect(runtime.snapshot.thread.isRunning).toBe(true)
+        fireEvent.click(stop)
+        await waitFor(() => expect(abortSession).toHaveBeenCalledTimes(2))
+    } finally {
+        runtime.cancelRun = () => {}
+        queryClient.clear()
+    }
+})
 
 it('keeps Pi model selection available while a message is pending', () => {
     const controls = renderComposer()
