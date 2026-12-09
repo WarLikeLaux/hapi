@@ -32,7 +32,7 @@ import {
 
 export class SessionStore {
     private readonly db: Database
-    private readonly upgradeParkReasons = new Map<string, string>()
+    private readonly stopArchiveModes = new Map<string, { upgradeParkReason?: string }>()
 
     constructor(db: Database) {
         this.db = db
@@ -70,12 +70,12 @@ export class SessionStore {
         )
     }
 
-    async parkArchivesDuringUpgrade(id: string, reason: string, stop: () => Promise<void>): Promise<void> {
-        this.upgradeParkReasons.set(id, reason)
+    async whileStoppingSession<T>(id: string, stop: () => Promise<T>, upgradeParkReason?: string): Promise<T> {
+        this.stopArchiveModes.set(id, { upgradeParkReason })
         try {
-            await stop()
+            return await stop()
         } finally {
-            this.upgradeParkReasons.delete(id)
+            this.stopArchiveModes.delete(id)
         }
     }
 
@@ -86,7 +86,7 @@ export class SessionStore {
         namespace: string,
         options?: SessionMetadataUpdateOptions
     ): VersionedUpdateResult<unknown | null> {
-        return updateSessionMetadata(this.db, id, metadata, expectedVersion, namespace, options, this.upgradeParkReasons.get(id))
+        return updateSessionMetadata(this.db, id, metadata, expectedVersion, namespace, options, this.stopArchiveModes.get(id))
     }
 
     updateSessionAgentState(

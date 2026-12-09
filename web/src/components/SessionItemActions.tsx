@@ -13,7 +13,7 @@ import { usePlatform } from '@/hooks/usePlatform'
 import { useLongPress } from '@/hooks/useLongPress'
 import { useCursorChatStoreStatus } from '@/hooks/queries/useCursorChatStoreStatus'
 import { resolveCursorReopenGate } from '@/lib/sessionResume'
-import { sessionArchiveMutationKey, useSessionActions } from '@/hooks/mutations/useSessionActions'
+import { sessionArchiveMutationKey, useIsSessionParking, useSessionActions } from '@/hooks/mutations/useSessionActions'
 import { retargetSharePendingTransfer } from '@/lib/sharePendingState'
 import { transferComposerDraftThenNavigate } from '@/lib/composer-draft-transfer'
 import { formatReopenError } from '@/lib/reopenError'
@@ -24,6 +24,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { RenameSessionDialog } from '@/components/RenameSessionDialog'
 import { SessionExportDialog } from '@/components/SessionExportDialog'
 import { ArchiveSessionDialog } from '@/components/ArchiveSessionDialog'
+import { ParkSessionDialog } from '@/components/ParkSessionDialog'
 import { DeleteSessionDialog } from '@/components/DeleteSessionDialog'
 
 type TriggerHandlers = ReturnType<typeof useLongPress>
@@ -38,7 +39,7 @@ export function SessionItemActions(props: {
     currentContext?: SessionContextId
     onSetContext?: (context: SessionContextId | null) => void
     onOpenOverlayChange?: (held: boolean) => void
-    children: (handlers: TriggerHandlers) => ReactNode
+    children: (handlers: TriggerHandlers, isParking: boolean) => ReactNode
 }) {
     const { session: s, api, onSelect, titleSuggestionAvailable = false } = props
     const groupPin = useGroupPin(api, s.id)
@@ -91,6 +92,8 @@ export function SessionItemActions(props: {
         s.metadata?.flavor ?? null
     )
     const isArchiving = useIsMutating({ mutationKey: sessionArchiveMutationKey(s.id), exact: true }) > 0
+    const isParking = useIsSessionParking(s.id)
+    const lifecyclePending = isPending || isArchiving || isParking
     const [reopenError, setReopenError] = useState<string | null>(null)
 
     const handleSetMuted = async (muted: boolean) => {
@@ -204,7 +207,7 @@ export function SessionItemActions(props: {
         },
     }
     return <>
-        {props.children(handlers)}
+        {props.children(handlers, isParking)}
         <SessionActionMenu
             isOpen={menuOpen}
             onClose={closeMenu}
@@ -227,11 +230,11 @@ export function SessionItemActions(props: {
             onForkSession={api && ((supportsCurrentFork && (!s.thinking || supportsCompletedFork)) || supportsArchivedFork) ? () => forkFlow.openFork() : undefined}
             forkDisabledReason={forkDisabledReason}
             onRestart={cursorReopenDisabledReason ? undefined : () => setRestartOpen(true)}
-            parkDisabledReason={isSessionBusy(s) ? t('session.park.busy') : undefined}
+            parkDisabledReason={isParking ? t('dialog.park.confirming') : isSessionBusy(s) ? t('session.park.busy') : undefined}
             onPark={s.active && !cursorReopenDisabledReason ? () => setParkOpen(true) : undefined}
             onArchive={() => setArchiveOpen(true)}
             onReopen={cursorReopenDisabledReason ? undefined : handleReopen}
-            reopenDisabledReason={cursorReopenDisabledReason}
+            reopenDisabledReason={isParking ? t('dialog.park.confirming') : cursorReopenDisabledReason}
             reopenHint={cursorReopenUnverifiedHint}
             onDelete={() => setDeleteOpen(true)}
             anchorPoint={menuAnchorPoint}
@@ -324,21 +327,18 @@ export function SessionItemActions(props: {
                 sessionName={sessionName}
                 active={s.active}
                 onConfirm={archiveSession}
-                isPending={isPending || isArchiving}
+                isPending={lifecyclePending}
             />
         ) : null}
 
         {parkOpen ? (
-            <ConfirmDialog
+            <ParkSessionDialog
                 isOpen={true}
                 onClose={() => setParkOpen(false)}
-                title={t('dialog.park.title')}
-                description={t('dialog.park.description', { name: sessionName })}
-                confirmLabel={t('dialog.park.confirm')}
-                confirmingLabel={t('dialog.park.confirming')}
+                sessionId={s.id}
+                sessionName={sessionName}
                 onConfirm={parkSession}
-                isPending={isPending}
-                centerTitle
+                isPending={lifecyclePending}
             />
         ) : null}
 
@@ -351,7 +351,7 @@ export function SessionItemActions(props: {
                 confirmLabel={t('dialog.restart.confirm')}
                 confirmingLabel={t('dialog.restart.confirming')}
                 onConfirm={handleRestart}
-                isPending={isPending}
+                isPending={lifecyclePending}
                 centerTitle
             />
         ) : null}
@@ -363,7 +363,7 @@ export function SessionItemActions(props: {
                 onClose={() => setDeleteOpen(false)}
                 description={t('dialog.delete.description', { name: sessionName })}
                 onConfirm={() => deleteSession(s.active)}
-                isPending={isPending}
+                isPending={lifecyclePending}
             />
         ) : null}
     </>

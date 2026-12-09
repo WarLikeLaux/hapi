@@ -4002,7 +4002,6 @@ export class SyncEngine {
         this.archiveRequests.set(sessionId, operation)
         try { await operation } finally {
             if (this.archiveRequests.get(sessionId) === operation) this.archiveRequests.delete(sessionId)
-            this.archiveDrainedGenerations.delete(sessionId)
         }
     }
 
@@ -4012,11 +4011,36 @@ export class SyncEngine {
         }
         this.historyActionsInFlight.add(sessionId)
         try {
-            await this.archiveSessionUnlocked(sessionId)
+            const session = this.sessionCache.getSession(sessionId)
+            if (session && !session.active && isParkedLifecycleState(session.metadata?.lifecycleState)) {
+                // Park already confirmed process termination.
+                this.sessionCache.setSessionRestoreOnRestart(sessionId, false)
+                this.sessionCache.markSessionArchivedFromHub(sessionId, 'Stopped parked session from hub')
+                this.emitCliSessionMetadataUpdate(sessionId)
+                this.handleSessionEnd({ sid: sessionId, time: Date.now() })
+                return
+            }
+            const cliUnreachable = await this.stopSessionForLifecycleChange(sessionId)
+            if (this.sessionCache.getSession(sessionId)?.metadata?.lifecycleState !== 'archived') {
+                this.sessionCache.markSessionArchivedFromHub(sessionId, cliUnreachable
+                    ? 'Archived from hub (CLI unreachable)'
+                    : 'Stopped from hub')
+                this.emitCliSessionMetadataUpdate(sessionId)
+            }
+            this.finishStoppedSession(sessionId)
         } finally { this.historyActionsInFlight.delete(sessionId) }
     }
 
-    private async archiveSessionUnlocked(sessionId: string, upgrading = false): Promise<void> {
+    private async stopSessionForLifecycleChange(sessionId: string, upgradeParkReason?: string): Promise<boolean> {
+        try {
+            return await this.store.sessions.whileStoppingSession(sessionId,
+                () => this.stopSessionProcess(sessionId, upgradeParkReason !== undefined), upgradeParkReason)
+        } finally {
+            this.archiveDrainedGenerations.delete(sessionId)
+        }
+    }
+
+    private async stopSessionProcess(sessionId: string, upgrading: boolean): Promise<boolean> {
         // Windows may need longer than the ordinary 30s RPC timeout to prove a
         // complete tree exited. All PID fallbacks share this bounded operation
         // budget; an acknowledgement timeout must never become archive success.
@@ -4048,15 +4072,6 @@ export class SyncEngine {
         const preArchiveRow = this.store.sessions.getSession(sessionId)
         if (!upgrading && (!preArchiveRow || !isMachineSpawnPreallocatedStub(preArchiveRow))) {
             this.sessionCache.setSessionRestoreOnRestart(sessionId, false)
-        }
-        const session = this.sessionCache.getSession(sessionId)
-        if (session && !session.active && isParkedLifecycleState(session.metadata?.lifecycleState)) {
-            // Park already confirmed process termination. Stop now archives the
-            // retained row, even if its former runner has since gone offline.
-            this.sessionCache.markSessionArchivedFromHub(sessionId, 'Stopped parked session from hub')
-            this.emitCliSessionMetadataUpdate(sessionId)
-            this.handleSessionEnd({ sid: sessionId, time: Date.now() })
-            return
         }
         let cliUnreachable = false
         let killPid: number | undefined
@@ -4147,23 +4162,14 @@ export class SyncEngine {
             throw new SessionStopUnconfirmedError('Session is unreachable; termination could not be confirmed. Reconnect its CLI or runner and retry.')
         }
 
-        // KillSession cleanup writes archive metadata asynchronously; StopSession
-        // may terminate the CLI mid-flush. If the row is still not archived,
-        // hub-author the metadata so we do not leave lifecycleState=running.
-        const lifecycleState = this.sessionCache.getSession(sessionId)?.metadata?.lifecycleState
-        if (lifecycleState !== 'archived') {
-            this.sessionCache.markSessionArchivedFromHub(
-                sessionId,
-                cliUnreachable
-                    ? 'Archived from hub (CLI unreachable)'
-                    : 'Archived from hub (CLI stopped before archive metadata)'
-            )
-            this.emitCliSessionMetadataUpdate(sessionId)
-        }
+        return cliUnreachable
+    }
+
+    private finishStoppedSession(sessionId: string): void {
         this.releaseSessionEnumerations(sessionId)
         this.handleSessionEnd({ sid: sessionId, time: Date.now() })
-        const archivedSession = this.sessionCache.getSession(sessionId)
-        if (archivedSession?.metadata?.codexResumePending) this.writeCodexResumePending(sessionId, archivedSession.namespace, undefined)
+        const session = this.sessionCache.getSession(sessionId)
+        if (session?.metadata?.codexResumePending) this.writeCodexResumePending(sessionId, session.namespace, undefined)
     }
 
     /**
@@ -4189,14 +4195,10 @@ export class SyncEngine {
     }
 
     private async parkSessionUnlocked(sessionId: string, reason: string, upgrading = false): Promise<void> {
-        if (upgrading) {
-            await this.store.sessions.parkArchivesDuringUpgrade(sessionId, reason, () => this.archiveSessionUnlocked(sessionId, true))
-        } else {
-            await this.archiveSessionUnlocked(sessionId)
-        }
+        await this.stopSessionForLifecycleChange(sessionId, upgrading ? reason : undefined)
         this.sessionCache.markSessionParkedFromHub(sessionId, reason)
         this.emitCliSessionMetadataUpdate(sessionId)
-        this.handleSessionEnd({ sid: sessionId, time: Date.now() })
+        this.finishStoppedSession(sessionId)
     }
 
     /** Apply only after archive succeeds, so the final flushed transcript is covered. */

@@ -1370,29 +1370,29 @@ export class ApiClient {
         )
     }
 
-    async archiveSession(sessionId: string): Promise<void> {
+    private async stopSession(sessionId: string, action: 'archive' | 'park'): Promise<void> {
         try {
-            await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/archive`, {
+            await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/${action}`, {
                 method: 'POST',
                 body: JSON.stringify({})
             })
         } catch (error) {
-            if (error instanceof ApiError && error.code === 'stop_unconfirmed' && error.body) {
-                // The Stop dialog needs the actionable reason, without HTTP/JSON framing.
-                const payload = JSON.parse(error.body) as ErrorPayload
-                if (typeof payload.error === 'string') {
-                    throw new ApiError(payload.error, error.status, error.code, error.body)
+            if (error instanceof ApiError) {
+                const detail = parseErrorDisplay(error.body ?? '')
+                if (detail) {
+                    throw new ApiError(detail, error.status, error.code, error.body)
                 }
             }
             throw error
         }
     }
 
+    async archiveSession(sessionId: string): Promise<void> {
+        await this.stopSession(sessionId, 'archive')
+    }
+
     async parkSession(sessionId: string): Promise<void> {
-        await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/park`, {
-            method: 'POST',
-            body: JSON.stringify({})
-        })
+        await this.stopSession(sessionId, 'park')
     }
 
     async acknowledgeModelError(sessionId: string, eventId: string): Promise<void> {

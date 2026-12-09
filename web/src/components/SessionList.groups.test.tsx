@@ -164,7 +164,8 @@ describe('group placement and agent icons', () => {
 
     it.each([true, false])('keeps parked groups visible alongside idle chats with section pinning %s', pinInProgress => {
         localStorage.setItem('hapi-pin-in-progress-sessions', String(pinInProgress))
-        const idle = chat('standalone-idle', { active: false, thinking: false,
+        localStorage.setItem('hapi-show-project-groups', 'true')
+        const idle = chat('standalone-idle', { active: false, thinking: false, globalPinned: true,
             metadata: { path: '/work', name: 'Idle chat', lifecycleState: 'parked' } })
         seedReads({ 'standalone-idle': 2000 })
         mount([chat('worker'), chat('question', { thinking: false, pendingRequestKinds: ['input'] })], [idle], true)
@@ -176,11 +177,9 @@ describe('group placement and agent icons', () => {
         expect(within(row).getByText('2 chats')).toBeVisible()
         expect(within(row).getByText('1 working')).toBeVisible()
         expect(within(row).getByText('Parked')).toBeVisible()
-        if (pinInProgress) {
-            const idleSection = screen.getByRole('region', { name: 'Parked' })
-            expect(within(idleSection).getByTestId('session-group-row')).toBeVisible()
-            expect(within(idleSection).getByRole('button', { name: /Idle chat/ })).toBeVisible()
-        }
+        const idleSection = screen.getByRole('region', { name: 'Parked' })
+        expect(within(idleSection).getByTestId('session-group-row')).toBeVisible()
+        expect(idleSection).toContainElement(screen.getByRole('button', { name: /Idle chat/ }))
         fireEvent.click(screen.getByRole('button', { name: /^Search sessions/ }))
         fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'worker' } })
         expect(screen.getByRole('tab', { name: 'Chats (1)' })).toHaveAttribute('aria-selected', 'true')

@@ -13,6 +13,7 @@ import * as Popover from '@radix-ui/react-popover'
 import { AgentFlavorIcon } from '@/components/AgentFlavorIcon'
 import { presentSessionGroup } from '@/lib/sessionGroups'
 import { getSessionGroupMembers } from '@/lib/sessionGroupMembers'
+import { useIsSessionParking } from '@/hooks/mutations/useSessionActions'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { SessionGroup, UpdateSessionGroup } from '@hapi/protocol'
 import type { SessionSummary } from '@/types/api'
@@ -34,12 +35,14 @@ export function GroupIcon({ pin = false, className }: { pin?: boolean; className
 function ChatStatus({ session, selected = false }: { session: SessionSummary; selected?: boolean }) {
     useSessionLastSeenVersion()
     const { t } = useTranslation()
+    const isParking = useIsSessionParking(session.id)
     let attention = classifySessionAttention(session, { selected, lastSeenAt: getSessionLastSeenAt(session.id), manualUnreadAt: getSessionManualUnreadAt(session.id, session.readState) })
     const permission = session.pendingRequestKinds?.includes('permission')
     if (permission && !attention && !session.thinking) attention = { kind: 'permission' }
     const question = attention?.kind === 'input' || attention?.kind === 'async-input'
     const working = session.active && session.thinking && (question || attention?.kind !== 'unread')
     return <span className="flex shrink-0 items-center gap-1 text-xs text-[var(--app-hint)]">
+        {isParking ? <span role="status">{t('dialog.park.confirming')}</span> : null}
         {working ? <span aria-label={t('groups.working')} title={t('groups.working')}><SessionWorkingIcon /></span> : null}
         {attention && (!working || question) ? <SessionAttentionGlyph attention={attention}
             label={t(getSessionAttentionLabelKey(attention))} title={t(getSessionAttentionLabelKey(attention))} /> : null}

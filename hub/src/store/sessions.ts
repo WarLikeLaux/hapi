@@ -592,7 +592,7 @@ export function updateSessionMetadata(
     expectedVersion: number,
     namespace: string,
     options?: SessionMetadataUpdateOptions,
-    upgradeParkReason?: string
+    stopArchiveMode?: { upgradeParkReason?: string }
 ): VersionedUpdateResult<unknown | null> {
     const now = Date.now()
     const touchUpdatedAt = options?.touchUpdatedAt !== false
@@ -622,10 +622,19 @@ export function updateSessionMetadata(
                 merged = preserveHubArchiveOnMerged(prior, merged)
             }
 
-            // A stale CLI still reports shutdown as an archive. Store a park
-            // before group detachment or broadcast can observe the archive.
-            if (upgradeParkReason !== undefined && isArchivedSessionMetadata(merged)) {
-                merged = parkedSessionMetadata(merged, upgradeParkReason)
+            if (stopArchiveMode && isArchivedSessionMetadata(merged)) {
+                if (stopArchiveMode.upgradeParkReason !== undefined) {
+                    // Keep the upgrade's restart state durable even if the hub exits mid-stop.
+                    merged = parkedSessionMetadata(merged, stopArchiveMode.upgradeParkReason)
+                } else if (!isArchivedSessionMetadata(prior)) {
+                    // A CLI archive can arrive before runner cleanup is confirmed. Accept
+                    // the other metadata and leave the lifecycle decision to the hub.
+                    const before = isPlainObject(prior) ? prior : {}
+                    for (const key of ['lifecycleState', 'lifecycleStateSince', 'archivedBy', 'archiveReason']) {
+                        if (before[key] !== undefined) merged[key] = before[key]
+                        else delete merged[key]
+                    }
+                }
             }
 
             const result = updateVersionedField({

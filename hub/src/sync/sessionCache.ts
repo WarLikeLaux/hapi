@@ -1565,8 +1565,7 @@ export class SessionCache {
                 parkedSessionMetadata(current, reason),
                 session.metadataVersion,
                 session.namespace,
-                // This hub-only transition follows confirmed termination; it must
-                // replace the archive written by archiveSession.
+                // Park is the hub's final state after confirmed termination.
                 { touchUpdatedAt: false, allowUnarchive: true }
             )
 

@@ -12,6 +12,7 @@ import { RpcRegistry } from '../../socket/rpcRegistry'
 import type { WebAppEnv } from '../middleware/auth'
 import { createGroupsRoutes } from './groups'
 import { createMachinesRoutes } from './machines'
+import { createSessionsRoutes } from './sessions'
 import { MACHINE_CAPABILITIES } from '@hapi/protocol'
 
 function fixture(path = ':memory:') {
@@ -25,6 +26,7 @@ function fixture(path = ':memory:') {
     app.use('*', async (c, next) => { c.set('namespace', c.req.header('X-Namespace') ?? 'team'); await next() })
     app.route('/api', createGroupsRoutes(() => engine))
     app.route('/api', createMachinesRoutes(() => engine))
+    app.route('/api', createSessionsRoutes(() => engine))
     const send = (path: string, method = 'GET', body?: unknown, namespace = 'team') => app.request(`/api${path}`, { method, headers: { 'Content-Type': 'application/json', 'X-Namespace': namespace }, ...(body ? { body: JSON.stringify(body) } : {}) })
     const create = async (name: string) => (await (await send('/groups', 'POST', { name })).json() as { group: SessionGroup }).group
     return { store, engine, events, a, b, foreign, send, create, close: () => { engine.stop(); store.close() } }
@@ -271,6 +273,48 @@ describe('user-owned groups through hub API', () => {
             await f.engine.deleteSession(f.a.id)
             expect(f.store.groups.get('team', first.id)?.members).toEqual([])
             expect(f.events.at(-1)).toEqual({ type: 'groups-updated', namespace: 'team' })
+        } finally { f.close() }
+    })
+
+    it.each(['archive', 'park'] as const)('keeps individual %s reversible until runner cleanup is confirmed', async action => {
+        const f = fixture()
+        try {
+            const chat = f.engine.getOrCreateSession('stopping', {
+                path: '/work', host: 'test', flavor: 'codex', machineId: 'runner', startedBy: 'runner', lifecycleState: 'running',
+            }, null, 'team')
+            f.engine.handleSessionAlive({ sid: chat.id, time: Date.now(), thinking: false, mode: 'remote' })
+            const group = await f.create('Workspace')
+            f.store.groups.add('team', group.id, chat.id)
+            const rpc = (f.engine as unknown as { rpcGateway: RpcGateway }).rpcGateway
+            rpc.killSession = async () => ({})
+            let confirmCleanup!: (status: 'stopped' | 'still_alive') => void
+            let runnerStarted!: () => void
+            const waitingForRunner = new Promise<void>(resolve => { runnerStarted = resolve })
+            rpc.stopRunnerSession = () => new Promise(resolve => {
+                confirmCleanup = resolve
+                runnerStarted()
+            })
+
+            const request = f.send(`/sessions/${chat.id}/${action}`, 'POST', {})
+            try {
+                await waitingForRunner
+                const row = f.store.sessions.getSession(chat.id)!
+                // The CLI can send its final archive write before the runner replies.
+                const result = f.store.sessions.updateSessionMetadata(chat.id, {
+                    ...row.metadata as object, lifecycleState: 'archived', summary: { text: 'Final summary', updatedAt: Date.now() },
+                }, row.metadataVersion, 'team')
+                expect(result.result).toBe('success')
+            } finally {
+                confirmCleanup(action === 'park' ? 'stopped' : 'still_alive')
+            }
+
+            const response = await request
+            expect(response.status).toBe(action === 'park' ? 200 : 409)
+            expect(f.store.groups.forSession('team', chat.id)?.id).toBe(group.id)
+            expect(f.store.sessions.getSession(chat.id)?.metadata).toMatchObject({
+                lifecycleState: action === 'park' ? 'parked' : 'running',
+                summary: { text: 'Final summary' },
+            })
         } finally { f.close() }
     })
 

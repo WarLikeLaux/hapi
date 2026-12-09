@@ -1,5 +1,5 @@
-import { useCallback } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useCallback, useMemo } from 'react'
+import { useIsMutating, useMutation, useMutationState, useQueryClient, type MutationFilters } from '@tanstack/react-query'
 import { isPermissionModeAllowedForFlavor } from '@hapi/protocol'
 import { ApiError, type ApiClient } from '@/api/client'
 import type { CodexCollaborationMode, CopilotAgentMode, PermissionMode, SessionResponse, SessionsResponse } from '@/types/api'
@@ -7,10 +7,37 @@ import type { ReopenSessionResponse } from '@hapi/protocol/apiTypes'
 import { queryKeys } from '@/lib/query-keys'
 import { clearMessageWindow, resumeMessageWindowCache, stopMessageWindowCache } from '@/lib/message-window-store'
 import { isKnownFlavor } from '@hapi/protocol'
+import { sessionGroupsKey } from '@/hooks/queries/useSessionGroups'
 
 export const sessionModelMutationKey = (sessionId: string) => ['session-model', sessionId] as const
-export const sessionArchiveMutationKey = (sessionId: string | null) => ['session-archive', sessionId] as const
+const sessionArchiveKey = ['session-archive'] as const
+export const sessionArchiveMutationKey = (sessionId: string | null) => [...sessionArchiveKey, sessionId] as const
+const sessionParkKey = ['session-park'] as const
+const sessionParkMutationKey = (sessionId: string | null) => [...sessionParkKey, sessionId] as const
 export const sessionPinMutationKey = (sessionId: string | null) => ['session-pin', sessionId] as const
+
+function usePendingSessionIds(filters: Pick<MutationFilters, 'mutationKey' | 'predicate'>): ReadonlySet<string> {
+    const ids = useMutationState({
+        filters: { ...filters, status: 'pending' },
+        select: mutation => mutation.options.mutationKey?.[1],
+    })
+    return useMemo(() => new Set(ids.filter(id => typeof id === 'string')), [ids])
+}
+
+export function usePendingSessionStops(): ReadonlySet<string> {
+    return usePendingSessionIds({
+        mutationKey: sessionArchiveKey,
+        predicate: mutation => mutation.options.meta?.hideWhileStopping === true,
+    })
+}
+
+export function usePendingSessionParks(): ReadonlySet<string> {
+    return usePendingSessionIds({ mutationKey: sessionParkKey })
+}
+
+export function useIsSessionParking(sessionId: string): boolean {
+    return useIsMutating({ mutationKey: sessionParkMutationKey(sessionId), exact: true }) > 0
+}
 
 export function useSessionActions(
     api: ApiClient | null,
@@ -99,26 +126,35 @@ export function useSessionActions(
 
     const archiveMutation = useMutation({
         mutationKey: sessionArchiveMutationKey(sessionId),
+        meta: { hideWhileStopping: true },
         mutationFn: async () => {
             if (!api || !sessionId) {
                 throw new Error('Session unavailable')
             }
             await api.archiveSession(sessionId)
         },
-        onSuccess: () => {
+        onSuccess: async () => {
             if (sessionId) stopMessageWindowCache(sessionId)
-            void invalidateSession()
+            // Keep the local hide in place until the list and group have reconciled
+            // with the successful archive. A pending stop must not flash back.
+            await Promise.all([
+                invalidateSession(),
+                queryClient.invalidateQueries({ queryKey: sessionGroupsKey }),
+            ])
         },
+        onError: () => void invalidateSession(),
     })
 
     const parkMutation = useMutation({
+        mutationKey: sessionParkMutationKey(sessionId),
         mutationFn: async () => {
             if (!api || !sessionId) {
                 throw new Error('Session unavailable')
             }
             await api.parkSession(sessionId)
         },
-        onSuccess: () => void invalidateSession(),
+        onSuccess: invalidateSession,
+        onError: () => void invalidateSession(),
     })
 
     const reopenMutation = useMutation<ReopenSessionResponse, Error, void>({
