@@ -133,6 +133,7 @@ function getSessionTimeLabel(
  */
 export function SessionRowSummary(props: {
     session: SessionSummary
+    isParking?: boolean
     showPath?: boolean
     showDetailedStatus?: boolean
     selected?: boolean
@@ -222,7 +223,7 @@ export function SessionRowSummary(props: {
     return (
         <SessionRowLayout
             className={className}
-            active={s.active}
+            active={s.active || props.isParking === true}
             title={sessionName}
             avatar={<span className="contents" aria-hidden="true"><AgentFlavorIcon flavor={s.metadata?.flavor} className="h-full w-full" avatar /></span>}
             indicators={<>
@@ -331,7 +332,9 @@ export function SessionRowSummary(props: {
                     </span>
                 ) : null}
             </>}
-            trailing={<>
+            trailing={props.isParking ? (
+                <span role="status" className="whitespace-nowrap text-[var(--app-hint)]">{t('dialog.park.confirming')}</span>
+            ) : <>
                 {todoProgress ? (
                     <span className="flex shrink-0 items-center gap-1 text-[var(--app-hint)]">
                         <BulbIcon className="h-3 w-3" />

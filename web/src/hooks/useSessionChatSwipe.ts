@@ -5,6 +5,7 @@ import type { SessionSummary } from '@/types/api'
 import { getSessionGroupMembers } from '@/lib/sessionGroupMembers'
 import { getSessionListSelectionNavigation, PRESERVE_SESSION_SIDEBAR_SCROLL } from '@/lib/sessionNavigation'
 import { useSessionGroups } from './queries/useSessionGroups'
+import { usePendingSessionStops } from './mutations/useSessionActions'
 import { useHorizontalSwipe } from './useHorizontalSwipe'
 
 export function useSessionChatSwipe(
@@ -15,8 +16,9 @@ export function useSessionChatSwipe(
 ) {
     const navigate = useNavigate()
     const { groups, query } = useSessionGroups(api)
+    const pendingStops = usePendingSessionStops()
     const group = groups.find(candidate => candidate.members.some(member => member.sessionId === sessionId))
-    const members = group ? getSessionGroupMembers(group, sessions) : []
+    const members = group ? getSessionGroupMembers(group, sessions).filter(member => !pendingStops.has(member.sessionId)) : []
     const step = (offset: number) => {
         // Do not fall through to file navigation before membership is known.
         if (!query.isSuccess) return

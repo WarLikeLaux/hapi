@@ -1050,6 +1050,7 @@ export function createSessionsRoutes(
             await engine.parkSession(sessionResult.sessionId)
         } catch (error) {
             if (error instanceof SessionBusyError) return c.json({ error: error.message, code: 'session_busy' }, 409)
+            if (error instanceof ArchiveCleanupError) return c.json({ error: error.message, code: error.code }, error.status)
             if (error instanceof SessionStopUnconfirmedError) return c.json({ error: error.message, code: 'stop_unconfirmed' }, 409)
             throw error
         }

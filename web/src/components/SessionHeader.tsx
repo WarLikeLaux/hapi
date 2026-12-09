@@ -6,7 +6,7 @@ import { useIsMutating, useQueryClient } from '@tanstack/react-query'
 import type { Session } from '@/types/api'
 import type { ApiClient } from '@/api/client'
 import { isTelegramApp } from '@/hooks/useTelegram'
-import { sessionArchiveMutationKey, sessionModelMutationKey, useSessionActions } from '@/hooks/mutations/useSessionActions'
+import { sessionArchiveMutationKey, sessionModelMutationKey, useIsSessionParking, useSessionActions } from '@/hooks/mutations/useSessionActions'
 import { SessionActionMenu } from '@/components/SessionActionMenu'
 import { SessionExportDialog } from '@/components/SessionExportDialog'
 import { RenameSessionDialog } from '@/components/RenameSessionDialog'
@@ -14,6 +14,7 @@ import { LinkPrDialog } from '@/components/LinkPrDialog'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ArchiveSessionDialog } from '@/components/ArchiveSessionDialog'
+import { ParkSessionDialog } from '@/components/ParkSessionDialog'
 import { DeleteSessionDialog } from '@/components/DeleteSessionDialog'
 import { useScratchlistCount } from '@/lib/use-scratchlist-count'
 import { formatReopenError } from '@/lib/reopenError'
@@ -378,7 +379,8 @@ export function SessionHeader(props: {
         session.metadata?.flavor ?? null
     )
     const isArchiving = useIsMutating({ mutationKey: sessionArchiveMutationKey(session.id), exact: true }) > 0
-    const isPending = isActionPending || isArchiving
+    const isParking = useIsSessionParking(session.id)
+    const isPending = isActionPending || isArchiving || isParking
     const [reopenError, setReopenError] = useState<string | null>(null)
 
     const handleSetMuted = async (muted: boolean) => {
@@ -599,9 +601,11 @@ export function SessionHeader(props: {
                     >
                         {title}
                     </button>
+                    {isParking ? <span role="status" className="block text-xs text-[var(--app-hint)] sm:hidden">{t('dialog.park.confirming')}</span> : null}
                     <div className="hidden min-w-0 flex-1 sm:block">
                         <div className="truncate font-semibold">{title}</div>
                         <div className="hidden flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[var(--app-hint)] sm:flex">
+                            {isParking ? <span role="status">{t('dialog.park.confirming')}</span> : null}
                             {projectLabel && projectHue !== null ? (
                                 <span
                                     data-testid="session-header-project"
@@ -796,11 +800,11 @@ export function SessionHeader(props: {
                     },
                 })}
                 onRestart={props.canReopen === false ? undefined : () => setRestartOpen(true)}
-                parkDisabledReason={isSessionBusy(toSessionSummary(session)) ? t('session.park.busy') : undefined}
+                parkDisabledReason={isParking ? t('dialog.park.confirming') : isSessionBusy(toSessionSummary(session)) ? t('session.park.busy') : undefined}
                 onPark={session.active && props.canReopen !== false ? () => setParkOpen(true) : undefined}
                 onArchive={() => setArchiveOpen(true)}
                 onReopen={props.canReopen === false ? undefined : handleReopen}
-                reopenDisabledReason={props.reopenDisabledReason}
+                reopenDisabledReason={isParking ? t('dialog.park.confirming') : props.reopenDisabledReason}
                 reopenHint={props.reopenHint}
                 onDelete={() => setDeleteOpen(true)}
                 anchorPoint={menuAnchorPoint}
@@ -857,16 +861,13 @@ export function SessionHeader(props: {
                 isPending={isPending}
             />
 
-            <ConfirmDialog
+            <ParkSessionDialog
                 isOpen={parkOpen}
                 onClose={() => setParkOpen(false)}
-                title={t('dialog.park.title')}
-                description={t('dialog.park.description', { name: title })}
-                confirmLabel={t('dialog.park.confirm')}
-                confirmingLabel={t('dialog.park.confirming')}
+                sessionId={session.id}
+                sessionName={title}
                 onConfirm={parkSession}
                 isPending={isPending}
-                centerTitle
             />
 
             <ConfirmDialog

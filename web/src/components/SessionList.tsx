@@ -204,15 +204,7 @@ function getSessionProjectKey(session: SessionSummary): string {
     return `${session.metadata?.machineId ?? UNKNOWN_MACHINE_ID}::${getSessionProjectDirectory(session)}`
 }
 
-/**
- * Sessions that warrant the optional pinned top sections.
- * Any connected session floats — a session that just finished executing stays
- * visible at the top (Active tier) because the operator usually continues the
- * conversation; only disconnected sessions fall into directory groups.
- */
-function isPinnedInProgressSession(session: SessionSummary): boolean {
-    if (session.active) return true
-    // Parked sessions float in the top Idle section, mirroring keepalive-idle.
+function isParkedSession(session: SessionSummary): boolean {
     return session.metadata?.lifecycleState === SESSION_LIFECYCLE_PARKED
 }
 
@@ -405,7 +397,7 @@ export function isSidebarEmptySessionStub(session: SessionSummary): boolean {
 
 export function shouldShowSessionInSidebar(session: SessionSummary, selectedSessionId?: string | null): boolean {
     if (session.id === selectedSessionId) return true
-    if (session.active || session.pinned || session.globalPinned) return true
+    if (session.active || session.pinned || session.globalPinned || isParkedSession(session)) return true
     return !isSidebarEmptySessionStub(session)
 }
 
@@ -424,7 +416,7 @@ export function filterActiveSessionsOnly(sessions: SessionSummary[], selectedSes
         || session.pinned
         || session.globalPinned
         || session.id === selectedSessionId
-        || session.metadata?.lifecycleState === SESSION_LIFECYCLE_PARKED
+        || isParkedSession(session)
     ))
 }
 
@@ -1342,7 +1334,7 @@ function SessionItem(props: {
     return <SessionItemActions session={s} api={api} onSelect={onSelect}
         onOpenOverlayChange={holdPanel ?? undefined}
         titleSuggestionAvailable={titleSuggestionAvailable} currentContext={props.currentContext} onSetContext={props.onSetContext}>
-        {handlers => (
+        {(handlers, isParking) => (
             <button
                 type="button"
                 {...handlers}
@@ -1354,6 +1346,7 @@ function SessionItem(props: {
             >
                 <SessionRowSummary
                     session={s}
+                    isParking={isParking}
                     showPath={showPath}
                     showDetailedStatus={showDetailedStatus}
                     selected={selected}
@@ -1772,7 +1765,7 @@ export function SessionList(props: {
     ]) // eslint-disable-line react-hooks/exhaustive-deps
     const globalPinnedSessions = useMemo(() => {
         const pinned = sortSessionsByUserActivity(
-            machineFilteredSessions.filter((session) => Boolean(session.globalPinned))
+            machineFilteredSessions.filter((session) => session.globalPinned && !isParkedSession(session))
         )
         return hasTextQuery && searchScoreIndex
             ? sortSessionsBySearchRelevancePreservingForkOrder(pinned, searchScoreIndex)
@@ -1784,7 +1777,7 @@ export function SessionList(props: {
         }
         const working = sortSessionsByNewestUserActivity(
             machineFilteredSessions.filter((session) => (
-                !session.globalPinned && isWorkingSession(session)
+                !session.globalPinned && !isParkedSession(session) && isWorkingSession(session)
             ))
         )
         return hasTextQuery && searchScoreIndex
@@ -1799,6 +1792,7 @@ export function SessionList(props: {
             machineFilteredSessions.filter((session) => (
                 session.active
                 && !session.globalPinned
+                && !isParkedSession(session)
                 && !isWorkingSession(session)
             ))
         )
@@ -1813,32 +1807,21 @@ export function SessionList(props: {
         [activeSessions, freshChats]
     )
     const idleSessions = useMemo(() => {
-        if (!useActivitySections) {
-            return []
-        }
-        const idle = sortSessionsByNewestAgentActivity(
-            (isFiltering && !showProjectGroups ? projectHeaderSessions : machineFilteredSessions).filter((session) => (
-                !session.globalPinned
-                && !isWorkingSession(session)
-                && session.metadata?.lifecycleState === SESSION_LIFECYCLE_PARKED
-            ))
-        )
+        const candidates = isFiltering && !showProjectGroups ? projectHeaderSessions : machineFilteredSessions
+        const idle = sortSessionsByNewestAgentActivity(candidates.filter(isParkedSession))
         return hasTextQuery && searchScoreIndex
             ? sortSessionsBySearchRelevancePreservingForkOrder(idle, searchScoreIndex)
             : idle
-    }, [hasTextQuery, machineFilteredSessions, projectHeaderSessions, isFiltering, showProjectGroups, useActivitySections, searchScoreIndex])
+    }, [hasTextQuery, machineFilteredSessions, projectHeaderSessions, isFiltering, showProjectGroups, searchScoreIndex])
     const recentSessions = useMemo(() => {
         const candidates = projectHeaderSessions.filter((session) => (
             !session.active
             && !session.globalPinned
-            // Parked rows live in the Idle section while it renders. When
-            // pin-in-progress is off the Idle section is empty, so keep them
-            // in Recent instead of orphaning them into collapsed groups.
-            && (session.metadata?.lifecycleState !== SESSION_LIFECYCLE_PARKED || !useActivitySections)
+            && !isParkedSession(session)
         ))
         if ((isFiltering && hasTextQuery && !showProjectGroups) || (recentSectionCollapsed && !isFiltering)) return candidates
         return sortSessionsByNewestAgentActivity(candidates)
-    }, [projectHeaderSessions, machineFilteredSessions, useActivitySections, isFiltering, hasTextQuery, showProjectGroups, recentSectionCollapsed])
+    }, [projectHeaderSessions, isFiltering, hasTextQuery, showProjectGroups, recentSectionCollapsed])
     const allDirectoryGroups = useMemo(
         () => showProjectGroups ? groupSessionsByDirectory(
             projectHeaderSessions.filter((session) => !session.globalPinned),
@@ -1848,9 +1831,7 @@ export function SessionList(props: {
     )
     const groups = useMemo(() => {
         const grouped = allDirectoryGroups.flatMap((group) => {
-            const sessions = useActivitySections
-                ? group.sessions.filter((session) => !isPinnedInProgressSession(session))
-                : group.sessions
+            const sessions = group.sessions.filter(session => !isParkedSession(session) && (!useActivitySections || !session.active))
             return sessions.length > 0 ? [{ ...group, sessions }] : []
         })
         return hasTextQuery && searchScoreIndex
@@ -2725,7 +2706,12 @@ export function SessionList(props: {
             <div ref={scrollContainerRef} className="app-scroll-y session-list-scrollbar-left scrollbar-auto-hide min-h-0 flex-1">
             <SessionListScrollAnchor sessions={props.sessions} className="mx-auto flex w-full max-w-content flex-col gap-1 pl-1.5 pr-2 pb-2">
                 {props.groupsStatus}
-                {!useActivitySections || isFiltering ? renderChatGroups([...chatGroupSections.working, ...chatGroupSections.active, ...chatGroupSections.idle, ...chatGroupSections.recent]) : null}
+                {!useActivitySections || isFiltering ? renderChatGroups([
+                    ...chatGroupSections.working,
+                    ...chatGroupSections.active,
+                    ...(isFiltering ? chatGroupSections.idle : []),
+                    ...chatGroupSections.recent,
+                ]) : null}
                 {props.sessions.length === 0 && !props.isLoading && !props.hasGroupRows && !historyDeferred ? (
                     <SessionsEmptyState
                         onNewSession={props.onNewSession}
@@ -2852,7 +2838,7 @@ export function SessionList(props: {
                     sectionKey: 'idle-section', titleKey: 'session.item.idle', collapsed: parkedSectionCollapsed,
                     onToggle: () => setParkedSectionCollapsed(value => !value),
                     sessions: idleSessions, activityTimeBasis: 'agent', collapsible: true,
-                    chatGroups: useActivitySections && !isFiltering ? chatGroupSections.idle : [],
+                    chatGroups: !isFiltering ? chatGroupSections.idle : [],
                 }) : null}
                 {showSessionSections ? renderRecentSessions() : null}
                 {showSessionSections ? groups.map(renderDirectoryGroup) : null}

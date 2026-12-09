@@ -1,6 +1,6 @@
 import { useSessionGroups } from '@/hooks/queries/useSessionGroups'
 import { SessionGroupWorkspace } from '@/components/SessionGroups'
-import { CREATABLE_AGENT_FLAVORS, toSessionSummary, type SessionGroup, type UpdateSessionGroup } from '@hapi/protocol'
+import { CREATABLE_AGENT_FLAVORS, SESSION_LIFECYCLE_PARKED, toSessionSummary, type SessionGroup, type UpdateSessionGroup } from '@hapi/protocol'
 import type { AgentType } from '@/components/NewSession/types'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -75,6 +75,7 @@ import { isOnSessionPage, resolveVoiceSession } from '@/lib/dictationSend'
 import { observeSessionReadStates } from '@/lib/sessionLastSeen'
 import { useDocumentVisibility } from '@/hooks/useDocumentVisibility'
 import { useGroupSessionCloseNavigation } from '@/hooks/useGroupSessionCloseNavigation'
+import { usePendingSessionParks, usePendingSessionStops } from '@/hooks/mutations/useSessionActions'
 import { getGroupEntrySession, rememberGroupSession } from '@/lib/sessionGroupSelection'
 import { clearCodexImportedSession } from '@/lib/codexImportedSessions'
 import { getMergedSessionRedirectId, getSupersedingSessionId, prepareFollowSupersedingSession, shouldFollowSupersedingSession } from '@/routes/sessions/followSupersedingSession'
@@ -217,6 +218,8 @@ function SessionsPage() {
     const { t } = useTranslation()
     const addToast = useAddToast()
     const { sessions: listSessions, isLoading, error, refetch, historyDeferred, historyLoading, loadHistory } = useSessions(api)
+    const pendingStops = usePendingSessionStops()
+    const pendingParks = usePendingSessionParks()
     const [initializedHub, setInitializedHub] = useState<string | null>(null)
     const [limitsOpen, setLimitsOpen] = useState(false)
     const [aboutOpen, setAboutOpen] = useState(false)
@@ -245,17 +248,26 @@ function SessionsPage() {
     const groupState = useSessionGroups(api)
     const groupRoute = matchRoute({ to: '/sessions/groups/$groupId', fuzzy: true })
     const sessionSearch = useSearch({ strict: false })
+    const sidebarIsHidden = isSessionSidebarHidden(sessionSearch)
     const creationGroupId = pathname === '/sessions/new' ? sessionSearch.groupId : undefined
     const sessionMatch = matchRoute({ to: '/sessions/$sessionId', fuzzy: true })
     const selectedSessionId = !groupRoute && sessionMatch && sessionMatch.sessionId !== 'new' ? sessionMatch.sessionId : null
+    const selectedIsStopping = selectedSessionId !== null && pendingStops.has(selectedSessionId)
     const detailId = historyDeferred && !listSessions.some(session => session.id === selectedSessionId) ? selectedSessionId : null
     const { session: selectedDetail } = useSession(api, detailId)
-    const sessions = useMemo(() => selectedDetail
-        ? [...listSessions, toSessionSummary(selectedDetail)]
-        : listSessions, [listSessions, selectedDetail])
+    const sessions = useMemo(() => {
+        const available = selectedDetail ? [...listSessions, toSessionSummary(selectedDetail)] : listSessions
+        return pendingStops.size ? available.filter(session => !pendingStops.has(session.id)) : available
+    }, [listSessions, selectedDetail, pendingStops])
+    // Keep detail and SSE state authoritative while projecting the new sidebar placement.
+    const sidebarSessions = useMemo(() => pendingParks.size ? sessions.map(session => pendingParks.has(session.id) ? {
+        ...session,
+        active: false,
+        metadata: { ...session.metadata, path: session.metadata?.path ?? '', lifecycleState: SESSION_LIFECYCLE_PARKED },
+    } : session) : sessions, [sessions, pendingParks])
     const groupedIds = useMemo(() => new Set(groupState.groups.flatMap(g => g.members.map(m => m.sessionId))), [groupState.groups])
-    const groupedSessions = useMemo(() => sessions.filter(s => groupedIds.has(s.id)), [sessions, groupedIds])
-    const standaloneSessions = useMemo(() => sessions.filter(s => !groupedIds.has(s.id)), [sessions, groupedIds])
+    const groupedSessions = useMemo(() => sidebarSessions.filter(s => groupedIds.has(s.id)), [sidebarSessions, groupedIds])
+    const standaloneSessions = useMemo(() => sidebarSessions.filter(s => !groupedIds.has(s.id)), [sidebarSessions, groupedIds])
     const updateGroup = async (group: SessionGroup, patch: UpdateSessionGroup) => {
         try {
             await groupState.mutation.mutateAsync({ id: group.id, patch })
@@ -305,6 +317,20 @@ function SessionsPage() {
         void navigate({ to: '/sessions/groups/$groupId', params: { groupId }, replace: true,
             ...PRESERVE_SESSION_SIDEBAR_SCROLL })
     }, [navigate])
+    useEffect(() => {
+        if (!selectedIsStopping) return
+        const nextId = selectedGroup && !selectedGroup.closed
+            ? getGroupEntrySession(baseUrl, selectedGroup, sessions)
+            : null
+        if (nextId) {
+            void navigate({
+                ...getSessionListSelectionNavigation(nextId, sidebarIsHidden ? { sidebar: 'hidden' } : undefined),
+                replace: true,
+            })
+        } else {
+            void navigate({ to: '/sessions', replace: true, ...PRESERVE_SESSION_SIDEBAR_SCROLL })
+        }
+    }, [baseUrl, selectedIsStopping, selectedGroup, sessions, sidebarIsHidden, navigate])
     useGroupSessionCloseNavigation({ scope: baseUrl, sessionId: selectedSessionId,
         session: selectedSession, groups: groupState.groups, onReturnToGroup: returnToGroup })
     useEffect(() => {
@@ -546,7 +572,7 @@ function SessionsPage() {
                     onNew={() => navigate({ to: '/sessions/new', search: { groupId: selectedGroup.id } })}
                     onUpdate={updateGroup} pending={groupState.mutation.isPending} error={groupState.mutation.error?.message} /> : null}
                 <div className="flex-1 min-h-0">
-                    <Outlet />
+                    {selectedIsStopping ? null : <Outlet />}
                 </div>
             </div>
             </div>
