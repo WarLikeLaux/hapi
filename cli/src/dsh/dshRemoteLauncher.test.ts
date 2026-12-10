@@ -10,12 +10,14 @@ const harness = vi.hoisted(() => ({
     newSessionConfig: null as unknown,
     prompts: [] as unknown[][],
     modelOption: null as { id: string; category?: string; currentValue?: string } | null,
+    thoughtLevelOption: null as { id: string; category: string; currentValue: string } | null,
     modelsMetadata: null as {
         availableModels: Array<{ modelId: string; name?: string }>
         currentModelId: string | null
     } | null,
     setConfigOptionCalls: [] as Array<{ sessionId: string; configId: string; value: string }>,
     configOptionError: null as Error | null,
+    setConfigOptionErrorQueue: [] as Array<Error | null>,
     startupError: null as Error | null,
     // When set, newSession() parks on this promise — lets tests query the
     // catalog RPC while session/new is still pending.
@@ -40,10 +42,12 @@ vi.mock('./utils/dshBackend', () => ({
                 onUpdate({ type: 'text', text: 'answer' })
             }),
             cancelPrompt: vi.fn(async () => {}),
-            getConfigOptionByCategory: vi.fn(() => harness.modelOption),
+            getConfigOptionByCategory: vi.fn((_id, category) => category === 'thought_level' ? harness.thoughtLevelOption : harness.modelOption),
             getSessionModelsMetadata: vi.fn(() => harness.modelsMetadata),
             setConfigOption: vi.fn(async (sessionId: string, configId: string, value: string) => {
                 harness.setConfigOptionCalls.push({ sessionId, configId, value })
+                const error = harness.setConfigOptionErrorQueue.shift()
+                if (error) throw error
                 if (harness.configOptionError) throw harness.configOptionError
                 return {}
             }),
@@ -107,6 +111,8 @@ describe('DshRemoteLauncher', () => {
         harness.newSessionConfig = null
         harness.prompts = []
         harness.modelOption = null
+        harness.thoughtLevelOption = null
+        harness.setConfigOptionErrorQueue = []
         harness.modelsMetadata = null
         harness.setConfigOptionCalls = []
         harness.configOptionError = null
@@ -266,6 +272,75 @@ describe('DshRemoteLauncher', () => {
         expect(onModelRollback).toHaveBeenCalledWith(FLASH)
         // The prompt still ran with the unchanged model.
         expect(harness.prompts).toEqual([[{ type: 'text', text: 'first' }]])
+    })
+
+    it('resets to the model default when DSH rejects the empty effort value', async () => {
+        harness.modelOption = { id: 'model', category: 'model', currentValue: FLASH }
+        harness.thoughtLevelOption = { id: 'reasoning_effort', category: 'thought_level', currentValue: 'high' }
+        harness.setConfigOptionErrorQueue = [null, Object.assign(new Error('Invalid params: unknown reasoning effort for model: '), { code: -32602 })]
+        const onEffortRollback = vi.fn()
+        const session = createSessionWithBatches([
+            ['first', { modelReasoningEffort: 'max' }],
+            ['second', { modelReasoningEffort: null }]
+        ])
+        const launcher = new DshRemoteLauncher(session as never, { onEffortRollback })
+
+        await launcher.launch()
+
+        expect(harness.setConfigOptionCalls).toEqual([
+            { sessionId: 'dsh-session-1', configId: 'reasoning_effort', value: 'max' },
+            { sessionId: 'dsh-session-1', configId: 'reasoning_effort', value: '' },
+            { sessionId: 'dsh-session-1', configId: 'model', value: FLASH }
+        ])
+        expect(onEffortRollback).not.toHaveBeenCalled()
+        expect(session.sendSessionEvent).not.toHaveBeenCalledWith(expect.objectContaining({
+            message: expect.stringContaining('Failed to switch DSH reasoning effort')
+        }))
+    })
+
+    it('rolls back to the previous effort if resetting the current model fails', async () => {
+        harness.modelOption = { id: 'model', category: 'model', currentValue: FLASH }
+        harness.thoughtLevelOption = { id: 'reasoning_effort', category: 'thought_level', currentValue: 'high' }
+        harness.setConfigOptionErrorQueue = [
+            null,
+            Object.assign(new Error('Invalid params: unknown reasoning effort for model: '), { code: -32602 }),
+            new Error('model reset failed')
+        ]
+        const onEffortRollback = vi.fn()
+        const session = createSessionWithBatches([
+            ['first', { modelReasoningEffort: 'max' }],
+            ['second', { modelReasoningEffort: null }]
+        ])
+        const launcher = new DshRemoteLauncher(session as never, { onEffortRollback })
+
+        await launcher.launch()
+
+        expect(onEffortRollback).toHaveBeenCalledWith('max')
+        expect(session.sendSessionEvent).toHaveBeenCalledWith({
+            type: 'message',
+            message: 'Failed to switch DSH reasoning effort: model reset failed'
+        })
+    })
+
+    it('does not reselect the model for unrelated default-effort errors', async () => {
+        harness.modelOption = { id: 'model', category: 'model', currentValue: FLASH }
+        harness.thoughtLevelOption = { id: 'reasoning_effort', category: 'thought_level', currentValue: 'high' }
+        harness.setConfigOptionErrorQueue = [null, Object.assign(new Error('permission denied'), { code: -32602 })]
+        const onEffortRollback = vi.fn()
+        const session = createSessionWithBatches([
+            ['first', { modelReasoningEffort: 'max' }],
+            ['second', { modelReasoningEffort: null }]
+        ])
+        const launcher = new DshRemoteLauncher(session as never, { onEffortRollback })
+
+        await launcher.launch()
+
+        expect(harness.setConfigOptionCalls.map((call) => call.configId)).toEqual(['reasoning_effort', 'reasoning_effort'])
+        expect(onEffortRollback).toHaveBeenCalledWith('max')
+        expect(session.sendSessionEvent).toHaveBeenCalledWith({
+            type: 'message',
+            message: 'Failed to switch DSH reasoning effort: permission denied'
+        })
     })
 
     it('does not treat an ordinary turn without model metadata as a reset request', async () => {

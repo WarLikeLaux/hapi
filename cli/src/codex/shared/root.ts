@@ -5,6 +5,7 @@ import { CodexServiceTierSchema } from '@hapi/protocol/schemas';
 import type { SessionBootstrapResult } from '@/agent/sessionFactory';
 import type { ApiSessionClient } from '@/api/apiSession';
 import { logger } from '@/ui/logger';
+import { withRetry } from '@/utils/time';
 import { listSlashCommands } from '@/modules/common/slashCommands';
 import { normalizeCodexModel } from '@/modules/common/codexModels';
 import { readImageAttachments } from '@/modules/common/attachmentImages';
@@ -310,6 +311,7 @@ export class SharedCodexRoot {
         // its rollout lineage there; all existing threads resume metadata only.
         if (subscribe) response = record(await this.client.request('thread/resume', { threadId, excludeTurns: !newThread }));
         this.acceptSettings(response); this.acceptSettings(this.host.settingsFor(threadId) ?? {});
+        await this.captureLegacyTurns();
         if (this.publishInitialHistory) {
             await this.projection.history(response.thread);
             await this.refresh();
@@ -327,6 +329,32 @@ export class SharedCodexRoot {
             this.alive();
         }
         await this.refreshChildren(true, this.publishInitialHistory);
+    }
+    /**
+     * The pre-shared launcher stored its rows without stable replay ids, so
+     * replaying those turns would insert them a second time (#2086). Record
+     * once which turns already exist; the projection never replays them.
+     */
+    private async captureLegacyTurns(): Promise<void> {
+        const legacy = this.session.getMetadata()?.codexLegacyTurns;
+        if (!legacy || legacy[this.threadId]) return;
+        const turnIds = async (id: string) => {
+            const turns = (await this.readThread(id, true)).turns;
+            return (Array.isArray(turns) ? turns : []).map(turn => string(record(turn).id)).filter(id => id !== undefined);
+        };
+        const captured: Record<string, string[]> = { [this.threadId]: await turnIds(this.threadId) };
+        await this.discoverChildren();
+        for (const id of this.children.keys()) {
+            // Retry a transient failure. A child still unreadable keeps full stable-id replay:
+            // it may duplicate its legacy rows once, but never hides its later turns.
+            captured[id] = await withRetry(() => turnIds(id), { maxAttempts: 3, minDelay: 200 }).catch(error => {
+                logger.warn('[Codex shared] legacy child history unreadable; it will be replayed in full', { id, error });
+                return [];
+            });
+        }
+        this.session.updateMetadata(metadata => ({ ...metadata, codexLegacyTurns: captured }));
+        // Input opens after bind. A turn started before this is durable would be captured as stored on the next start.
+        if (!await this.session.flushMetadata()) throw new Error('Cannot persist the legacy Codex history boundary');
     }
     async activate(options: SharedLaunchOptions = {}): Promise<void> {
         // Restored input cannot run before the cold-resume settings are applied.
@@ -402,6 +430,12 @@ export class SharedCodexRoot {
             if (!projection) {
                 projection = new SharedCodexProjection(this.session, eventThread, async () => {}, this.threadId, undefined, async () => record(await this.client.request('thread/read', { threadId: eventThread, includeTurns: false })).thread);
                 this.children.set(eventThread, projection);
+            }
+            if (!this.publishInitialHistory && !this.lazyHistory() && ['turn/started', 'turn/completed'].includes(method)) {
+                // This snapshot may already contain later turns. Backfill
+                // traces only; queued notifications own lifecycle ordering.
+                try { await projection.history(await this.readThread(eventThread), true, false); }
+                catch (error) { logger.debug('[Codex shared] child trace unavailable', { threadId: eventThread, error }); }
             }
             await projection.notification(method, params); return;
         }
@@ -565,8 +599,9 @@ export class SharedCodexRoot {
     }
 
     private lazyHistory(): boolean {
-        return !!this.threadId && (process.env.HAPI_CODEX_LAZY_HISTORY_IDS ?? '')
-            .split(',').map(id => id.trim()).includes(this.threadId);
+        if (!this.threadId) return false;
+        const configured = (process.env.HAPI_CODEX_LAZY_HISTORY_IDS ?? '').trim();
+        return configured === '*' || configured.split(',').some(id => id.trim() === this.threadId);
     }
     async readThread(threadId = this.threadId, fullHistory = false): Promise<Record<string, unknown>> {
         let thread = record(record(await this.client.request('thread/read', { threadId, includeTurns: false })).thread);
@@ -627,8 +662,7 @@ export class SharedCodexRoot {
         this.acceptLatestTurn(turns.at(-1), revision);
         await this.projection.history(thread, publishHistory); await this.queue.reconcile(); this.alive();
     }
-    private async refreshChildren(subscribe: boolean, publishHistory = true): Promise<void> {
-        const replayHistory = publishHistory && !this.lazyHistory();
+    private async discoverChildren(): Promise<void> {
         let cursor: string | undefined;
         do {
             const page = record(await this.client.request('thread/list', { ancestorThreadId: this.threadId, cursor,
@@ -642,7 +676,11 @@ export class SharedCodexRoot {
             }
             cursor = string(page.nextCursor);
         } while (cursor);
-        const loaded = new Set<string>(); cursor = undefined;
+    }
+    private async refreshChildren(subscribe: boolean, publishHistory = true): Promise<void> {
+        const replayHistory = publishHistory && !this.lazyHistory();
+        await this.discoverChildren();
+        const loaded = new Set<string>(); let cursor: string | undefined;
         if (subscribe && this.children.size) do {
             const page = record(await this.client.request('thread/loaded/list', { cursor }));
             for (const id of Array.isArray(page.data) ? page.data : []) if (typeof id === 'string') loaded.add(id);

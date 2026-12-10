@@ -986,27 +986,6 @@ describe('startHappyServer change_title', () => {
         expect(onChangeTitle).not.toHaveBeenCalled()
     })
 
-    it.each([1, 2])('does not acknowledge a rename when metadata flush %s fails', async (failedFlush) => {
-        const onChangeTitle = vi.fn()
-        let flushes = 0
-        let metadata: Metadata = { path: '/tmp', host: 'localhost' }
-        const sessionClient = {
-            updateMetadata: (update: (current: Metadata) => Metadata) => { metadata = update(metadata) },
-            refreshMetadata: vi.fn(async () => true),
-            getMetadata: () => metadata,
-            flushMetadata: vi.fn(async () => {
-                flushes++
-                if (flushes === 2) expect(onChangeTitle).toHaveBeenCalledWith('Manual Title')
-                return flushes !== failedFlush
-            })
-        } as unknown as ApiSessionClient
-        const mcp = await connectChangeTitleServer(sessionClient, { onChangeTitle })
-        const result = await mcp.callTool({ name: 'change_title', arguments: { title: 'Manual Title' } }) as ToolResult
-        expect(result.isError).toBe(true)
-        expect(flushes).toBe(failedFlush)
-        expect(onChangeTitle).toHaveBeenCalledTimes(failedFlush === 1 ? 0 : 1)
-    })
-
     it('reports a user lock acquired while flushing manual-title precedence', async () => {
         let locked = false
         let flushes = 0

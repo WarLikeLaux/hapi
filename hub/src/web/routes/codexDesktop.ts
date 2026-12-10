@@ -1325,7 +1325,6 @@ async function mergeSingleDuplicateCodexSessionGroup(options: {
 
     const knownKeys = new Set(canonical.comparableKeys)
     const removedSessionIds: string[] = []
-    const appendedMessages: StoredMessage[] = []
     let latestActivity = canonical.updatedAt
 
     if (
@@ -1340,6 +1339,8 @@ async function mergeSingleDuplicateCodexSessionGroup(options: {
     }
 
     for (const source of sessionStates.slice(1)) {
+        engine?.assertSessionDeletable(source.sessionId)
+        const appendedMessages: StoredMessage[] = []
         latestActivity = Math.max(latestActivity, source.updatedAt)
         for (const message of source.storedMessages) {
             const comparableKey = getComparableStoredMessageKey(message)
@@ -1372,34 +1373,34 @@ async function mergeSingleDuplicateCodexSessionGroup(options: {
             }
         }
         removedSessionIds.push(source.sessionId)
-    }
 
-    if (appendedMessages.length > 0) {
-        emitImportedMessageEvents(engine, canonical.sessionId, appendedMessages)
-    }
-
-    options.store.sessions.touchSessionUpdatedAt(canonical.sessionId, latestActivity, options.namespace)
-    const latestUserActivity = appendedMessages.reduce(
-        (latest, message) => shouldRecordSessionActivity(message.content)
-            ? Math.max(latest, message.createdAt)
-            : latest,
-        0
-    )
-    if (engine) {
-        if (latestUserActivity > 0) {
-            engine.recordSessionActivity(canonical.sessionId, latestUserActivity)
+        if (appendedMessages.length > 0) {
+            emitImportedMessageEvents(engine, canonical.sessionId, appendedMessages)
         }
-        // 中文注释：即使这次只是删除重复分身、没有新增消息，也主动刷新 canonical 会话，确保左侧列表立刻收敛到合并后的状态。
-        engine.handleRealtimeEvent({
-            type: 'session-updated',
-            sessionId: canonical.sessionId
-        })
-    } else if (latestUserActivity > 0) {
-        options.store.sessions.recordSessionUserActivity(
-            canonical.sessionId,
-            latestUserActivity,
-            options.namespace
+
+        options.store.sessions.touchSessionUpdatedAt(canonical.sessionId, latestActivity, options.namespace)
+        const latestUserActivity = appendedMessages.reduce(
+            (latest, message) => shouldRecordSessionActivity(message.content)
+                ? Math.max(latest, message.createdAt)
+                : latest,
+            0
         )
+        if (engine) {
+            if (latestUserActivity > 0) {
+                engine.recordSessionActivity(canonical.sessionId, latestUserActivity)
+            }
+            // 中文注释：即使这次只是删除重复分身、没有新增消息，也主动刷新 canonical 会话，确保左侧列表立刻收敛到合并后的状态。
+            engine.handleRealtimeEvent({
+                type: 'session-updated',
+                sessionId: canonical.sessionId
+            })
+        } else if (latestUserActivity > 0) {
+            options.store.sessions.recordSessionUserActivity(
+                canonical.sessionId,
+                latestUserActivity,
+                options.namespace
+            )
+        }
     }
 
     return {
@@ -2026,7 +2027,7 @@ function importSingleCodexSession(options: {
     const summary = options.localSessionsById.get(options.codexSessionId)
     if (!summary) {
         return {
-            ...createImportErrorResponse([options.codexSessionId], `Transcript not found for Codex session: ${options.codexSessionId}`),
+            ...createImportErrorResponse([options.codexSessionId], `Transcript not found for Codex session: ${options.codexSessionId}. A fork whose parent history is missing cannot be synced.`),
             output: `未找到对应的本地 transcript：${options.codexSessionId}`
         }
     }

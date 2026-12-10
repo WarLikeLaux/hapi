@@ -1,6 +1,7 @@
 import { SessionGroupStore, createSessionGroupTables } from './sessionGroupStore'
 import { SessionLaunchStore, createSessionLaunchTable } from './sessionLaunchStore'
 import { Database } from 'bun:sqlite'
+import { randomUUID } from 'node:crypto'
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync } from 'node:fs'
 import { dirname } from 'node:path'
 
@@ -16,6 +17,7 @@ import type { StoredMessage } from './types'
 import { PushStore } from './pushStore'
 import { FcmStore } from './fcmStore'
 import { ScratchlistStore } from './scratchlistStore'
+import { SESSION_RECEIPTS_TABLE_SQL, SessionReceiptStore } from './sessionReceipts'
 import { SessionStore } from './sessionStore'
 import { SessionJobsStore } from './sessionJobsStore'
 import { SessionRedirectStore } from './sessionRedirectStore'
@@ -47,6 +49,7 @@ export { MessageStore } from './messageStore'
 export { PushStore } from './pushStore'
 export { FcmStore } from './fcmStore'
 export { ScratchlistStore } from './scratchlistStore'
+export { SessionReceiptStore, type StoredSessionReceipt } from './sessionReceipts'
 export { SessionStore } from './sessionStore'
 export { SessionJobsStore } from './sessionJobsStore'
 export { SessionRedirectStore } from './sessionRedirectStore'
@@ -61,7 +64,7 @@ export {
     WorkGraphValidationError
 } from './workGraph'
 
-const SCHEMA_VERSION: number = 50
+export const SCHEMA_VERSION: number = 53
 const REQUIRED_TABLES = [
     'session_launch_requests',
     'session_groups',
@@ -87,7 +90,8 @@ const REQUIRED_TABLES = [
     'browser_titles',
     'session_turns',
     'session_jobs',
-    'session_redirects'
+    'session_redirects',
+    'session_receipts'
 ] as const
 
 export class Store {
@@ -98,6 +102,7 @@ export class Store {
     readonly groups: SessionGroupStore
     readonly launches: SessionLaunchStore
     readonly sessions: SessionStore
+    readonly sessionReceipts: SessionReceiptStore
     readonly sessionJobs: SessionJobsStore
     readonly sessionRedirects: SessionRedirectStore
     readonly machines: MachineStore
@@ -172,6 +177,7 @@ export class Store {
         this.groups = new SessionGroupStore(this.db)
         this.launches = new SessionLaunchStore(this.db)
         this.sessions = new SessionStore(this.db)
+        this.sessionReceipts = new SessionReceiptStore(this.db)
         this.sessionJobs = new SessionJobsStore(this.db)
         this.sessionRedirects = new SessionRedirectStore(this.db)
         this.machines = new MachineStore(this.db)
@@ -409,6 +415,7 @@ export class Store {
             console.log(`[Store] Migrating database schema from ${versions}...`)
         }
         const finishMigration = () => {
+            this.assertRequiredTablesPresent()
             this.setUserVersion(SCHEMA_VERSION)
             console.log(`[Store] Database schema migration complete (${versions}).`)
         }
@@ -478,6 +485,9 @@ export class Store {
             47: () => createSessionGroupTables(this.db),
             48: () => createBrowserTitleTable(this.db),
             49: () => this.createSessionJobsAndRedirects(),
+            50: () => this.migrateFromV50ToV51(),
+            51: () => this.migrateFromV51ToV52(),
+            52: () => this.migrateFromV52ToV53(),
         })
 
         if (currentVersion === 0) {
@@ -709,6 +719,7 @@ export class Store {
                 platform TEXT NOT NULL,
                 device_id TEXT NOT NULL,
                 push_key TEXT,
+                preferences_json TEXT,
                 created_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL,
                 UNIQUE(namespace, device_id, platform)
@@ -888,6 +899,7 @@ export class Store {
                 WHERE ended_at IS NULL;
         `)
         this.createSessionJobsAndRedirects()
+        this.db.exec(SESSION_RECEIPTS_TABLE_SQL)
     }
 
     private migrateFromV27ToV28(): void {
@@ -1039,6 +1051,45 @@ export class Store {
         if (!columns.some((column) => column.name === 'presentation_json')) {
             this.db.exec("ALTER TABLE external_messages ADD COLUMN presentation_json TEXT NOT NULL DEFAULT '{}'")
         }
+    }
+
+    /**
+     * v50→v51: assign stable run_id values to pre-fence NULL rows so list /
+     * delete-conflict / clear-stale all observe the same generation.
+     */
+    private migrateFromV50ToV51(): void {
+        const cols = this.db.prepare('PRAGMA table_info(session_jobs)').all() as Array<{ name: string }>
+        if (cols.length === 0 || !cols.some((c) => c.name === 'run_id')) return
+        const rows = this.db.prepare(
+            `SELECT session_id, job_key FROM session_jobs WHERE run_id IS NULL`
+        ).all() as Array<{ session_id: string; job_key: string }>
+        const update = this.db.prepare(
+            `UPDATE session_jobs SET run_id = ?
+             WHERE session_id = ? AND job_key = ? AND run_id IS NULL`
+        )
+        for (const row of rows) {
+            update.run(randomUUID(), row.session_id, row.job_key)
+        }
+    }
+
+    /**
+     * v51→v52: per-device push event filter JSON on `fcm_devices`.
+     */
+    private migrateFromV51ToV52(): void {
+        const cols = this.db.prepare('PRAGMA table_info(fcm_devices)').all() as Array<{ name: string }>
+        if (cols.length === 0) return
+        if (!cols.some((c) => c.name === 'preferences_json')) {
+            this.db.exec('ALTER TABLE fcm_devices ADD COLUMN preferences_json TEXT')
+        }
+    }
+
+    /**
+     * v52→v53: session receipts (the hub's promise to post a worker's reply
+     * back into the session that messaged it). Idempotent.
+     * Rollback: `DROP TABLE session_receipts; PRAGMA user_version = 52;`
+     */
+    private migrateFromV52ToV53(): void {
+        this.db.exec(SESSION_RECEIPTS_TABLE_SQL)
     }
 
     private migrateLegacySchemaIfNeeded(): void {

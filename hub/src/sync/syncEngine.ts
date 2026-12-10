@@ -7,7 +7,7 @@
  * - No E2E encryption; data is stored as JSON in SQLite
  */
 
-import { type SessionReadStateRequest, initialImageBytes, MACHINE_CAPABILITIES, matchesClaudeSessionId, isSessionBusy, toSessionSummary, isKnownFlavor, isLiveLifecycleState, isParkedLifecycleState, isSteeringSupportedForSession, type LocalResumeTarget, type ResumableSession, type SessionEndReason } from '@hapi/protocol'
+import { type SessionReadStateRequest, initialImageBytes, MACHINE_CAPABILITIES, matchesClaudeSessionId, isSessionBusy, toSessionSummary, isKnownFlavor, isLiveLifecycleState, isParkedLifecycleState, isSteeringSupportedForSession, hasActiveSteeringTurn, type LocalResumeTarget, type ResumableSession, type SessionEndReason } from '@hapi/protocol'
 import { cliBinaryUpdatedOnDisk, isMachineCapabilitySkewed } from '@hapi/protocol/runnerCapabilities'
 import type { AbortChunkedUploadResponse, CopilotReasoningEffortResponse, InitChunkedUploadRequest, InitChunkedUploadResponse, KimiReasoningEffortResponse, MessageContextResponse, UploadChunkResponse, CursorChatStoreStatus, CursorMigrateOutcome, CursorMigrateToAcpRequest, GitComparisonResponse, GitComparisonScope, MessageDeliveryMode, MessageSearchResponse, MessagesResponse, QueuedStateResponse, RewindConversationErrorCode, SlashCommandsResponse, WorkspaceTurnDiffResponse } from '@hapi/protocol/apiTypes'
 import type { InterruptQueuedMessageResponse, SessionProcessIdentity, SteerQueuedMessageResponse } from '@hapi/protocol/schemas'
@@ -37,6 +37,7 @@ import {
     isTerminalJobStatus,
     waitUntilSessionActive,
 } from './sessionJobWake'
+import { SessionReceiptService } from './sessionReceiptService'
 
 import { isUserInputMessage } from '../store/sessionUserActivity'
 import { EventPublisher, type SyncEventListener } from './eventPublisher'
@@ -84,7 +85,7 @@ import {
     type RpcReadFileResponse,
     type RpcUploadFileResponse
 } from './rpcGateway'
-import { SessionCache } from './sessionCache'
+import { resolveConfirmedDshIdentity, SessionCache } from './sessionCache'
 import { ArchiveCleanupError } from './archiveCleanupError'
 import { extractMessageEventType } from '../notifications/eventParsing'
 import { SessionEnumerationCache } from './sessionEnumerationCache'
@@ -244,6 +245,22 @@ function extractClaudeUserMessageTextFromAgentOutput(content: unknown): string |
     return extractUserMessageText(message.content)
 }
 
+/** What the receipt service watches in a session; snapshotted before an in-place patch. */
+type WatchedState = { thinking: boolean; active: boolean }
+
+/**
+ * Work a session is doing that its `thinking` flag may not show, in the two
+ * kinds receipts care about. `blocked`: it is waiting on a request or on a
+ * tool call still running, and cannot go on by itself. `background`: it left
+ * work running in the background, which can outlast its turn.
+ */
+function sessionWork(session: Session): { blocked: boolean; background: boolean } {
+    return {
+        blocked: Object.keys(session.agentState?.requests ?? {}).length > 0 || session.derivedToolWork === true,
+        background: (session.backgroundTasks?.length ?? 0) > 0
+    }
+}
+
 export class SyncEngine {
     private readonly archiveRequests = new Map<string, Promise<void>>()
     // KillSession's beforeKill drain completes before the CLI's async cleanup
@@ -294,6 +311,7 @@ export class SyncEngine {
     private stopped = false
     private readonly autoRestoreSessions: boolean
     private readonly autoRestoreDelayMs: number
+    private readonly followUpSteerChains = new Map<string, Promise<void>>()
     /** Track Claude rewind RPCs in flight on this hub process so live metadata writes wait for the RPC outcome. */
     private readonly claudeRewindRpcsInFlight = new Map<string, string>()
     /** Pending #1489 wake retries after recoverable pre-delivery failures. */
@@ -337,6 +355,16 @@ export class SyncEngine {
     private static readonly modelListCacheable = (result: unknown): boolean =>
         !!result && typeof result === 'object' && (result as { success?: unknown }).success === true
 
+    /**
+     * A session was merged into another. The receipt rows moved with the
+     * merge; what the receipt service watches in memory has to move too, or
+     * a turn end reported under the surviving id would not be recognised.
+     */
+    private onSessionMergedAway(oldSessionId: string, newSessionId: string): void {
+        this.releaseSessionEnumerations(oldSessionId)
+        this.receiptService?.followMergedSession(oldSessionId, newSessionId)
+    }
+
     /** Drop cached enumeration RPCs for a session leaving the active set
      *  (deleted or archived). The keys are never queried again; without this
      *  the per-session entries would accumulate for the hub's lifetime. */
@@ -375,16 +403,16 @@ export class SyncEngine {
             // mergeSessionData is the single choke point that deletes rows for
             // merges — resume-id rotation here and sessionCache's internal
             // dedup alike — so enumeration cleanup rides on one hook.
-            onSessionMergedAway: (oldSessionId) => this.releaseSessionEnumerations(oldSessionId)
+            onSessionMergedAway: (oldSessionId, newSessionId) => this.onSessionMergedAway(oldSessionId, newSessionId)
         })
         this.eventPublisher.subscribe((event) => {
             if (event.type === 'session-updated' && this.getSession(event.sessionId)?.metadata?.lifecycleState === 'archived') {
                 if (event.namespace) this.publishGroupsChanged(event.namespace)
             }
             if (event.type === 'message-received') {
+                this.recordPromptTitle(event.sessionId, event.message.content)
                 if (isUserInputMessage(event.message.content)) {
                     this.sessionCache.refreshLastUserMessageAt(event.sessionId)
-                    this.recordPromptTitle(event.sessionId, event.message.content)
                 }
                 if (hasConversationMessageContent(event.message.content)) {
                     this.sessionCache.recordConversationMessage(
@@ -423,6 +451,9 @@ export class SyncEngine {
         // Hub start: undelivered opt-in wakes survive process restart as eligible
         // SQLite rows — requeue after caches are warm.
         this.requeuePendingJobTerminalWakes()
+        // Receipts a previous hub process was still holding: load them, and
+        // settle those whose session finished in the meantime.
+        this.sessionReceipts.sweep()
     }
 
     setHubOwnerUserId(ownerUserId: string | number): void {
@@ -431,6 +462,7 @@ export class SyncEngine {
 
     stop(): void {
         this.stopped = true
+        this.receiptService?.dispose()
         if (this.inactivityTimer) {
             clearInterval(this.inactivityTimer)
             this.inactivityTimer = null
@@ -448,6 +480,78 @@ export class SyncEngine {
         }
         this.jobTerminalWakeRetryTimers.clear()
         this.jobTerminalWakeRetryAttempts.clear()
+    }
+
+    // ---- Receipts ------------------------------------------------------------
+    private receiptService: SessionReceiptService | null = null
+
+    /** Lazily built; `sweep()` at hub start loads what a previous process left. */
+    get sessionReceipts(): SessionReceiptService {
+        this.receiptService ??= new SessionReceiptService({
+            store: this.store,
+            getSession: (sessionId) => {
+                const session = this.sessionCache.getSession(sessionId)
+                return session
+                    ? {
+                        id: session.id,
+                        name: session.metadata?.name ?? null,
+                        active: session.active === true,
+                        thinking: session.thinking === true,
+                        ...sessionWork(session)
+                    }
+                    : null
+            },
+            wake: (sessionId) => this.wakeForReceipt(sessionId),
+            sendMessage: (sessionId, payload) => this.sendMessage(sessionId, { ...payload, sentFrom: 'hapi-system' }),
+            log: (message, detail) => console.warn(message, detail)
+        })
+        return this.receiptService
+    }
+
+    /**
+     * Start a session a reply is waiting for, if it is not running: the same
+     * door a job's wake goes through. True once it is active, or when it was
+     * already; false when it could not be started now, or did not come up in
+     * time — the reply then waits for the machine to report in.
+     */
+    private async wakeForReceipt(sessionId: string): Promise<boolean> {
+        const session = this.sessionCache.getSession(sessionId)
+        const namespace = session?.namespace
+        if (!session || !namespace) return false
+        if (session.active) return true
+        const resume = await this.resumeSession(sessionId, namespace)
+        if (resume.type !== 'success') return false
+        return waitUntilSessionActive({
+            getActive: () => this.sessionCache.getSession(resume.sessionId)?.active === true,
+            sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+            now: Date.now,
+            timeoutMs: 30_000,
+            pollMs: 250
+        })
+    }
+
+    /** Whether a message with this localId is in the session's transcript, queued or already taken. */
+    sessionHasMessage(sessionId: string, localId: string): boolean {
+        return this.store.messages.lookupQueuedMessage(sessionId, localId).status !== 'absent'
+    }
+
+    private snapshotWatchedState(session: Session | undefined): WatchedState {
+        return { thinking: session?.thinking === true, active: session?.active === true }
+    }
+
+    /**
+     * Tell the receipt service what changed for a session. `applySessionPatch`
+     * mutates the cached session in place, so `before` is a snapshot taken
+     * ahead of it.
+     */
+    private observeWatchedState(sessionId: string, before: WatchedState, after: Session | undefined): void {
+        if (!this.receiptService) return
+        const next = this.snapshotWatchedState(after)
+        this.receiptService.observe(sessionId, {
+            thinking: next.thinking,
+            active: next.active,
+            ...(after ? sessionWork(after) : { blocked: false, background: false })
+        })
     }
 
     subscribe(listener: SyncEventListener): () => void {
@@ -798,6 +902,9 @@ export class SyncEngine {
             // history here would load the new owner before we can compare it.
             const before = this.sessionCache.getCachedSession(event.sessionId)
             const beforeMetadata = before?.metadata ?? null
+            // `applySessionPatch` mutates the cached session in place; snapshot what
+            // receipts watch before it runs.
+            const beforeWatched = this.snapshotWatchedState(before)
             const patchApplied = event.data
                 ? this.sessionCache.applySessionPatch(event.sessionId, event.data, event.namespace)
                 : false
@@ -806,6 +913,7 @@ export class SyncEngine {
                 this.eventPublisher.emit(event)
                 const after = this.sessionCache.getCachedSession(event.sessionId)
                 this.reconcileSteerDeliveryOwner(beforeMetadata, after)
+                this.observeWatchedState(event.sessionId, beforeWatched, after)
                 this.reconcilePendingClaudeRewind(after)
                 if (after?.metadata && !this.hasSameAgentSessionIds(beforeMetadata, after.metadata)) {
                     if (!this.canRunCursorDedup(after)) {
@@ -823,6 +931,7 @@ export class SyncEngine {
             // legacy refresh-from-DB-and-broadcast path.
             const after = this.sessionCache.refreshSession(event.sessionId) ?? undefined
             this.reconcileSteerDeliveryOwner(beforeMetadata, after)
+            this.observeWatchedState(event.sessionId, beforeWatched, after)
             this.reconcilePendingClaudeRewind(after)
             if (after?.metadata && !this.hasSameAgentSessionIds(beforeMetadata, after.metadata)) {
                 if (!this.canRunCursorDedup(after)) {
@@ -844,6 +953,8 @@ export class SyncEngine {
             const nowActive = refreshed?.active === true
             if (!wasActive && nowActive) {
                 this.requeuePendingJobTerminalWakes()
+                // And receipts that were waiting for a session on it.
+                this.receiptService?.retryPending()
             }
             return
         }
@@ -868,6 +979,12 @@ export class SyncEngine {
         this.eventPublisher.emit(event)
 
         if (event.type === 'message-received' && event.sessionId && 'message' in event && event.message) {
+            if (extractMessageEventType(event) === 'ready') {
+                // The `ready` row and the reply before it are already in the transcript when
+                // this event is handled (the socket handler writes before it emits).
+                this.receiptService?.onTurnEndMarker(event.sessionId as string)
+            }
+
             // A2A P3: well-formed AGENT_NOTIFY_SUMMARY → work-graph work_ad.
             // Capture is independent of chat display settings (#1462/#1464).
             const session = this.getSession(event.sessionId)
@@ -913,6 +1030,15 @@ export class SyncEngine {
             return
         }
         this.sessionCache.handleSessionAlive(payload)
+        // Every heartbeat is the session reporting itself; receipts may only conclude from these. The thinking
+        // flag is the one the session sent: the cache keeps its own true for 15 s after a message is queued, for
+        // the spinner, and a turn end read from that would come 15 s after every ping.
+        const reported = this.sessionCache.getSession(payload.sid)
+        this.receiptService?.observe(payload.sid, {
+            thinking: payload.thinking === true,
+            active: reported?.active === true,
+            ...(reported ? sessionWork(reported) : { blocked: false, background: false })
+        })
         this.messageService.replayImmediateQueuedMessages(payload.sid)
         this.triggerDedupIfNeeded(payload.sid)
         // First inactive → active: catch toggles while inactive (fanout is
@@ -1119,6 +1245,8 @@ export class SyncEngine {
         const shouldRetryDedup = !ownsPiAttempt && !isPiAttemptChild && (!isCursorAcp || this.sessionReadyIds.has(payload.sid))
 
         this.sessionCache.handleSessionEnd(payload)
+        // Ending the session is the last turn boundary: settle what waits on this one.
+        this.receiptService?.onSessionEnded(payload.sid)
         this.markSteerDispatchesUncertain(this.sessionCache.getSession(payload.sid))
         this.eventPublisher.emit({
             type: 'session-ended',
@@ -1409,10 +1537,16 @@ export class SyncEngine {
         body: import('@hapi/protocol').AttachedJobUpsert
     ):
         | { outcome: 'upserted'; job: import('@hapi/protocol').AttachedJob }
-        | { outcome: 'session-not-found' } {
+        | { outcome: 'session-not-found' }
+        | { outcome: 'run-conflict'; job?: import('@hapi/protocol').AttachedJob } {
         const result = this.store.sessionJobs.upsert(sessionId, jobKey, body)
         if (result.outcome === 'session-not-found') {
             return result
+        }
+        if (result.outcome === 'run-conflict') {
+            return result.job
+                ? { outcome: 'run-conflict', job: toAttachedJob(result.job) }
+                : { outcome: 'run-conflict' }
         }
         const primary = this.store.sessionJobs.getPrimaryRunning(sessionId)
         this.sessionCache.emitAttachedJobChanged(sessionId, primary)
@@ -1881,6 +2015,8 @@ export class SyncEngine {
         if (!wasActive && nowActive) {
             // Runner recovery: requeue wakes whose rapid-retry budget expired.
             this.requeuePendingJobTerminalWakes()
+            // And receipts that were waiting for a session on it.
+            this.receiptService?.retryPending()
         }
         this.scheduleColdSessionRestore(payload.machineId)
         void this.upgradeIdleSessionProcesses(payload.machineId)
@@ -2125,6 +2261,11 @@ export class SyncEngine {
 
     private expireInactive(): void {
         const expired = this.sessionCache.expireInactive()
+        // A session that just went away may be one somebody waits on; the
+        // expiry does not pass through handleRealtimeEvent, so say it here.
+        for (const id of expired) {
+            this.receiptService?.onExpired(id)
+        }
         // Sort by most recent first so dedup keeps the newest session when multiple
         // duplicates for the same agent thread expire in the same sweep.
         const sorted = expired
@@ -2301,14 +2442,19 @@ export class SyncEngine {
             }>
             sentFrom?: 'telegram-bot' | 'webapp' | 'hapi-system'
             scheduledAt?: number | null
-            deliveryMode?: MessageDeliveryMode
+            deliveryMode?: MessageDeliveryMode | 'default'
             internalControl?: 'regenerate-title'
         }
     ): Promise<void> {
         if (this.historyActionsInFlight.has(sessionId) || this.openCodeRewindPending(sessionId)) {
             throw new Error('Conversation history action already in progress')
         }
-        const { actualSessionId, createdAt: activeTurnStartedAt } = await this.messageService.sendMessage(sessionId, payload)
+        const mode = payload.deliveryMode
+        const canSteer = (mode === 'default' || mode === 'steer') && this.canSteerNewMessage(sessionId, payload)
+        const { actualSessionId, createdAt: activeTurnStartedAt, inserted } = await this.messageService.sendMessage(sessionId, {
+            ...payload,
+            deliveryMode: canSteer || mode === 'default' ? 'queue' : mode
+        })
         const current = this.store.sessions.getSession(actualSessionId)
         const metadata = current?.metadata as Record<string, unknown> | null | undefined
         if (current && typeof metadata?.codexImportedAt === 'number') {
@@ -2319,6 +2465,12 @@ export class SyncEngine {
         }
         this.sessionCache.markMessageQueued(actualSessionId, Date.now(), activeTurnStartedAt)
         this.sessionCache.recordSessionActivity(actualSessionId, Date.now())
+
+        // Read settings after admission so concurrent sends keep their queue order.
+        // A replayed localId reuses its row and must never start another steer.
+        if (canSteer && inserted && payload.localId && (mode === 'steer' || await this.readFollowUpSteerDefault())) {
+            this.steerFollowUp(actualSessionId, payload.localId)
+        }
     }
 
     async regenerateSessionTitle(sessionId: string): Promise<void> {
@@ -2334,6 +2486,68 @@ export class SyncEngine {
             sentFrom: 'webapp',
             internalControl: 'regenerate-title'
         })
+    }
+
+    /**
+     * Whether this send should be offered to the running turn. Steering is the
+     * queued row's existing Steer action, so the message is always queued first
+     * and simply stays queued when the turn cannot take it.
+     */
+    private canSteerNewMessage(
+        sessionId: string,
+        payload: { text: string; localId?: string | null; attachments?: unknown[]; scheduledAt?: number | null; deliveryMode?: MessageDeliveryMode | 'default'; internalControl?: 'regenerate-title' }
+    ): boolean {
+        const session = this.sessionCache.getSession(sessionId)
+        // Pi keeps its direct steer for an explicit request (attachments included).
+        if (payload.deliveryMode === 'steer' && session?.metadata?.flavor === 'pi') return false
+        if (payload.internalControl || !payload.localId || payload.scheduledAt != null || payload.attachments?.length) return false
+        // Slash commands run between turns.
+        if (payload.text.trimStart().startsWith('/')) return false
+        return this.canSteerFollowUp(sessionId)
+    }
+
+    private async readFollowUpSteerDefault(): Promise<boolean> {
+        const dataDir = this.resolveSettingsDataDir()
+        if (!dataDir) return false
+        // Unreadable settings queue too.
+        const settings = await readSettingsOrThrowCached(getSettingsFile(dataDir)).catch(() => null)
+        return settings !== null && settings.followUpDefault !== 'queue'
+    }
+
+    /**
+     * A turn that can take a steer now, with no approval or question waiting (a Claude steer would deny it).
+     * An older Claude runner denies a decision that opens after this check, so it only gets the queue.
+     */
+    private canSteerFollowUp(sessionId: string): boolean {
+        const session = this.sessionCache.getSession(sessionId)
+        if (session?.metadata?.flavor === 'claude' && session.metadata.capabilities?.automaticSteer !== true) return false
+        return Boolean(session?.active && session.thinking && hasActiveSteeringTurn(session))
+            && Object.keys(session?.agentState?.requests ?? {}).length === 0
+            && Object.keys(session?.agentState?.codexAsyncQuestions ?? {}).length === 0
+    }
+
+    /** One steer at a time per session, and never past an older message that is still waiting. */
+    private steerFollowUp(sessionId: string, localId: string): void {
+        const attempt = async (): Promise<boolean> => {
+            const now = Date.now()
+            // Agent rows with a localId (OpenCode compaction events) are never acknowledged; only prompts wait.
+            const oldest = this.store.messages.getUninvokedLocalMessages(sessionId, { deliverableOnly: true })
+                .find((message) => unwrapRoleWrappedRecordEnvelope(message.content)?.role === 'user'
+                    && (message.scheduledAt == null || message.scheduledAt <= now))
+            // The turn may have ended, or asked for a decision, since the message was accepted.
+            if ((oldest && oldest.localId !== localId) || !this.canSteerFollowUp(sessionId)) return true
+            if (this.store.messages.lookupQueuedMessage(sessionId, localId).status !== 'queued') return true
+            return (await this.steerQueuedMessage(sessionId, localId, { automatic: true })).status !== 'failed'
+        }
+        const run = (this.followUpSteerChains.get(sessionId) ?? Promise.resolve()).then(async () => {
+            if (await attempt()) return
+            // A runner may still be admitting the message to its own queue; try once more.
+            await new Promise((resolve) => setTimeout(resolve, 1_000))
+            await attempt()
+        }).catch(() => undefined).finally(() => {
+            if (this.followUpSteerChains.get(sessionId) === run) this.followUpSteerChains.delete(sessionId)
+        })
+        this.followUpSteerChains.set(sessionId, run)
     }
 
     async cancelQueuedMessage(
@@ -2360,7 +2574,8 @@ export class SyncEngine {
      */
     async steerQueuedMessage(
         sessionId: string,
-        messageId: string
+        messageId: string,
+        options?: { automatic?: boolean }
     ): Promise<SteerQueuedMessageResponse> {
         if (this.openCodeRewindPending(sessionId)) return { status: 'failed', error: 'OpenCode rewind requires reconciliation', localId: null }
         const session = this.getSession(sessionId)
@@ -2411,7 +2626,7 @@ export class SyncEngine {
 
         let failure: string
         try {
-            const result = await this.rpcGateway.steerQueuedMessage(sessionId, localId)
+            const result = await this.rpcGateway.steerQueuedMessage(sessionId, localId, options)
             const settled = this.store.messages.lookupQueuedMessage(sessionId, messageId)
             if (settled.status === 'invoked') return { status: 'invoked', message: settled.message }
             if (result.steered) {
@@ -4168,6 +4383,7 @@ export class SyncEngine {
     private finishStoppedSession(sessionId: string): void {
         this.releaseSessionEnumerations(sessionId)
         this.handleSessionEnd({ sid: sessionId, time: Date.now() })
+        this.receiptService?.forgetSession(sessionId)
         const session = this.sessionCache.getSession(sessionId)
         if (session?.metadata?.codexResumePending) this.writeCodexResumePending(sessionId, session.namespace, undefined)
     }
@@ -4590,17 +4806,23 @@ export class SyncEngine {
         })
     }
 
-    async deleteSession(sessionId: string): Promise<void> {
+    /** Throws if a pending operation makes `deleteSession` refuse this session. */
+    assertSessionDeletable(sessionId: string): void {
         if (this.openCodeRewindPending(sessionId)) throw new Error('OpenCode rewind requires reconciliation')
         if (this.sessionCache.getSession(sessionId)?.metadata?.codexResumePending) throw new Error('Codex resume startup is unconfirmed; archive to confirm termination before deleting')
         if (this.historyActionsInFlight.has(sessionId) || this.archivedForkPending(sessionId)) {
             throw new Error('Archived fork is pending; reconcile it before deleting the source')
         }
+    }
+
+    async deleteSession(sessionId: string): Promise<void> {
+        this.assertSessionDeletable(sessionId)
         const session = this.getSession(sessionId)
         const group = session ? this.groups.forSession(session.namespace, sessionId) : null
         await this.sessionCache.deleteSession(sessionId)
         if (group && session) this.publishGroupsChanged(session.namespace)
         this.releaseSessionEnumerations(sessionId)
+        this.receiptService?.forgetSession(sessionId)
     }
 
     async applySessionConfig(
@@ -4792,7 +5014,8 @@ export class SyncEngine {
         beforeDispatch?: (sessionId: string) => Promise<void>,
         muted?: boolean,
         /** Claude: resume the spawned child truncated to this entry uuid. */
-        resumeSessionAt?: string
+        resumeSessionAt?: string,
+        /** Leader of the group the new session joins (spawn_peer). */
     ): ReturnType<RpcGateway['spawnSession']> {
         if (groupId && (!namespace || !this.groups.get(namespace, groupId))) {
             return { type: 'error', message: 'Group not found', childStarted: false }
@@ -6723,7 +6946,11 @@ export class SyncEngine {
         prev: Session['metadata'] | null,
         next: NonNullable<Session['metadata']>
     ): boolean {
-        return (prev?.codexSessionId ?? null) === (next.codexSessionId ?? null)
+        const prevDsh = prev ? resolveConfirmedDshIdentity(prev) : null
+        const nextDsh = resolveConfirmedDshIdentity(next)
+        return prevDsh?.machineId === nextDsh?.machineId
+            && prevDsh?.sessionId === nextDsh?.sessionId
+            && (prev?.codexSessionId ?? null) === (next.codexSessionId ?? null)
             && (prev?.claudeSessionId ?? null) === (next.claudeSessionId ?? null)
             && (prev?.geminiSessionId ?? null) === (next.geminiSessionId ?? null)
             && (prev?.opencodeSessionId ?? null) === (next.opencodeSessionId ?? null)
@@ -7014,6 +7241,10 @@ export class SyncEngine {
     private triggerDedupIfNeeded(sessionId: string): void {
         const session = this.sessionCache.getSession(sessionId)
         if (session?.metadata) {
+            // DSH dedup starts only from the confirmed publish in
+            // session-updated. Keepalive, end and expiry must not collapse a
+            // row before ACP has confirmed its native id.
+            if (session.metadata.flavor === 'dsh') return
             if (!this.canRunCursorDedup(session)) {
                 return
             }

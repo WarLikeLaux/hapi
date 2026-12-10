@@ -1543,7 +1543,8 @@ describe('MessageService.sendMessage deliveryMode', () => {
         const original = await service.sendMessage(session.id, payload)
         store.messages.markMessagesInvoked(session.id, [payload.localId], Date.now())
 
-        expect(await service.sendMessage(session.id, payload)).toEqual(original)
+        expect(original.inserted).toBe(true)
+        expect(await service.sendMessage(session.id, payload)).toEqual({ ...original, inserted: false })
         expect(cliEmitted).toHaveLength(1)
         expect(service.getMessages(session.id, 10)).toHaveLength(1)
     })

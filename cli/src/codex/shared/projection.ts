@@ -44,6 +44,11 @@ function nativeTimestamp(value: unknown): number | undefined {
     return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
 
+/** Native turn timestamps are Unix seconds; agent-run events use milliseconds. */
+function turnTimestamp(value: unknown): number | undefined {
+    return typeof value === 'number' && value > 0 && Number.isSafeInteger(value * 1000) ? value * 1000 : undefined;
+}
+
 /** Canonical V2 stream only. Stable message IDs also deduplicate snapshot replay at the hub. */
 export class SharedCodexProjection {
     private converter = new AppServerEventConverter();
@@ -67,6 +72,9 @@ export class SharedCodexProjection {
     private pendingAsyncQuestionIds = new Set<string>();
     private asyncQuestionsInitialized = false;
     private readonly rollout: CodexRolloutLookup;
+    private latestChildTurnId?: string;
+    private readonly supersededChildTurns = new Set<string>();
+    private readonly terminalChildTurns = new Map<string, string>();
     private summaryThread: unknown;
     constructor(private readonly session: ApiSessionClient, readonly threadId: string,
         private readonly committed: (id: string, invokedAt?: number) => Promise<void>, private readonly parentThreadId?: string,
@@ -152,6 +160,33 @@ export class SharedCodexProjection {
             if (!request.pin && revision !== this.titleRevision) return metadata;
             return handler(metadata);
         }, options) }, request.title, { pin: request.pin });
+    }
+
+    private projectChildLifecycle(method: 'turn/started' | 'turn/completed', turn: Record<string, unknown>, turnId: string | undefined, fromHistory: boolean): void {
+        // Recovery is a watermark: queued older turns cannot replace it,
+        // and a terminal snapshot cannot be reopened by its delayed start.
+        // Native completion remains eligible to enrich the recovered turn.
+        if (turnId && this.supersededChildTurns.has(turnId)) return;
+        const startedAt = turnTimestamp(turn.startedAt);
+        const completedAt = turnTimestamp(turn.completedAt);
+        const terminalStatus = turnId ? this.terminalChildTurns.get(turnId) : undefined;
+        const delayedStart = method === 'turn/started' && terminalStatus !== undefined;
+        if (delayedStart && !fromHistory && startedAt === undefined && completedAt === undefined) return;
+        if (turnId) this.latestChildTurnId = turnId;
+        const status = method === 'turn/started' ? terminalStatus ?? 'running' : turn.status === 'completed' ? 'completed' : 'failed';
+        if (turnId && method === 'turn/completed') this.terminalChildTurns.set(turnId, status);
+        // Snapshot recovery must not consume a queued native completion's
+        // ID: that later event may add native timing or result details.
+        // Repeated snapshots deduplicate, but newly available native timing
+        // must append a correction rather than return the hub's older row.
+        const revision = fromHistory ? `:${JSON.stringify([status, startedAt ?? null, completedAt ?? null])}` : '';
+        const key = `${fromHistory ? 'history:' : ''}lifecycle:${turnId}:${method}${revision}`;
+        this.send({ ...(turnId ? { turn_id: turnId } : {}), type: 'agent-run-update', agentId: this.threadId, cardId: `codex-agent:${this.threadId}`, agentTurnId: turnId,
+            status, startedAt: startedAt ?? (fromHistory ? null : undefined),
+            // Older snapshots may lack timing. Explicit null restores
+            // status without substituting the time of history import.
+            ...(completedAt !== undefined ? { completedAt } : fromHistory && !delayedStart ? { completedAt: null } : {})
+        }, key);
     }
 
     async notification(method: string, params: unknown, modelAtReceipt?: string, receivedAt = Date.now(), tierAtReceipt?: string): Promise<void> {
@@ -251,9 +286,7 @@ export class SharedCodexProjection {
             }
         }
         if (this.parentThreadId && (method === 'turn/started' || method === 'turn/completed')) {
-            send({ type: 'agent-run-update', agentId: this.threadId, cardId: `codex-agent:${this.threadId}`,
-                status: method === 'turn/started' ? 'running' : record(p.turn).status === 'completed' ? 'completed' : 'failed'
-            }, `lifecycle:${turnId}:${method}`, publish);
+            if (publish) this.projectChildLifecycle(method, record(p.turn), turnId, fromHistory);
         }
         if (!this.parentThreadId && method === 'turn/started' && turnId && (string(p.threadId) ?? this.threadId) === this.threadId) {
             this.expireAsyncQuestionsBeforeTurn(turnId);
@@ -360,7 +393,15 @@ export class SharedCodexProjection {
                         source: { ingress: 'tool_result', flavor: 'codex', toolName: 'view_image', ...(callId ? { toolCallId: callId } : {}) } }, key);
                 }
             } else if (event.type === 'task_failed') {
-                send({ type: 'message', message: `Codex error: ${event.error ?? event.message ?? 'Turn failed'}` }, key);
+                // A status-only snapshot should not add a generic error before
+                // the queued native completion supplies the actual failure.
+                if (fromHistory && !event.error && !event.message) continue;
+                const message = `Codex error: ${event.error ?? event.message ?? 'Turn failed'}`;
+                // Native error and turn/completed differ in converter metadata,
+                // but identical rendered child failures are one transcript row.
+                const errorKey = this.parentThreadId
+                    ? `error:${turnId ?? 'thread'}:${createHash('sha256').update(message).digest('hex')}` : key;
+                send({ type: 'message', message }, errorKey);
             }
         }
         if (item.type === 'collabAgentToolCall') {
@@ -402,7 +443,7 @@ export class SharedCodexProjection {
         }
     }
 
-    async history(thread: unknown, publish = true): Promise<void> {
+    async history(thread: unknown, publish = true, replayChildLifecycle = true): Promise<void> {
         if (record(thread).id === this.threadId) this.summaryThread = thread;
         const turns = record(thread).turns;
         if (!Array.isArray(turns)) return;
@@ -453,9 +494,15 @@ export class SharedCodexProjection {
         }
         const titleRevision = this.titleRevision;
         let latestTitle: RequestedTitle | undefined;
+        const legacy = this.session.getMetadata()?.codexLegacyTurns;
+        // Until bind captures the legacy turns, any replay (e.g. a hub reconnect) would re-insert them (#2086).
+        if (legacy && !legacy[this.parentThreadId ?? this.threadId]) return;
+        const stored = legacy?.[this.threadId];
         for (const value of turns) {
             const turn = record(value);
             if (!Array.isArray(turn.items)) continue;
+            // The legacy launcher already stored this turn without stable ids (#2086).
+            if (stored?.includes(string(turn.id) ?? '')) continue;
             for (const item of turn.items) {
                 const params = { threadId: this.threadId, turnId: turn.id, item };
                 const titleKey = `${string(turn.id) ?? 'thread'}:${record(item).id}`;
@@ -478,6 +525,24 @@ export class SharedCodexProjection {
                     }
                     await this.project('item/completed', params, undefined, publish, true);
                 }
+            }
+        }
+        // Trace replay creates an agent card even when its engine is unloaded.
+        // Restore the latest active/terminal state without overriding newer live events.
+        if (publish && replayChildLifecycle && this.parentThreadId) {
+            const last = record(turns.at(-1));
+            const lastId = string(last.id);
+            // A snapshot containing the observed turn is at least as recent as
+            // that turn's start. An absent ID means newer work has already arrived.
+            const includesCurrent = !this.latestChildTurnId || turns.some(turn => record(turn).id === this.latestChildTurnId);
+            // Do not re-emit lifecycle updates for a legacy turn already skipped above (#2086).
+            if (includesCurrent && lastId && !stored?.includes(lastId) && ['inProgress', 'completed', 'failed', 'interrupted'].includes(String(last.status))) {
+                for (const previous of turns.slice(0, -1)) {
+                    const id = string(record(previous).id);
+                    if (id) this.supersededChildTurns.add(id);
+                }
+                await this.project(last.status === 'inProgress' ? 'turn/started' : 'turn/completed',
+                    { threadId: this.threadId, turn: last }, undefined, true, true);
             }
         }
         // Repair sessions created while remote title projection was missing.

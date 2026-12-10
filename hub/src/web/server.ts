@@ -20,6 +20,7 @@ import { createEventsRoutes } from './routes/events'
 import { createGroupsRoutes } from './routes/groups'
 import { createFeaturesRoutes } from './routes/features'
 import { createSessionsRoutes } from './routes/sessions'
+import { createSessionReceiptRoutes } from './routes/sessionReceipts'
 import { createMessagesRoutes } from './routes/messages'
 import { createPermissionsRoutes } from './routes/permissions'
 import { createMachinesRoutes } from './routes/machines'
@@ -337,6 +338,7 @@ export function createWebApp(options: {
     distDir?: string
     relayMode?: boolean
     officialWebUrl?: string
+    hubId?: string
 }): Hono<WebAppEnv> {
     const app = new Hono<WebAppEnv>()
 
@@ -388,6 +390,7 @@ export function createWebApp(options: {
     app.get('/health', (c) => c.json({
         status: 'ok',
         protocolVersion: PROTOCOL_VERSION,
+        ...(options.hubId ? { hubId: options.hubId } : {}),
         capabilities: {
             workGraph: true,
             titleSuggestion: readTitleProviderConfig() !== null
@@ -405,6 +408,7 @@ export function createWebApp(options: {
     app.route('/api', createGroupsRoutes(options.getSyncEngine))
     app.route('/api', createSessionsRoutes(options.getSyncEngine))
     app.route('/api', createEditorRoutes(options.getSyncEngine))
+    app.route('/api', createSessionReceiptRoutes(options.getSyncEngine))
     app.route('/api', createMessagesRoutes(options.getSyncEngine))
     app.route('/api', createPermissionsRoutes(options.getSyncEngine))
     app.route('/api', createMachinesRoutes(options.getSyncEngine, { dataDir: configuration.dataDir }))
@@ -438,7 +442,7 @@ export function createWebApp(options: {
         getSyncEngine: options.getSyncEngine
     }))
     app.route('/api', createPushRoutes(options.store, options.vapidPublicKey))
-    app.route('/api', createDevicesRoutes(options.store))
+    app.route('/api', createDevicesRoutes(options.store, options.hubId))
     app.route('/api', createVoiceRoutes({ dataDir: configuration.dataDir }))
     app.route('/api', createWindowsMediaRoutes())
     // Path is intentionally NOT `/api/events` — that route is the SSE stream.
@@ -601,6 +605,7 @@ export async function startWebServer(options: {
     corsOrigins?: string[]
     relayMode?: boolean
     officialWebUrl?: string
+    hubId?: string
 }): Promise<BunServer<WebSocketData>> {
     const isCompiled = isBunCompiled()
     const embeddedAssetMap = isCompiled ? await loadEmbeddedAssetMap() : null
@@ -615,7 +620,8 @@ export async function startWebServer(options: {
         corsOrigins: options.corsOrigins,
         embeddedAssetMap,
         relayMode: options.relayMode,
-        officialWebUrl: options.officialWebUrl
+        officialWebUrl: options.officialWebUrl,
+        hubId: options.hubId
     })
 
     const configuration = getConfiguration()

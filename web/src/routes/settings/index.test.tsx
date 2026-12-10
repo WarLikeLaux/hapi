@@ -26,9 +26,81 @@ const { context, navigate, setAppearance, setColorTheme, setFontScale, setTermin
     setAppBadgeEnabled: vi.fn(),
 }))
 
-const getHubSettings = vi.fn().mockResolvedValue({ sessionSummaryContract: false, sessionSummaryInChat: false, claudeBrandedAsGlm: false })
-const updateHubSettings = vi.fn().mockResolvedValue({ sessionSummaryContract: true, sessionSummaryInChat: false })
-afterEach(() => vi.unstubAllGlobals())
+const hubSettingsFixture = {
+    sessionSummaryContract: false,
+    sessionSummaryInChat: false,
+    autoBridgeTransientModelErrors: false,
+    peerSpawnDefaults: {
+        agent: 'claude' as const,
+        permissionMode: 'bypassPermissions' as const,
+        models: { claude: 'sonnet' }
+    }
+}
+const getHubSettings = vi.fn().mockResolvedValue(hubSettingsFixture)
+const updateHubSettings = vi.fn().mockResolvedValue({
+    ...hubSettingsFixture,
+    sessionSummaryContract: true
+})
+const getUsageSummary = vi.fn().mockResolvedValue({
+    range: { from: null, to: null },
+    totals: {
+        inputTokens: 1000,
+        outputTokens: 200,
+        cacheReadTokens: 800,
+        cacheCreationTokens: 0,
+        totalTokens: 1200,
+        uncachedTokens: 400,
+        requests: 3,
+        sessions: 1
+    },
+    daily: [],
+    byAgent: [],
+    byModel: [],
+    updatedAt: 1700000000000
+})
+const getUsageQuotas = vi.fn().mockResolvedValue({
+    machines: [
+        {
+            machineId: 'machine-1',
+            machineName: 'Dev Box',
+            supported: true,
+            fetchedAt: 1700000000000,
+            accounts: [
+                {
+                    agent: 'codex',
+                    available: true,
+                    status: 'ok',
+                    accountLabel: 'dev@example.com',
+                    planLabel: 'Pro',
+                    creditsLabel: '500 credits · 1 free reset',
+                    buckets: [
+                        {
+                            id: 'codex-primary',
+                            label: 'Weekly (7d)',
+                            group: null,
+                            window: 'weekly',
+                            usedPercent: 18,
+                            remainingPercent: 82,
+                            resetsAt: 1700600000000
+                        }
+                    ],
+                    updatedAt: 1700000000000
+                },
+                {
+                    agent: 'claude',
+                    available: true,
+                    status: 'custom_provider',
+                    accountLabel: 'https://any.s6o.org',
+                    planLabel: 'apiKeyHelper',
+                    buckets: [],
+                    note: 'Endpoint: https://any.s6o.org · Auth: apiKeyHelper',
+                    updatedAt: 1700000000000
+                }
+            ]
+        }
+    ],
+    updatedAt: 1700000000000
+})
 
 vi.mock('@/hooks/useColorTheme', () => ({
     useColorTheme: () => ({ colorTheme: 'default', setColorTheme }),
