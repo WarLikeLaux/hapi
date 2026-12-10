@@ -15,7 +15,7 @@ vi.mock('cross-spawn', () => ({
     }
 }))
 
-import { getHapiRunnerProcessIdentity, isProcessAlive, killProcess, killProcessTreeByPid } from './process'
+import { getHapiRunnerProcessIdentity, isProcessAlive, killProcess, killProcessTreeByPid, probeProcessLiveness } from './process'
 import { monotonicTimeMs } from './time'
 import { windowsSystemTool } from './windowsSystemTools'
 
@@ -52,6 +52,7 @@ function unavailable(command: string) {
 }
 
 describe('preparation signal deadline on POSIX', () => {
+    const mockedPid = 2_147_483_647 // Outside the Linux pid_max range.
     beforeEach(() => {
         setPlatform('linux')
         vi.useFakeTimers({ now: 10_000 })
@@ -65,14 +66,14 @@ describe('preparation signal deadline on POSIX', () => {
         if (originalPlatformDescriptor) Object.defineProperty(process, 'platform', originalPlatformDescriptor)
     })
     it('does not signal a tree after its preparation authorization expired', async () => {
-        expect(await killProcessTreeByPid(5544, false, undefined, monotonicTimeMs() - 1)).toBe(false)
+        expect(await killProcessTreeByPid(mockedPid, false, undefined, monotonicTimeMs() - 1)).toBe(false)
         expect(vi.mocked(process.kill).mock.calls.filter(([, signal]) => signal !== 0)).toEqual([])
     })
     it('does not escalate to SIGKILL after the lease expires during the graceful wait', async () => {
-        const stopped = killProcess(5544, false, monotonicTimeMs() + 100)
+        const stopped = killProcess(mockedPid, false, monotonicTimeMs() + 100)
         await vi.advanceTimersByTimeAsync(2500)
         expect(await stopped).toBe(false)
-        expect(vi.mocked(process.kill).mock.calls.filter(([, signal]) => signal !== 0)).toEqual([[5544, 'SIGTERM']])
+        expect(vi.mocked(process.kill).mock.calls.filter(([, signal]) => signal !== 0)).toEqual([[mockedPid, 'SIGTERM']])
     })
 })
 
@@ -651,14 +652,47 @@ describe('getHapiRunnerProcessIdentity on POSIX', () => {
     })
 })
 
-describe('isProcessAlive', () => {
-    it('returns false for negative or non-finite numbers', () => {
-        expect(isProcessAlive(-1)).toBe(false)
-        expect(isProcessAlive(0)).toBe(false)
-        expect(isProcessAlive(Number.NaN)).toBe(false)
+describe('probeProcessLiveness', () => {
+    afterEach(() => {
+        vi.restoreAllMocks()
+        spawnSyncMock.mockReset()
+        if (originalPlatformDescriptor) Object.defineProperty(process, 'platform', originalPlatformDescriptor)
     })
 
-    it('returns true for the current process', () => {
-        expect(isProcessAlive(process.pid)).toBe(true)
+    function throwingKill() {
+        vi.spyOn(process, 'kill').mockImplementation(() => {
+            throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' })
+        })
+    }
+
+    it('trusts tasklist on Windows', () => {
+        setPlatform('win32')
+        throwingKill()
+        spawnSyncMock.mockReturnValueOnce(completed('job.exe 4242 Console 1 10,000 K'))
+        expect(probeProcessLiveness(4242)).toBe('alive')
+        spawnSyncMock.mockReturnValueOnce(completed('INFO: No tasks are running which match the specified criteria.'))
+        expect(probeProcessLiveness(4242)).toBe('exited')
+    })
+
+    it('reports unknown on Windows when tasklist fails and signal-0 throws', () => {
+        setPlatform('win32')
+        throwingKill()
+        spawnSyncMock.mockReturnValue(unavailable(windowsSystemTool('tasklist')))
+        expect(probeProcessLiveness(4242)).toBe('unknown')
+        expect(isProcessAlive(4242)).toBe(false)
+    })
+
+    it('falls back to signal-0 on Windows when tasklist fails', () => {
+        setPlatform('win32')
+        vi.spyOn(process, 'kill').mockReturnValue(true)
+        spawnSyncMock.mockReturnValue(unavailable(windowsSystemTool('tasklist')))
+        expect(probeProcessLiveness(4242)).toBe('alive')
+    })
+
+    it('treats a failed signal-0 as exited on POSIX', () => {
+        setPlatform('linux')
+        throwingKill()
+        expect(probeProcessLiveness(4242)).toBe('exited')
+        expect(spawnSyncMock).not.toHaveBeenCalled()
     })
 })

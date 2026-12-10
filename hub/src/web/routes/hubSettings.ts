@@ -43,6 +43,7 @@ function toHubSettings(settings: Settings): HubSettingsResponse {
         projectContextOverrides: normalizeContextOverrides(settings.projectContextOverrides),
         autoBridgeTransientModelErrors: settings.autoBridgeTransientModelErrors === true,
         translateInputByDefault: settings.translateInputByDefault === true,
+        followUpDefault: settings.followUpDefault === 'queue' ? 'queue' : 'steer',
         peerSpawnDefaults: mergePeerSpawnDefaults(settings.peerSpawnDefaults)
     }
 }
@@ -81,7 +82,8 @@ export function createHubSettingsRoutes(
             parsed.data.sessionSummaryContract,
             parsed.data.sessionSummaryInChat,
             parsed.data.autoBridgeTransientModelErrors,
-            parsed.data.translateInputByDefault
+            parsed.data.translateInputByDefault,
+            parsed.data.followUpDefault,
         ].filter((value) => value !== undefined).length
         if (providedFieldCount > 1) {
             return c.json({ error: 'Update one hub setting per request' }, 400)
@@ -115,7 +117,8 @@ export function createHubSettingsRoutes(
                 await writeAutoBridgeTransientModelErrorsEnabled(dataDir, enabled)
             }
         }
-        const response = await updateSettings(getSettingsFile(dataDir), (current) => {
+        const settingsFile = getSettingsFile(dataDir)
+        const response = await updateSettings(settingsFile, (current) => {
             const settings: Settings = { ...current }
             if (parsed.data.sessionSummaryContract !== undefined) {
                 settings.sessionSummaryContract = parsed.data.sessionSummaryContract
@@ -137,6 +140,9 @@ export function createHubSettingsRoutes(
             }
             if (parsed.data.translateInputByDefault !== undefined) {
                 settings.translateInputByDefault = parsed.data.translateInputByDefault
+            }
+            if (parsed.data.followUpDefault !== undefined) {
+                settings.followUpDefault = parsed.data.followUpDefault
             }
             if (parsed.data.peerSpawnDefaults !== undefined) {
                 settings.peerSpawnDefaults = applyPeerSpawnDefaultsPatch(

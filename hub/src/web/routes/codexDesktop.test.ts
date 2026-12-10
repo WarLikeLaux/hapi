@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Hono } from 'hono'
-import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@hapi/protocol'
+import { AGENT_MESSAGE_PAYLOAD_TYPE, type SyncEvent } from '@hapi/protocol'
 import { Store } from '../../store'
 import { SyncEngine, type Machine } from '../../sync/syncEngine'
 import { RpcRegistry } from '../../socket/rpcRegistry'
@@ -1397,7 +1397,10 @@ describe('Codex Desktop import routes', () => {
         store.messages.addMessage(engineSession.id, { type: 'text', text: 'engine-only message' }, 'engine-1')
         const engine = {
             getSessionsByNamespace: () => [engineSession],
-            transferAttachedJobs: () => {},
+            assertSessionDeletable: () => {},
+            transferAttachedJobs: (fromSessionId: string, toSessionId: string) => {
+                store.sessionJobs.transfer(fromSessionId, toSessionId)
+            },
             deleteSession: async (sessionId: string) => {
                 store.sessions.deleteSession(sessionId, 'default')
             },
@@ -1426,6 +1429,116 @@ describe('Codex Desktop import routes', () => {
             const sessions = store.sessions.getSessionsByNamespace('default')
             expect(sessions.map((session) => session.id)).toEqual([storedSession.id])
             expect(store.messages.getAllMessages(storedSession.id)).toHaveLength(3)
+        } finally {
+            store.close()
+        }
+    })
+
+    it('keeps completed sources merged and leaves a refused source untouched', async () => {
+        const app = new Hono<WebAppEnv>()
+        app.use('*', async (c, next) => {
+            c.set('namespace', 'default')
+            await next()
+        })
+        const store = new Store(':memory:')
+        const createDuplicate = (tag: string, texts: string[], metadata: Record<string, unknown> = {}) => {
+            const session = store.sessions.getOrCreateSession(
+                tag,
+                { path: 'C:\\work\\project', host: 'test', codexSessionId: 'codex-thread-partial', ...metadata },
+                {},
+                'default'
+            )
+            texts.forEach((text, index) => {
+                store.messages.addMessage(session.id, { role: 'user', content: { type: 'text', text } }, `${tag}-${index}`)
+            })
+            return session
+        }
+        // Merge order follows message count: canonical, then removable, then refused.
+        const canonical = createDuplicate('canonical', ['canonical 1', 'canonical 2', 'canonical 3'])
+        const removable = createDuplicate('removable', ['removable 1', 'removable 2'])
+        const refused = createDuplicate('refused', ['refused 1'], {
+            codexResumePending: { machineId: 'machine', nativeSessionId: 'native-refused' }
+        })
+        store.sessionJobs.upsert(refused.id, 'import', { label: 'import', status: 'running', remaining: 5 })
+
+        const events: SyncEvent[] = []
+        const engine = new SyncEngine(store, {} as never, new RpcRegistry(), {
+            broadcast: (event: SyncEvent) => events.push(event)
+        } as never)
+        app.route('/api', createCodexDesktopRoutes({ store, getSyncEngine: () => engine }))
+
+        try {
+            events.length = 0
+            const response = await app.request('/api/codex/merge-duplicate-sessions', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ sessionIds: ['codex-thread-partial'] })
+            })
+
+            const body = await response.json() as { success: false; error: string }
+            expect(body.success).toBe(false)
+            expect(body.error).toMatch(/resume startup is unconfirmed/i)
+            expect(store.sessions.getSessionByNamespace(removable.id, 'default')).toBeNull()
+            expect(store.sessions.getSessionByNamespace(refused.id, 'default')).not.toBeNull()
+            // Nothing from the refused source moved into the canonical session.
+            expect(store.messages.getAllMessages(canonical.id)).toHaveLength(5)
+            expect(store.messages.getAllMessages(refused.id)).toHaveLength(1)
+            expect(store.sessionJobs.getPrimaryRunning(refused.id)?.key).toBe('import')
+            // The completed source is still announced to connected clients.
+            expect(events.filter((event) => (
+                event.type === 'message-received' && event.sessionId === canonical.id
+            ))).toHaveLength(2)
+        } finally {
+            engine.stop()
+            store.close()
+        }
+    })
+
+    it('defers no-engine merge when the source still has attached jobs', async () => {
+        const app = new Hono<WebAppEnv>()
+        app.use('*', async (c, next) => {
+            c.set('namespace', 'default')
+            await next()
+        })
+        const store = new Store(':memory:')
+        const canonical = store.sessions.getOrCreateSession(
+            'canonical-with-history',
+            { codexSessionId: 'codex-thread-jobs' },
+            {},
+            'default'
+        )
+        const source = store.sessions.getOrCreateSession(
+            'source-with-job',
+            { codexSessionId: 'codex-thread-jobs' },
+            {},
+            'default'
+        )
+        store.messages.addMessage(canonical.id, { type: 'text', text: 'keep me canonical' }, 'canon-1')
+        const upserted = store.sessionJobs.upsert(source.id, 'beets', {
+            label: 'beets import',
+            status: 'running',
+            remaining: 5
+        })
+        expect(upserted.outcome).toBe('upserted')
+
+        app.route('/api', createCodexDesktopRoutes({
+            store,
+            getSyncEngine: () => null
+        }))
+
+        try {
+            const response = await app.request('/api/codex/merge-duplicate-sessions', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ sessionIds: ['codex-thread-jobs'] })
+            })
+            expect(response.status).toBe(200)
+            const body = await response.json() as { success: false; error: string }
+            expect(body.success).toBe(false)
+            expect(body.error).toMatch(/attached-job redirects/i)
+            expect(store.sessions.getSessionByNamespace(source.id, 'default')).not.toBeNull()
+            expect(store.sessions.getSessionByNamespace(canonical.id, 'default')).not.toBeNull()
+            expect(store.sessionJobs.getPrimaryRunning(source.id)?.key).toBe('beets')
         } finally {
             store.close()
         }

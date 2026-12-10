@@ -608,6 +608,7 @@ export default {
   'machine.health.metric.ram': 'RAM',
   'machine.health.tooltip.load': 'ランキュー（1 分）：{value}',
   'machine.health.tooltip.loadShort': '負荷（1 分）',
+  'machine.health.tooltip.loadValue': '{load} / {cores} コア',
   'machine.health.tooltip.uptimeShort': '稼働時間',
   'machine.health.metric.disk': 'ストレージ',
   'machine.health.diskInline': 'ディスク',
@@ -754,7 +755,8 @@ export default {
   'media.displayed.audio': '表示された音声',
   'media.displayed.file': '表示されたファイル',
   'media.displayed.header': '{label}：{fileName}',
-  'media.displayed.unavailable': '{label}を利用できません。{error}',
+  'media.displayed.unavailable': '{label}を利用できません。',
+  'media.displayed.retry': '再試行',
 
   // ツールカード
   'tool.askQuestion': 'その他',
@@ -1202,6 +1204,10 @@ export default {
   'settings.chat.enterBehavior': 'Enter キー',
   'settings.chat.enterBehavior.send': 'メッセージを送信',
   'settings.chat.enterBehavior.newline': '改行を挿入',
+  'settings.chat.followUpDefault': 'フォローアップの既定',
+  'settings.chat.followUpDefault.desc': 'この Hub の全セッションに適用されます。エージェントの作業中、「ステア」は新しいメッセージを実行中のターンに届け、「キュー」はターン終了まで待ちます。',
+  'settings.chat.followUpDefault.queue': 'キュー',
+  'settings.chat.followUpDefault.steer': 'ステア',
   'settings.chat.toolCardDisplay': '表示スタイル',
   'settings.chat.toolCardDisplay.grouped': 'まとめて表示',
   'settings.chat.toolCardDisplay.compact': 'コンパクト',

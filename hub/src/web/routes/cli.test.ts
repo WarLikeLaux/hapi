@@ -1,11 +1,10 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it, mock, spyOn } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { afterAll, afterEach, beforeAll, describe, expect, it, mock } from 'bun:test'
 import { gunzipSync } from 'node:zlib'
 import { Hono } from 'hono'
 import { SyncEngine } from '../../sync/syncEngine'
-import * as configuration from '../../configuration'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { writeAutoBridgeTransientModelErrorsEnabled } from '../../config/autoBridgeTransientModelErrors'
 import { createCliRoutes } from './cli'
 import { SessionIdentityConflictError, machineSpawnPreallocTag } from '../../store/sessions'
@@ -14,7 +13,9 @@ import { RpcRegistry } from '../../socket/rpcRegistry'
 
 function createApp(engine: Partial<SyncEngine>) {
     const app = new Hono()
-    app.route('/cli', createCliRoutes(() => engine as SyncEngine))
+    app.route('/cli', createCliRoutes(() => engine as SyncEngine, () => ({
+        cliApiToken: 'test-token', dataDir, githubPrAwareness: true, sources: { githubPrAwareness: 'file' }
+    })))
     return app
 }
 
@@ -24,23 +25,9 @@ function authHeaders() {
     }
 }
 
-let configHome: string | undefined
-let configSpy: { mockRestore(): void } | undefined
-
-beforeAll(async () => {
-    configHome = await mkdtemp(join(tmpdir(), 'hapi-cli-routes-'))
-    configSpy = spyOn(configuration, 'getConfiguration').mockReturnValue({
-        dataDir: configHome,
-        cliApiToken: 'test-token',
-        githubPrAwareness: true,
-        sources: { githubPrAwareness: 'file' }
-    } as ReturnType<typeof configuration.getConfiguration>)
-})
-
-afterAll(async () => {
-    configSpy?.mockRestore()
-    if (configHome) await rm(configHome, { recursive: true, force: true })
-})
+let dataDir: string
+beforeAll(async () => { dataDir = await mkdtemp(join(tmpdir(), 'hapi-cli-routes-')) }, 30_000)
+afterAll(async () => { await rm(dataDir, { recursive: true, force: true }) }, 30_000)
 
 describe('cli shutdown preparation', () => {
     function fixture(machineId = 'machine-1') {
@@ -577,11 +564,11 @@ describe('cli features and external-refs read', () => {
 
 describe('cli autoBridgeTransientModelErrors namespace gate', () => {
     afterEach(async () => {
-        await writeAutoBridgeTransientModelErrorsEnabled(configuration.getConfiguration().dataDir, false)
-    })
+        await writeAutoBridgeTransientModelErrorsEnabled(dataDir, false)
+    }, 30_000)
 
     it('returns hub auto-bridge only for the default namespace', async () => {
-        await writeAutoBridgeTransientModelErrorsEnabled(configuration.getConfiguration().dataDir, true)
+        await writeAutoBridgeTransientModelErrorsEnabled(dataDir, true)
         const sessionId = '22222222-2222-4222-8222-222222222222'
         const app = createApp({
             getOrCreateSession: () => ({ id: sessionId }),

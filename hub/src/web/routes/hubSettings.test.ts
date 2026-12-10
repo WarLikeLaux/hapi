@@ -47,6 +47,7 @@ describe('GET/PUT /api/hub-settings', () => {
             projectContextOverrides: {},
             autoBridgeTransientModelErrors: false,
             translateInputByDefault: false,
+            followUpDefault: 'steer',
             peerSpawnDefaults: stockPeerSpawnDefaults
         })
     })
@@ -68,6 +69,7 @@ describe('GET/PUT /api/hub-settings', () => {
             projectContextOverrides: {},
             autoBridgeTransientModelErrors: false,
             translateInputByDefault: false,
+            followUpDefault: 'steer',
             peerSpawnDefaults: stockPeerSpawnDefaults
         })
 
@@ -81,6 +83,7 @@ describe('GET/PUT /api/hub-settings', () => {
             projectContextOverrides: {},
             autoBridgeTransientModelErrors: false,
             translateInputByDefault: false,
+            followUpDefault: 'steer',
             peerSpawnDefaults: stockPeerSpawnDefaults
         })
     })
@@ -104,6 +107,7 @@ describe('GET/PUT /api/hub-settings', () => {
             projectContextOverrides: {},
             autoBridgeTransientModelErrors: false,
             translateInputByDefault: false,
+            followUpDefault: 'steer',
             peerSpawnDefaults: stockPeerSpawnDefaults
         })
 
@@ -117,6 +121,7 @@ describe('GET/PUT /api/hub-settings', () => {
             projectContextOverrides: {},
             autoBridgeTransientModelErrors: false,
             translateInputByDefault: false,
+            followUpDefault: 'steer',
             peerSpawnDefaults: stockPeerSpawnDefaults
         })
     })
@@ -140,6 +145,7 @@ describe('GET/PUT /api/hub-settings', () => {
             projectContextOverrides: {},
             autoBridgeTransientModelErrors: false,
             translateInputByDefault: false,
+            followUpDefault: 'steer',
             peerSpawnDefaults: stockPeerSpawnDefaults
         })
     })
@@ -161,6 +167,7 @@ describe('GET/PUT /api/hub-settings', () => {
             projectContextOverrides: {},
             sessionContextOverrides: {},
             translateInputByDefault: false,
+            followUpDefault: 'steer',
             peerSpawnDefaults: stockPeerSpawnDefaults
         })
     })
@@ -188,6 +195,7 @@ describe('GET/PUT /api/hub-settings', () => {
             projectContextOverrides: {},
             sessionContextOverrides: {},
             translateInputByDefault: false,
+            followUpDefault: 'steer',
             peerSpawnDefaults: {
                 agent: 'cursor',
                 permissionMode: 'yolo',
@@ -233,6 +241,7 @@ describe('GET/PUT /api/hub-settings', () => {
             projectContextOverrides: {},
             sessionContextOverrides: {},
             translateInputByDefault: false,
+            followUpDefault: 'steer',
             peerSpawnDefaults: {
                 agent: 'codex',
                 permissionMode: 'default',
@@ -309,6 +318,7 @@ describe('GET/PUT /api/hub-settings', () => {
             projectContextOverrides: {},
             autoBridgeTransientModelErrors: false,
             translateInputByDefault: false,
+            followUpDefault: 'steer',
             peerSpawnDefaults: stockPeerSpawnDefaults
         })
 
@@ -335,6 +345,7 @@ describe('GET/PUT /api/hub-settings', () => {
             projectContextOverrides: {},
             autoBridgeTransientModelErrors: true,
             translateInputByDefault: false,
+            followUpDefault: 'steer',
             peerSpawnDefaults: stockPeerSpawnDefaults
         })
     })

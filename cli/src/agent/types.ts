@@ -28,9 +28,10 @@ export type PromptContent =
     | { type: 'image'; data: string; mimeType: string };
 
 export type PlanItem = {
+    id?: string;
     content: string;
     priority: 'high' | 'medium' | 'low';
-    status: 'pending' | 'in_progress' | 'completed';
+    status: 'pending' | 'in_progress' | 'completed' | 'cancelled';
 };
 
 export type AgentRoundModelUsage = {

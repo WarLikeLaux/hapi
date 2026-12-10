@@ -96,7 +96,7 @@ export const CreateSessionResponseSchema = z.object({
     /** Hub opt-in for AGENT_NOTIFY_SUMMARY prompt injection (default off when omitted). */
     sessionSummaryContract: z.boolean().optional(),
     /** Hub opt-in: Cursor auto-bridge after transient model errors (default off). */
-    autoBridgeTransientModelErrors: z.boolean().optional()
+    autoBridgeTransientModelErrors: z.boolean().optional(),
 })
 
 export type CreateSessionResponse = z.infer<typeof CreateSessionResponseSchema>
@@ -105,6 +105,9 @@ export const SessionContextTagSchema = z.enum(['work', 'lab', 'chill'])
 export type SessionContextTag = z.infer<typeof SessionContextTagSchema>
 
 export const SessionContextOverridesSchema = z.record(z.string().min(1).max(512), SessionContextTagSchema)
+
+export const MessageDeliveryModeSchema = z.enum(['queue', 'steer'])
+export type MessageDeliveryMode = z.infer<typeof MessageDeliveryModeSchema>
 
 export const HubSettingsResponseSchema = z.object({
     sessionSummaryContract: z.boolean(),
@@ -125,6 +128,8 @@ export const HubSettingsResponseSchema = z.object({
     autoBridgeTransientModelErrors: z.boolean(),
     /** Translate user prompts to English in sessions without an explicit per-session choice. */
     translateInputByDefault: z.boolean(),
+    /** How a `deliveryMode: 'default'` message reaches a running turn. Absent on older hubs (queue). */
+    followUpDefault: MessageDeliveryModeSchema.optional(),
     peerSpawnDefaults: ResolvedPeerSpawnDefaultsSchema
 })
 
@@ -140,6 +145,7 @@ export const UpdateHubSettingsRequestSchema = z
         projectContextOverrides: SessionContextOverridesSchema.optional(),
         autoBridgeTransientModelErrors: z.boolean().optional(),
         translateInputByDefault: z.boolean().optional(),
+        followUpDefault: MessageDeliveryModeSchema.optional(),
         peerSpawnDefaults: PeerSpawnDefaultsSchema.optional()
     })
     .refine(
@@ -151,6 +157,7 @@ export const UpdateHubSettingsRequestSchema = z
             || data.projectContextOverrides !== undefined
             || data.autoBridgeTransientModelErrors !== undefined
             || data.translateInputByDefault !== undefined
+            || data.followUpDefault !== undefined
             || data.peerSpawnDefaults !== undefined,
         { message: 'At least one hub setting field is required' }
     )
@@ -898,15 +905,13 @@ export type MessageSearchResponse = {
     hasMore: boolean
 }
 
-export const MessageDeliveryModeSchema = z.enum(['queue', 'steer'])
-export type MessageDeliveryMode = z.infer<typeof MessageDeliveryModeSchema>
-
 export const SendMessageRequestSchema = z.object({
     text: z.string(),
     localId: z.string().min(1).optional(),
     attachments: z.array(AttachmentMetadataSchema).optional(),
     scheduledAt: z.number().int().positive().nullable().optional(),
-    deliveryMode: MessageDeliveryModeSchema.optional()
+    /** `default` follows the hub's `followUpDefault`; omitted means queue. */
+    deliveryMode: z.enum([...MessageDeliveryModeSchema.options, 'default']).optional()
 }).refine(
     (data) => data.scheduledAt == null || typeof data.localId === 'string',
     { message: 'scheduledAt requires localId', path: ['localId'] }
@@ -1071,7 +1076,9 @@ export const SpawnSessionRequestSchema = z.object({
     serviceTier: CodexServiceTierSchema.optional(),
     collaborationMode: CodexCollaborationModeSchema.optional(),
     copilotAgentMode: CopilotAgentModeSchema.optional(),
-    startingMode: z.enum(['remote', 'pty']).optional()
+    startingMode: z.enum(['remote', 'pty']).optional(),
+    /** Session that asked for this spawn (spawn_peer). The hub derives the new
+     *  session's group leader from it; an unknown id leaves the session ungrouped. */
 })
 
 export type SpawnSessionRequest = z.infer<typeof SpawnSessionRequestSchema>

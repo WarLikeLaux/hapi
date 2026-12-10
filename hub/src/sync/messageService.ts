@@ -11,7 +11,7 @@ import {
     isRedundantGoalStatusEventContent,
     unwrapRoleWrappedRecordEnvelope
 } from '@hapi/protocol/messages'
-import { AGENT_MESSAGE_PAYLOAD_TYPE, isObject } from '@hapi/protocol'
+import { AGENT_MESSAGE_PAYLOAD_TYPE, isObject, isSessionReceiptMessageLocalId } from '@hapi/protocol'
 import type {
     MessageContextResponse,
     MessageDeliveryMode,
@@ -991,7 +991,7 @@ export class MessageService {
             deliveryMode?: MessageDeliveryMode
             internalControl?: 'regenerate-title'
         }
-    ): Promise<{ actualSessionId: string; createdAt: number }> {
+    ): Promise<{ actualSessionId: string; createdAt: number; inserted: boolean }> {
         const metadata = this.store.sessions.getSession(sessionId)?.metadata
         // An explicit per-session choice wins; otherwise the hub-wide default
         // decides (read inside the chain so it cannot reorder prompts).
@@ -1057,7 +1057,7 @@ export class MessageService {
             internalControl?: 'regenerate-title'
         },
         translation?: { translatedFrom: string } | { translationFailed: true }
-    ): Promise<{ actualSessionId: string; createdAt: number }> {
+    ): Promise<{ actualSessionId: string; createdAt: number; inserted: boolean }> {
         // Defence-in-depth invariant for non-REST callers (Telegram bot, MCP,
         // internal callers).  Attachment paths live under the CLI session's
         // upload directory which `cleanupUploadDir` purges on session end; a
@@ -1175,7 +1175,7 @@ export class MessageService {
                 ...(msg.deliveryPending ? { deliveryPending: true as const } : {})
             }
         })
-        return { actualSessionId, createdAt: msg.createdAt }
+        return { actualSessionId, createdAt: msg.createdAt, inserted: inserted.inserted }
     }
 
     /**
@@ -1198,6 +1198,8 @@ export class MessageService {
      * real runtime ACK (messages-consumed) confirms them. Job wakes additionally
      * mark the SQLite claim delivered before the agent may have consumed the
      * prompt — sweeping them would strand the batch continuation (#1489 / #1424).
+     * Replies the hub posts on a receipt (`hapi-receipt:`) are skipped as well: a
+     * receipt is delivered once, so one swept here would be lost for good.
      *
      * Returns the list of localIds that were stamped and the invokedAt timestamp,
      * or null if no messages needed sweeping.
@@ -1213,6 +1215,7 @@ export class MessageService {
                 typeof id === 'string'
                 && !id.startsWith(PEER_MESSAGE_LOCAL_ID_PREFIX)
                 && !id.startsWith(JOB_WAKE_MESSAGE_LOCAL_ID_PREFIX)
+                && !isSessionReceiptMessageLocalId(id)
             )
         if (localIds.length === 0) return null
         this.store.messages.markMessagesInvoked(sessionId, localIds, invokedAt)

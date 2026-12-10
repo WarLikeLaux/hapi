@@ -4,7 +4,7 @@
 
 This maintained fork of [tiann/hapi](https://github.com/tiann/hapi) is for running coding agents on your own machines and managing their work from a desktop browser or a phone. It builds on HAPI’s CLI, Hub and Web/PWA with tools for working across projects, coordinating agents and reviewing changes from a phone.
 
-The `custom` branch includes the upstream through 0.36.7 and subsequent upstream fixes, alongside the fork changes. For the original product overview, use the [upstream README](https://github.com/tiann/hapi#readme), [upstream documentation](https://hapi.run/docs/) and [0.36.7 release notes](https://github.com/tiann/hapi/releases/tag/v0.36.7). Use the instructions below to install and open the fork.
+The `custom` branch includes the upstream through 0.37.3 and subsequent upstream fixes, alongside the fork changes. For the original product overview, use the [upstream README](https://github.com/tiann/hapi#readme), [upstream documentation](https://hapi.run/docs/) and [0.37.3 release notes](https://github.com/tiann/hapi/releases/tag/v0.37.3). Use the instructions below to install and open the fork.
 
 ## What this fork adds
 

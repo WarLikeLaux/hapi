@@ -31,6 +31,7 @@ const INPUT_REQUEST_TOOLS = new Set([
     'ask_user',
     'CursorAskQuestion',
     'cursor_ask_question',
+    'CursorCreatePlan',
     'ExitPlanMode',
     'exit_plan_mode',
     'request_user_input',
@@ -67,6 +68,7 @@ export type SessionSummaryMetadata = {
     promptTitle?: string
     flavor?: string | null
     worktree?: WorktreeMetadata
+    /** Leader of this session's group; absent for leaders and ungrouped sessions. */
     agentSessionId?: string
     codexImportedAt?: number | null
     lifecycleState?: string

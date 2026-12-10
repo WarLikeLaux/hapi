@@ -4,7 +4,7 @@
 
 Это поддерживаемый форк [tiann/hapi](https://github.com/tiann/hapi) для запуска coding-агентов на своих машинах и управления ими из браузера на компьютере или телефоне. В нём сохранены CLI, Hub и Web/PWA HAPI и добавлены инструменты для работы с несколькими проектами, координации агентов и ревью с телефона.
 
-Ветка `custom` включает upstream 0.36.7, последующие исправления upstream и доработки форка. Обзор исходного продукта есть в [README upstream](https://github.com/tiann/hapi#readme), [документации upstream](https://hapi.run/docs/) и [заметках к релизу 0.36.7](https://github.com/tiann/hapi/releases/tag/v0.36.7). Для установки и запуска форка используйте инструкции ниже.
+Ветка `custom` включает upstream 0.37.3, последующие исправления upstream и доработки форка. Обзор исходного продукта есть в [README upstream](https://github.com/tiann/hapi#readme), [документации upstream](https://hapi.run/docs/) и [заметках к релизу 0.37.3](https://github.com/tiann/hapi/releases/tag/v0.37.3). Для установки и запуска форка используйте инструкции ниже.
 
 ## Что добавляет форк
 
