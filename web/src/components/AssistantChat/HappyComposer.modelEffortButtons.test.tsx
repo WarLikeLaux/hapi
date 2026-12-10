@@ -405,7 +405,8 @@ describe('HappyComposer generic model/effort value buttons', () => {
                 ]
                 : [],
         })
-        fireEvent.click(screen.getByRole('button', { name: 'Composer 2.5' }))
+        // The model pill is display-only in this fork; the gear opens the sheet.
+        fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
         fireEvent.click(screen.getByRole('button', { name: 'GPT-5.5' }))
         // Browsing: no request, and no variant of the unapplied base is marked.
         expect(onModelChange).not.toHaveBeenCalled()

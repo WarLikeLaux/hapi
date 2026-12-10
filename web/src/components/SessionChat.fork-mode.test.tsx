@@ -134,12 +134,11 @@ describe('fork preview fed by the hub while the dialog stays open', () => {
         const fork = vi.fn(async () => ({ sessionId: 'ses-child' }))
         const view = render(shell(forkPreview, fork, session, baseRows, undefined, setModelReasoningEffort))
 
-        fireEvent.click(await screen.findByRole('button', { name: 'Default effort' }))
+        fireEvent.click(await screen.findByRole('button', { name: 'Settings' }))
         fireEvent.click(await screen.findByRole('button', { name: 'Max' }))
         await waitFor(() => expect(setModelReasoningEffort).toHaveBeenCalledWith('ses-1', 'max'))
         view.rerender(shell(forkPreview, fork, { ...session, modelReasoningEffort: 'max' } as Session, baseRows, undefined, setModelReasoningEffort))
-        expect(await screen.findByRole('button', { name: 'Max' })).toBeTruthy()
-        expect(screen.queryByRole('button', { name: 'Default effort' })).toBeNull()
+        expect(await screen.findByRole('button', { name: 'Max' })).toHaveAttribute('aria-pressed', 'true')
     })
 
     it('shows a request error when changing DSH effort fails', async () => {
@@ -151,7 +150,7 @@ describe('fork preview fed by the hub while the dialog stays open', () => {
         vi.spyOn(console, 'error').mockImplementation(() => {})
         render(shell(vi.fn(async () => currentResponse), vi.fn(async () => ({ sessionId: 'ses-child' })), session, baseRows, undefined, setModelReasoningEffort))
 
-        fireEvent.click(await screen.findByRole('button', { name: 'Default effort' }))
+        fireEvent.click(await screen.findByRole('button', { name: 'Settings' }))
         fireEvent.click(await screen.findByRole('button', { name: 'Max' }))
         expect(await screen.findByText('DSH session unavailable')).toBeTruthy()
     })
@@ -166,7 +165,7 @@ describe('fork preview fed by the hub while the dialog stays open', () => {
         vi.spyOn(console, 'error').mockImplementation(() => {})
         render(shell(vi.fn(async () => currentResponse), vi.fn(async () => ({ sessionId: 'ses-child' })), session, baseRows, undefined, setModelReasoningEffort))
 
-        fireEvent.click(await screen.findByRole('button', { name: 'Default effort' }))
+        fireEvent.click(await screen.findByRole('button', { name: 'Settings' }))
         fireEvent.click(await screen.findByRole('button', { name: 'Max' }))
         expect(await screen.findByText('Operation failed. Please try again. (HTTP 502)')).toBeTruthy()
         expect(screen.queryByText(/Proxy error page/)).toBeNull()
