@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import html2canvas from 'html2canvas-pro'
 import { I18nProvider } from '@/lib/i18n-context'
 import { ShareTurnDialog, inlineBlobImageSources } from './ShareTurnDialog'
 
@@ -41,8 +42,75 @@ function renderDialog(getGeneratedMediaBlob: (imageId: string) => Promise<Blob>,
 }
 
 afterEach(() => {
+    vi.clearAllMocks()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+})
+
+describe('ShareTurnDialog answer-only mode', () => {
+    it('rebuilds the PNG without user snapshots, attachments or the original title', async () => {
+        const sourceSnapshots = [
+            {
+                html: '<div data-hapi-message-role="user">Private question<img src="data:image/png;base64,fixture" alt="Private attachment"></div>',
+                text: 'Private question',
+            },
+            { html: '', text: 'Private fallback', role: 'user' as const },
+            { html: '<div data-hapi-message-role="assistant">First answer</div>', text: 'First answer' },
+            { html: '', text: 'Second answer', role: 'assistant' as const },
+        ]
+        // Avoid image decoding in jsdom while still verifying that the attachment
+        // is removed from the export DOM.
+        vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true)
+        vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(1)
+        const canvas = vi.mocked(html2canvas)
+        const dialog = (isOpen: boolean) => (
+            <I18nProvider>
+                <ShareTurnDialog
+                    isOpen={isOpen}
+                    title="Title derived from private question"
+                    metadataItems={[]}
+                    sourceSnapshots={sourceSnapshots}
+                    onClose={vi.fn()}
+                />
+            </I18nProvider>
+        )
+        const view = render(dialog(true))
+        const onlyAnswer = await screen.findByRole('checkbox', { name: 'Only agent response' })
+        expect(onlyAnswer).not.toBeChecked()
+        expect(screen.getByText('Private question')).toBeVisible()
+        expect(screen.getByText('Private fallback')).toBeVisible()
+        expect(screen.getByAltText('Private attachment')).toBeVisible()
+
+        const copy = screen.getByRole('button', { name: 'Copy', exact: true })
+        await waitFor(() => expect(copy).toBeEnabled())
+        expect(canvas.mock.lastCall?.[0].textContent).toContain('Title derived from private question')
+
+        fireEvent.click(onlyAnswer)
+        expect(copy).toBeDisabled()
+        expect(screen.getByText('Agent response', { exact: true })).toBeVisible()
+        expect(screen.queryByText('Private question')).toBeNull()
+        expect(screen.queryByText('Private fallback')).toBeNull()
+        expect(screen.queryByAltText('Private attachment')).toBeNull()
+        expect(screen.getByText('First answer')).toBeVisible()
+        expect(screen.getByText('Second answer')).toBeVisible()
+
+        await waitFor(() => expect(copy).toBeEnabled())
+        const exported = canvas.mock.lastCall?.[0]
+        expect(exported?.querySelector('[data-hapi-share-body]')?.textContent).toBe('First answerSecond answer')
+        expect(exported?.querySelector('img')).toBeNull()
+        expect(exported?.textContent).toContain('Agent response')
+        expect(exported?.textContent).not.toContain('Title derived from private question')
+
+        fireEvent.click(onlyAnswer)
+        expect(screen.getByText('Private question')).toBeVisible()
+        expect(screen.getByAltText('Private attachment')).toBeVisible()
+
+        fireEvent.click(onlyAnswer)
+        view.rerender(dialog(false))
+        view.rerender(dialog(true))
+        expect(await screen.findByRole('checkbox', { name: 'Only agent response' })).not.toBeChecked()
+        expect(screen.getByText('Private question')).toBeVisible()
+    })
 })
 
 describe('ShareTurnDialog generated-file lifecycle', () => {

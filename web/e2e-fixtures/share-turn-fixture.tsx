@@ -41,6 +41,17 @@ const longInlineError =
 
 const includeMathFixture = new URLSearchParams(window.location.search).get('inlineWrap') !== '1'
 
+const tableMarkdown = `| Service | Deployment ID | State |
+| --- | --- | --- |
+| API | \`deploy-${'0123456789abcdef'.repeat(12)}\` | Ready |
+| Web | preview-5183 | Ready |
+`
+const manyColumnTableMarkdown = [
+    [...Array.from({ length: 36 }, (_, index) => String(index + 1)), 'State'],
+    Array<string>(37).fill('---'),
+    [...Array<string>(36).fill('✓'), 'Ready'],
+].map((row) => `| ${row.join(' | ')} |`).join('\n')
+
 const mathMarkdown = `### LaTeX
 
 Inline formula: \\(E=mc^2\\)
@@ -102,6 +113,9 @@ Final paragraph after the divider.
 
 ${includeMathFixture ? mathMarkdown : ''}
 `
+
+const wideTable = new URLSearchParams(window.location.search).get('wideTable')
+if (wideTable) document.documentElement.dataset.colorTheme = 'telegram'
 
 if (new URLSearchParams(window.location.search).get('theme') === 'dark') {
     document.documentElement.dataset.theme = 'dark'
@@ -203,7 +217,13 @@ function App() {
                         </div>
                     </div>
                     <div data-hapi-message-role="assistant" className="happy-message share-turn-network-style px-1 min-w-0 max-w-full overflow-x-hidden">
-                        <MarkdownRenderer content={markdown} standalone />
+                        {wideTable ? (
+                            <div className="happy-assistant-bubble flex min-w-0 max-w-full flex-col gap-2">
+                                <div data-hapi-scroll-anchor="true">
+                                    <MarkdownRenderer content={wideTable === 'columns' ? manyColumnTableMarkdown : tableMarkdown} standalone />
+                                </div>
+                            </div>
+                        ) : <MarkdownRenderer content={markdown} standalone />}
                         <p data-testid="before-hidden-tool">Visible content before the hidden tool.</p>
                         <div data-hapi-share-exclude="true" className="mt-3 rounded-xl border p-3">Excluded tool output</div>
                         <p data-testid="after-hidden-tool">Visible content after the hidden tool.</p>
