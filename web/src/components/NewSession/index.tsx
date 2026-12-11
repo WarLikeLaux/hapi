@@ -441,6 +441,9 @@ export function NewSession(props: {
         [agentAvailability.agents]
     )
     const selectedAgentAvailable = availableAgents.includes(agent)
+    const effectiveFilter = agentFilter !== 'all' && !availableAgents.includes(agentFilter) ? 'all' : agentFilter
+    const manageAllModels = effectiveFilter === 'all'
+    const managingAllModels = modelManagerOpen && manageAllModels
 
     useEffect(() => {
         if (agentAvailability.isLoading || agentAvailability.error || availableAgents.length === 0) return
@@ -451,7 +454,7 @@ export function NewSession(props: {
     const codexModelsState = useCodexModels({
         api: props.api,
         machineId,
-        enabled: agent === 'codex' && Boolean(machineId)
+        enabled: Boolean(machineId) && (agent === 'codex' || (managingAllModels && availableAgents.includes('codex')))
     })
     const [agySelectedModel, setAgySelectedModel] = useState<string | null>(editorDraft?.agent === 'agy' && editorDraft.model !== 'auto' ? editorDraft.model : null)
     // Whether the AGY model on screen is one the user picked here, as opposed to
@@ -545,7 +548,7 @@ export function NewSession(props: {
     const cursorModelsState = useCursorModelsForMachine({
         api: props.api,
         machineId,
-        enabled: agent === 'cursor' && Boolean(machineId)
+        enabled: Boolean(machineId) && (agent === 'cursor' || (managingAllModels && availableAgents.includes('cursor')))
     })
     const availableCursorCatalog = useMemo(
         () => buildNewSessionCursorModelCatalog(
@@ -654,6 +657,12 @@ export function NewSession(props: {
     const deferredDirectoryExists = deferredDirectory
         ? pathExistence[deferredDirectory]
         : undefined
+    const discoverOpencodeModels = shouldEnableOpencodeModelDiscovery({
+        agent: managingAllModels && availableAgents.includes('opencode') ? 'opencode' : agent,
+        machineId,
+        cwd: deferredDirectory,
+        cwdExists: deferredDirectoryExists,
+    })
     const opencodeModelsState = useOpencodeModelsForCwd({
         api: props.api,
         machineId,
@@ -661,25 +670,13 @@ export function NewSession(props: {
         // Gate on positive existence: typing partial paths must not spawn an
         // expensive `opencode acp` probe for a non-existent cwd while the
         // existence check is in flight.
-        enabled: shouldEnableOpencodeModelDiscovery({
-                agent,
-                machineId,
-                cwd: deferredDirectory,
-                cwdExists: deferredDirectoryExists,
-            })
+        enabled: discoverOpencodeModels
     })
     const opencodeVariantsState = useOpencodeModelVariants({
         api: props.api,
         machineId,
         cwd: deferredDirectory || null,
-        enabled: !opencodeModelsState.isLoading
-            && opencodeModelsState.availableModels.length > 0
-            && shouldEnableOpencodeModelDiscovery({
-                agent,
-                machineId,
-                cwd: deferredDirectory,
-                cwdExists: deferredDirectoryExists,
-            })
+        enabled: discoverOpencodeModels && !opencodeModelsState.isLoading && opencodeModelsState.availableModels.length > 0
     })
     // OpenCode model option values are provider-qualified (`provider/model`),
     // matching the variant catalog keys from the OpenCode server `/provider`
@@ -1698,7 +1695,6 @@ export function NewSession(props: {
         }
     }
 
-    const effectiveFilter = agentFilter !== 'all' && !availableAgents.includes(agentFilter) ? 'all' : agentFilter
     const agyQuickModel = {
         value: AGY_QUICK_MODEL_ID,
         label: agyGroups.find(group => group.value === AGY_QUICK_MODEL_ID)?.label ?? AGY_HIGH_MODEL_LABEL
@@ -1790,10 +1786,10 @@ export function NewSession(props: {
             return options.map(option => ({ ...option, agent: flavor }))
         })
 
-    const visibleModelChoices = availableAgents
+    const orderedModelChoices = availableAgents
         .filter(flavor => effectiveFilter === 'all' || flavor === effectiveFilter)
         .flatMap(flavor => {
-            const choices = modelChoices.filter(choice => choice.agent === flavor && (effectiveFilter !== 'all' || !modelPreferences.preferences.some(row => row.agent === flavor && row.modelId === choice.value && row.showInAll === false)))
+            const choices = modelChoices.filter(choice => choice.agent === flavor)
             const pinned = modelPreferences.preferences
                 .filter(preference => preference.agent === flavor && preference.pinned)
                 .map(preference => choices.find(choice => choice.value === preference.modelId))
@@ -1801,6 +1797,12 @@ export function NewSession(props: {
             const pinnedIds = new Set(pinned.map(choice => choice.value))
             return [...pinned, ...choices.filter(choice => !pinnedIds.has(choice.value))]
         })
+    const visibleModelChoices = manageAllModels
+        ? orderedModelChoices.filter(choice => !modelPreferences.preferences.some(row => row.agent === choice.agent && row.modelId === choice.value && row.showInAll === false))
+        : orderedModelChoices
+    const managedAgents = manageAllModels ? availableAgents.filter(flavor => flavor !== 'dsh') : [agent]
+    const canManageModels = Boolean(machineId) && !agentAvailability.isLoading && !agentAvailability.error && !modelPreferences.loading
+        && (manageAllModels ? managedAgents.length > 0 : effectiveFilter === agent && agent !== 'dsh' && showPiLaunchConfig)
 
     useEffect(() => {
         if (!initialChoicePending.current || modelPreferences.loading || agentAvailability.isLoading || agentAvailability.error) return
@@ -2604,15 +2606,32 @@ export function NewSession(props: {
             />
 
             </> : null}
-            {!props.editor && modelManagerOpen && effectiveFilter !== 'all' && effectiveFilter === agent && showPiLaunchConfig ? <ModelManager
-                agent={agent}
-                options={agent === 'opencode' ? manageModelOptions.map(labelManagedOpencodeModel) : manageModelOptions}
-                shown={visibleModelChoices.filter(choice => choice.agent === agent).map(choice => agent === 'opencode' ? labelManagedOpencodeModel(choice) : choice)}
-                getSpeedOptions={agent === 'codex' ? id => getCodexSpeedOptions(id === 'auto' ? null : id, codexModelsState.models) : agent === 'cursor' ? id => getCursorModelSpeedOptions(id, [...cursorModelsState.availableModels, ...cursorModelsState.cliModelSkus]) ? STANDARD_FAST_SPEEDS : [] : undefined}
-                getEffortOptions={agent === 'codex' ? id => getCodexModelReasoningEfforts(codexModelsState.models, id) ?? ['low', 'medium', 'high', 'xhigh'] : agent === 'opencode' ? id => opencodeVariantsState.variants?.[id] ?? [] : agent === 'agy' ? id => agyGroups.find(group => group.value === id)?.variants.map(item => item.effort) ?? [] : undefined}
+            {!props.editor && modelManagerOpen && canManageModels ? <ModelManager
+                key={effectiveFilter}
+                groups={managedAgents.map(flavor => ({
+                    agent: flavor,
+                    shown: orderedModelChoices.filter(choice => choice.agent === flavor)
+                        .map(choice => flavor === 'opencode' ? labelManagedOpencodeModel(choice) : choice)
+                }))}
+                catalog={manageAllModels ? undefined : {
+                    agent,
+                    options: agent === 'opencode' ? manageModelOptions.map(labelManagedOpencodeModel) : manageModelOptions
+                }}
+                getSpeedOptions={(flavor, id) => {
+                    if (flavor === 'codex') return getCodexSpeedOptions(id === 'auto' ? null : id, codexModelsState.models)
+                    if (flavor === 'cursor' && getCursorModelSpeedOptions(id, [...cursorModelsState.availableModels, ...cursorModelsState.cliModelSkus])) return STANDARD_FAST_SPEEDS
+                    return []
+                }}
+                getEffortOptions={(flavor, id) => {
+                    if (flavor === 'codex') return getCodexModelReasoningEfforts(codexModelsState.models, id) ?? ['low', 'medium', 'high', 'xhigh']
+                    if (flavor === 'opencode') return opencodeVariantsState.variants?.[id] ?? []
+                    if (flavor === 'agy') return agyGroups.find(group => group.value === id)?.variants.map(item => item.effort) ?? []
+                    return undefined
+                }}
                 preferences={modelPreferences.preferences} error={modelPreferences.error} onSave={async preference => {
                     await modelPreferences.save(preference)
-                    if (preference.agent === agent && preference.modelId === displayedModel && preference.speed) {
+                    if (preference.agent !== agent) return
+                    if (preference.modelId === displayedModel && preference.speed) {
                         if (agent === 'codex') setServiceTier(preference.speed)
                         if (agent === 'cursor' && cursorSpeedOptions && (preference.speed === 'standard' || preference.speed === 'fast')) setModel(preference.speed === 'standard' ? cursorSpeedOptions.standard : cursorSpeedOptions.fast)
                     }
@@ -2622,8 +2641,8 @@ export function NewSession(props: {
                         if (variant) { agyModelPickedByUserRef.current = true; setAgySelectedModel(variant.id) }
                     }
                 }} onReorder={modelPreferences.reorder}
-                onRemove={id => {
-                    if (id === displayedModel) {
+                onRemove={(flavor, id) => {
+                    if (flavor === agent && id === displayedModel) {
                         const fallback = visibleModelChoices.find(choice => choice.agent === agent && choice.value !== id)
                         if (fallback) applyModelChoice(fallback)
                     }
@@ -2651,9 +2670,9 @@ export function NewSession(props: {
                 onManageProjects={() => { setModelManagerOpen(false); setProjectManagerOpen(open => !open) }}
                 manageProjectsOpen={projectManagerOpen}
                 onAddChat={props.onAddChat && !selectedCodexImportSession && !selectedPiImportSession && !selectedCursorImportSession ? handleAddChat : undefined}
-                onManageModels={modelManagerOpen || (effectiveFilter !== 'all' && effectiveFilter === agent && agent !== 'dsh' && showPiLaunchConfig) ? () => { setProjectManagerOpen(false); setModelManagerOpen(open => !open) } : undefined}
+                onManageModels={modelManagerOpen || canManageModels ? () => { setProjectManagerOpen(false); setModelManagerOpen(open => !open) } : undefined}
                 manageModelsOpen={modelManagerOpen}
-                showManageModelsOnMobile={agent === 'agy'}
+                showManageModelsOnMobile={manageAllModels || agent === 'agy'}
             /> : null}
             <CodexSessionSyncDialog
                 isOpen={isCodexImportDialogOpen}

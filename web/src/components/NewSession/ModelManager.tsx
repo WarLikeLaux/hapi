@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { getFlavorLabel } from '@hapi/protocol'
 import type { ModelPreference } from '@/api/client'
 import { useTranslation } from '@/lib/use-translation'
 import { CODEX_SPEED_LABELS } from '@/components/AssistantChat/codexFastMode'
@@ -84,64 +85,77 @@ function ModelRow(props: {
 }
 
 export function ModelManager(props: {
-    agent: AgentType
-    options: ModelOption[]
-    shown: ModelOption[]
+    groups: { agent: AgentType; shown: ModelOption[] }[]
+    catalog?: { agent: AgentType; options: ModelOption[] }
     preferences: ModelPreference[]
-    getEffortOptions?: (id: string) => string[]
-    getSpeedOptions?: (id: string) => readonly NewSessionServiceTier[]
+    getEffortOptions: (agent: AgentType, id: string) => string[] | undefined
+    getSpeedOptions: (agent: AgentType, id: string) => readonly NewSessionServiceTier[]
     error: string | null
     onSave: (preference: ModelPreference) => Promise<void>
     onReorder: (agent: AgentType, ids: string[]) => Promise<void>
-    onRemove: (id: string) => void
+    onRemove: (agent: AgentType, id: string) => void
 }) {
     const { t } = useTranslation()
     const [search, setSearch] = useState('')
     const [newId, setNewId] = useState('')
     const [selectedId, setSelectedId] = useState('')
-    const shownIds = props.shown.map(option => option.value)
-    const options = [...props.shown, ...props.options].filter((option, index, all) =>
-        all.findIndex(candidate => candidate.value === option.value) === index)
-    const visible = options.filter(option => `${option.label} ${option.value}`.toLowerCase().includes(search.toLowerCase()))
-    const available = options.filter(option => !shownIds.includes(option.value))
+    const catalog = props.catalog
+    const matchingGroups = props.groups.map(({ agent, shown }) => {
+        const shownIds = shown.map(option => option.value)
+        const options = agent === catalog?.agent
+            ? [...shown, ...catalog.options].filter((option, index, all) =>
+                all.findIndex(candidate => candidate.value === option.value) === index)
+            : shown
+        const visible = options.filter(option => `${option.label} ${option.value}`.toLowerCase().includes(search.toLowerCase()))
+        return { agent, shownIds, options, visible }
+    })
+    const catalogGroup = matchingGroups.find(group => group.agent === catalog?.agent)
+    const available = catalogGroup?.options.filter(option => !catalogGroup.shownIds.includes(option.value)) ?? []
     const candidateId = selectedId === '__custom__' ? newId.trim() : selectedId
-    const move = (id: string, direction: -1 | 1) => {
+    const move = (agent: AgentType, shownIds: string[], id: string, direction: -1 | 1) => {
         const index = shownIds.indexOf(id)
         const target = index + direction
         if (index < 0 || target < 0 || target >= shownIds.length) return
         const next = [...shownIds]
         ;[next[index], next[target]] = [next[target], next[index]]
-        void props.onReorder(props.agent, next)
+        void props.onReorder(agent, next)
     }
     return <div className="mx-3 mt-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-subtle-bg)] p-2">
-        <p className="mb-2 px-1 text-xs text-[var(--app-hint)]">{t('newSession.models.hint')}</p>
-        <div className="mb-2 flex gap-2">
-            <select aria-label={t('newSession.models.choose')} value={selectedId} onChange={event => setSelectedId(event.target.value)}
-                className="min-w-0 flex-1 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 py-2 text-sm text-[var(--app-fg)]">
-                <option value="">{t('newSession.models.choose')}</option>
-                {available.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                <option value="__custom__">{t('newSession.models.custom')}</option>
-            </select>
-            <button type="button" disabled={!candidateId} className="rounded-lg border border-[var(--app-border)] px-3 text-xs disabled:opacity-40" onClick={() => {
-                const id = candidateId
-                if (!id) return
-                const previous = props.preferences.find(row => row.agent === props.agent && row.modelId === id)
-                void props.onSave({ agent: props.agent, modelId: id, pinned: true, hidden: false, alias: previous?.alias ?? null, reasoningEffort: previous?.reasoningEffort ?? null, speed: previous?.speed ?? null, showInAll: previous?.showInAll ?? true })
-                setNewId('')
-                setSelectedId('')
-            }}>{t('newSession.models.add')}</button>
-        </div>
-        {selectedId === '__custom__' ? <input aria-label={t('newSession.models.newId')} placeholder={t('newSession.models.newId')} value={newId} maxLength={256} onChange={event => setNewId(event.target.value)}
-            className="mb-2 w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 py-2 text-sm text-[var(--app-fg)]" /> : null}
+        {catalog ? <>
+            <p className="mb-2 px-1 text-xs text-[var(--app-hint)]">{t('newSession.models.hint')}</p>
+            <div className="mb-2 flex gap-2">
+                <select aria-label={t('newSession.models.choose')} value={selectedId} onChange={event => setSelectedId(event.target.value)}
+                    className="min-w-0 flex-1 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 py-2 text-sm text-[var(--app-fg)]">
+                    <option value="">{t('newSession.models.choose')}</option>
+                    {available.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                    <option value="__custom__">{t('newSession.models.custom')}</option>
+                </select>
+                <button type="button" disabled={!candidateId} className="rounded-lg border border-[var(--app-border)] px-3 text-xs disabled:opacity-40" onClick={() => {
+                    if (!candidateId) return
+                    const previous = props.preferences.find(row => row.agent === catalog.agent && row.modelId === candidateId)
+                    void props.onSave({ agent: catalog.agent, modelId: candidateId, pinned: true, hidden: false, alias: previous?.alias ?? null, reasoningEffort: previous?.reasoningEffort ?? null, speed: previous?.speed ?? null, showInAll: previous?.showInAll ?? true })
+                    setNewId('')
+                    setSelectedId('')
+                }}>{t('newSession.models.add')}</button>
+            </div>
+            {selectedId === '__custom__' ? <input aria-label={t('newSession.models.newId')} placeholder={t('newSession.models.newId')} value={newId} maxLength={256} onChange={event => setNewId(event.target.value)}
+                className="mb-2 w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 py-2 text-sm text-[var(--app-fg)]" /> : null}
+        </> : null}
         <input aria-label={t('newSession.models.search')} placeholder={t('newSession.models.search')} value={search} onChange={event => setSearch(event.target.value)}
             className="mb-2 w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 py-2 text-sm text-[var(--app-fg)]" />
-        <div className="max-h-64 overflow-y-auto rounded-lg bg-[var(--app-bg)]">
-            {visible.map(option => <ModelRow key={`${props.agent}:${option.value}`} agent={props.agent} option={option}
-                preference={props.preferences.find(row => row.agent === props.agent && row.modelId === option.value)}
-                effortOptions={props.getEffortOptions?.(option.value)} speedOptions={props.getSpeedOptions?.(option.value) ?? []}
-                shown={shownIds.includes(option.value)} index={shownIds.indexOf(option.value)} count={shownIds.length}
-                onSave={props.onSave} onRemove={props.onRemove} onMove={move} />)}
-            {visible.length === 0 ? <p className="px-3 py-2 text-xs text-[var(--app-hint)]">{t('newSession.models.noResults')}</p> : null}
+        <div className={`overflow-y-auto rounded-lg bg-[var(--app-bg)] ${catalog ? 'max-h-64' : 'max-h-[55dvh]'}`}>
+            {matchingGroups.filter(group => group.visible.length > 0).map(({ agent, shownIds, visible }) => (
+                <section key={agent} aria-label={catalog ? undefined : getFlavorLabel(agent)}>
+                    {!catalog ? <h3 className="border-b border-[var(--app-divider)] px-3 py-2 text-xs font-medium text-[var(--app-hint)]">{getFlavorLabel(agent)}</h3> : null}
+                    {visible.map(option => <ModelRow key={option.value} agent={agent} option={option}
+                        preference={props.preferences.find(row => row.agent === agent && row.modelId === option.value)}
+                        effortOptions={props.getEffortOptions(agent, option.value)} speedOptions={props.getSpeedOptions(agent, option.value)}
+                        shown={shownIds.includes(option.value)} index={shownIds.indexOf(option.value)} count={shownIds.length}
+                        onSave={props.onSave} onRemove={id => props.onRemove(agent, id)}
+                        onMove={(id, direction) => move(agent, shownIds, id, direction)} />)}
+                </section>
+            ))}
+            {!matchingGroups.some(group => group.visible.length > 0) ? <p className="px-3 py-2 text-xs text-[var(--app-hint)]">{t('newSession.models.noResults')}</p> : null}
         </div>
         {props.error ? <p role="alert" className="pt-2 text-xs text-red-600">{t(props.error)}</p> : null}
     </div>

@@ -1432,6 +1432,37 @@ describe('NewSession launch preferences', () => {
         expect(screen.getByTestId('create')).toBeInTheDocument()
     })
 
+    it('edits configured models across All agents and exposes additions only for a specific agent', async () => {
+        mocks.agyModels = ['low', 'high'].map(effort => ({
+            modelId: `gemini-4-argon-${effort}`, name: `Gemini 4 Argon (${effort})`
+        }))
+        mocks.modelPreferences = [{
+            agent: 'agy', modelId: 'gemini-4-argon', pinned: true, alias: 'Argon work', showInAll: false
+        }]
+        render(<NewSession api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Manage models' }))
+        expect(screen.getByRole('radio', { name: 'newSession.allAgents' })).toBeChecked()
+        expect(screen.getByRole('region', { name: 'Codex' })).toBeVisible()
+        const agyModels = within(screen.getByRole('region', { name: 'Antigravity' }))
+        expect(agyModels.getByRole('textbox', { name: 'Alias for Argon work' })).toHaveValue('Argon work')
+        expect(agyModels.getByRole('checkbox', { name: 'Show Argon work in All agents' })).not.toBeChecked()
+        expect(screen.queryByRole('combobox', { name: 'Choose a model' })).not.toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: /^Add(?: |$)/ })).not.toBeInTheDocument()
+        expect(screen.queryByRole('combobox', { name: 'Effort for GPT-5.6 Sol' })).not.toBeInTheDocument()
+
+        fireEvent.change(agyModels.getByRole('combobox', { name: 'Effort for Argon work' }), { target: { value: 'low' } })
+        await waitFor(() => expect(mocks.saveModelPreference).toHaveBeenLastCalledWith(expect.objectContaining({
+            agent: 'agy', modelId: 'gemini-4-argon', reasoningEffort: 'low', alias: 'Argon work', showInAll: false
+        })))
+
+        fireEvent.click(screen.getByRole('radio', { name: 'Codex' }))
+        expect(screen.getByRole('combobox', { name: 'Choose a model' })).toBeVisible()
+        fireEvent.click(screen.getByRole('radio', { name: 'newSession.allAgents' }))
+        expect(screen.getByRole('region', { name: 'Antigravity' })).toBeVisible()
+        expect(screen.queryByRole('combobox', { name: 'Choose a model' })).not.toBeInTheDocument()
+    })
+
     it('opens Codex on GPT-6.1 Terra with Fast and orders the three requested badges', async () => {
         render(
             <NewSession
@@ -1507,7 +1538,6 @@ describe('NewSession launch preferences', () => {
     it('pins a discovered Codex model and applies its saved alias without changing the launch id', async () => {
         render(<NewSession api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
         await act(async () => {})
-        expect(screen.queryByRole('button', { name: 'Manage models' })).toBeNull()
         fireEvent.click(screen.getByRole('radio', { name: 'Codex' }))
         fireEvent.click(screen.getByRole('button', { name: 'Manage models' }))
         const alias = screen.getByRole('textbox', { name: 'Alias for GPT-5.6 Sol' })
