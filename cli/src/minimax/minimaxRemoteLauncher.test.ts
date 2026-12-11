@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AcpSdkBackend } from '@/agent/backends/acp';
-import type { AgentMessage, McpServerStdio, PromptContent } from '@/agent/types';
+import type { McpServerStdio } from '@/agent/types';
 import { ACP_INDETERMINATE_SYMBOL } from '@/agent/backends/acp/AcpStdioTransport';
 import type { ApiSessionClient } from '@/api/apiSession';
 import { MessageQueue2 } from '@/utils/MessageQueue2';
 import { RPC_METHODS } from '@hapi/protocol/rpcMethods';
+import type { AgentState } from '@hapi/protocol/types';
 import { MinimaxSession } from './session';
 import type { MinimaxMode } from './types';
 
@@ -31,6 +32,7 @@ function deferred<T = void>() {
 }
 
 function makeBackend() {
+    const runPrompt = vi.fn(async () => {});
     return {
         initialize: vi.fn(async () => {}),
         newSession: vi.fn(async () => 'native-session'),
@@ -40,7 +42,17 @@ function makeBackend() {
         onStderrError: vi.fn(),
         setSessionInfoUpdateListener: vi.fn(),
         waitForResponseComplete: vi.fn(async () => {}),
-        prompt: vi.fn(async (_sessionId: string, _content: PromptContent[], _onMessage: (message: AgentMessage) => void) => {}),
+        runPrompt,
+        prompt: vi.fn(async (...[, , , options]: Parameters<AcpSdkBackend['prompt']>) => {
+            if (options?.shouldSend?.() === false) return false;
+            options?.timing?.onSent?.();
+            try {
+                await runPrompt();
+                return true;
+            } finally {
+                options?.timing?.onAnswered?.();
+            }
+        }),
         cancelPrompt: vi.fn(async (_sessionId: string) => {}),
         refreshSessionInfo: vi.fn(async () => {}),
         sendExtensionRequest: vi.fn(async (_method: string, _params: Record<string, unknown>, _options?: { timeoutMs?: number }) => ({ mode: 'steered', turnId: 'native-turn' })),
@@ -51,10 +63,12 @@ function makeBackend() {
 function startSession(backend = makeBackend()) {
     harness.createBackend.mockReturnValue(backend as unknown as AcpSdkBackend);
     const handlers = new Map<string, (payload?: unknown) => Promise<unknown>>();
+    let agentState: AgentState = {};
     const client = {
         rpcHandlerManager: { registerHandler: (method: string, handler: (payload?: unknown) => Promise<unknown>) => handlers.set(method, handler) },
         getMetadata: vi.fn(() => null), setHapiTitleToolAvailable: vi.fn(), updateMetadata: vi.fn(), keepAlive: vi.fn(),
         sendSessionEvent: vi.fn(), sendAgentMessage: vi.fn(),
+        updateAgentState: (update: (state: AgentState) => AgentState) => { agentState = update(agentState); },
         emitMessagesConsumed: vi.fn(), emitSteerIndeterminate: vi.fn(),
         setSteerDeliveryState: vi.fn(async () => true)
     };
@@ -66,7 +80,7 @@ function startSession(backend = makeBackend()) {
     });
     session.stopKeepAlive();
     const run = minimaxRemoteLauncher(session, {});
-    return { session, queue, handlers, client, run, backend };
+    return { session, queue, handlers, client, run, backend, getAgentState: () => agentState };
 }
 
 const mode: MinimaxMode = { permissionMode: 'default' };
@@ -82,13 +96,20 @@ describe('MiniMax remote turn controls', () => {
 
     it('delivers native steer once and acknowledges only native acceptance, even when the foreground prompt settles first', async () => {
         const foreground = deferred();
+        const readyForPrompt = deferred();
         const acceptance = deferred<{ mode: string; turnId: string }>();
         const backend = makeBackend();
-        backend.prompt.mockImplementationOnce(() => foreground.promise);
+        backend.waitForResponseComplete.mockImplementationOnce(() => readyForPrompt.promise);
+        backend.runPrompt.mockImplementationOnce(() => foreground.promise);
         backend.sendExtensionRequest.mockImplementationOnce(() => acceptance.promise);
         const h = startSession(backend);
         h.queue.push('first', mode, 'first');
+        await vi.waitFor(() => expect(backend.waitForResponseComplete).toHaveBeenCalledTimes(1));
+        expect(h.session.thinking).toBe(true);
+        expect(h.getAgentState().steeringActive).toBeUndefined();
+        readyForPrompt.resolve();
         await vi.waitFor(() => expect(backend.prompt).toHaveBeenCalledTimes(1));
+        expect(h.getAgentState().steeringActive).toBe(true);
         h.queue.push('steer text', mode, 'steer');
         h.queue.push('later', mode, 'later');
         const handler = h.handlers.get(RPC_METHODS.SteerQueuedMessage);
@@ -103,6 +124,7 @@ describe('MiniMax remote turn controls', () => {
         foreground.resolve();
         await new Promise<void>((resolve) => setImmediate(resolve));
         expect(backend.prompt).toHaveBeenCalledTimes(1);
+        expect(h.getAgentState().steeringActive).toBe(false);
         expect(await handler!({ localId: 'later' })).toMatchObject({ steered: false });
         acceptance.resolve({ mode: 'steered', turnId: 'native-turn' });
         expect(await steering).toEqual({ steered: true });
@@ -117,7 +139,7 @@ describe('MiniMax remote turn controls', () => {
     it.each([false, true])('keeps a rejected steer in FIFO, but holds an ambiguous delivery outside automatic replay (ambiguous=%s)', async (ambiguous) => {
         const foreground = deferred();
         const backend = makeBackend();
-        backend.prompt.mockImplementationOnce(() => foreground.promise);
+        backend.runPrompt.mockImplementationOnce(() => foreground.promise);
         const error = new Error(ambiguous ? 'Transport lost' : 'No active turn');
         if (ambiguous) Object.defineProperty(error, ACP_INDETERMINATE_SYMBOL, { value: true });
         backend.sendExtensionRequest.mockRejectedValueOnce(error);
@@ -141,7 +163,7 @@ describe('MiniMax remote turn controls', () => {
         const foreground = deferred();
         const permissions = deferred();
         const backend = makeBackend();
-        backend.prompt.mockImplementationOnce(() => foreground.promise)
+        backend.runPrompt.mockImplementationOnce(() => foreground.promise)
             .mockRejectedValueOnce(new Error('Session already has an active Turn'));
         harness.cancelPermissions.mockImplementation(async (reason) => { if (reason === 'User aborted') await permissions.promise; });
         const h = startSession(backend);
@@ -178,7 +200,7 @@ describe('MiniMax remote turn controls', () => {
     it('Stop cancels an active-turn retry instead of replaying the stopped message', async () => {
         vi.useFakeTimers();
         const backend = makeBackend();
-        backend.prompt.mockRejectedValueOnce(new Error('Session already has an active Turn'));
+        backend.runPrompt.mockRejectedValueOnce(new Error('Session already has an active Turn'));
         const h = startSession(backend);
         h.queue.push('stop this', mode, 'old');
         await vi.waitFor(() => expect(backend.prompt).toHaveBeenCalledTimes(1));
@@ -197,7 +219,7 @@ describe('MiniMax remote turn controls', () => {
         vi.useFakeTimers();
         const foreground = deferred();
         const backend = makeBackend();
-        backend.prompt.mockImplementationOnce(() => foreground.promise);
+        backend.runPrompt.mockImplementationOnce(() => foreground.promise);
         backend.disconnect.mockImplementation(async () => { foreground.reject(new Error('Transport closed')); });
         const recovered = makeBackend();
         if (loadFails) recovered.loadSession.mockRejectedValue(new Error('Cannot load history'));
@@ -230,7 +252,7 @@ describe('MiniMax remote turn controls', () => {
         const foreground = deferred();
         const persistence = deferred<boolean>();
         const backend = makeBackend();
-        backend.prompt.mockImplementationOnce(() => foreground.promise);
+        backend.runPrompt.mockImplementationOnce(() => foreground.promise);
         const h = startSession(backend);
         h.queue.push('first', mode, 'first');
         await vi.waitFor(() => expect(backend.prompt).toHaveBeenCalledTimes(1));

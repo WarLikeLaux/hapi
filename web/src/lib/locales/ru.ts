@@ -859,11 +859,12 @@ export default {
   'composer.scheduleSpecificHint': 'Максимум 7 дней. Требуется работающий хаб; CLI наверстает отправку при следующем подключении после этого времени.',
   'composer.scheduleErrorPast': 'Время отправки должно быть в будущем.',
   'composer.scheduleErrorTooFar': 'Максимальное время отправки — 7 дней.',
+  'queuedMessages.title': 'Сообщения в очереди',
   'queuedMessages.scheduledFor': 'Запланировано на {time}',
   'queuedMessages.editAlreadyInvoked': 'Сообщение уже отправлено — его нельзя отредактировать',
   'queuedMessages.editBusyNotRestored': 'Доставка всё ещё не завершена — черновик не восстановлен (может ещё быть в пути)',
   'queuedMessages.editCurrentDraftKept': 'Отложенное сообщение отменено — текущий черновик и расписание сохранены.',
-  'queuedMessages.steer': 'Доставить в текущий ход сейчас',
+  'queuedMessages.steer': 'Отправить в текущий ход',
   'queuedMessages.steerFailed': 'Не удалось направить — сообщение остаётся в очереди',
   'queuedMessages.steerRequesting': 'Запрос доставки…',
   'queuedMessages.deliveryPending': 'Ожидание подтверждения от агента',
@@ -877,7 +878,7 @@ export default {
   'queuedMessages.retryFailed': 'Повтор не удался',
   'queuedMessages.retryMissing': 'Сообщение больше недоступно',
   'queuedMessages.retryUnavailable': 'Агент всё ещё обрабатывает эту доставку',
-  'queuedMessages.steeredBadge': '↳ Направлено',
+  'queuedMessages.steeredBadge': '↳ Отправлено в текущий ход',
   'queuedMessages.steeredBadgeTitle': 'Направлено в активный ход',
 
   // Блокнот (рабочее пространство сессии)
@@ -1519,7 +1520,6 @@ export default {
   'install.ios.step3.after': 'в правом верхнем углу',
 
   // Queued messages bar
-  'queuedMessages.title': 'Сообщения в очереди',
   'queuedMessages.status': 'В очереди',
   'queuedMessages.editLabel': 'Изменить сообщение в очереди',
   'queuedMessages.cancelLabel': 'Отменить сообщение в очереди',

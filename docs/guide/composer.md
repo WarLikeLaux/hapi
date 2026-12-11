@@ -20,13 +20,13 @@ Each queued row has:
 
 - **Edit** — cancels the queued message and puts its text (and schedule, if any) back in the composer.
 - **Cancel** — removes it.
-- **Steer** — shown only when the agent supports it (see below).
+- **Send into current turn** — shown only when the agent supports it (see below).
 
-To push a queued message into the running turn, press its **Steer** button.
+To steer a queued message, press **Send into current turn** on its row.
 
 ### Steer
 
-**Steer** delivers a queued message into the turn that is already running, instead of waiting for it to finish. The agent picks it up at its next safe point. A delivered message is marked **↳ Steered** in the conversation.
+**Steer** delivers a queued message into the turn that is already running. The agent picks it up at its next safe point. The live chat marks the confirmed message **↳ Sent into current turn**.
 
 | Agent | Steer support |
 |-------|---------------|
@@ -35,6 +35,7 @@ To push a queued message into the running turn, press its **Steer** button.
 | OpenCode | Yes |
 | Cursor | Yes for ACP sessions. Older stream-json Cursor sessions cannot steer. |
 | Antigravity | Yes when running over `agy acp`. The steer is folded in after any running tool call finishes. |
+| MiniMax Code | Yes |
 | Pi | Yes |
 | Gemini, Kimi, Copilot, Grok Build, DeepSeek Harness | No — messages always queue |
 

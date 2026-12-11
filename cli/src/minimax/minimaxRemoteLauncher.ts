@@ -110,7 +110,7 @@ class MinimaxRemoteLauncher extends RemoteLauncherBase {
             const turn: MinimaxTurn = {
                 signal: this.abortController.signal,
                 modeHash: batch.hash,
-                acceptingSteers: true,
+                acceptingSteers: false,
                 completed: new Promise<void>((resolve) => { finishTurn = resolve; }),
                 steers: new Set()
             };
@@ -141,7 +141,6 @@ class MinimaxRemoteLauncher extends RemoteLauncherBase {
                     messageBuffer.addMessage(`MiniMax prompt failed: ${errorMessage}`, 'status');
                 }
             } finally {
-                turn.acceptingSteers = false;
                 await Promise.allSettled([...turn.steers]);
                 if (this.activeTurn === turn) this.activeTurn = null;
                 finishTurn();
@@ -341,7 +340,15 @@ class MinimaxRemoteLauncher extends RemoteLauncherBase {
         let delayMs = 200;
         while (!turn.signal.aborted && !this.shouldExit) {
             try {
-                await backend.prompt(acpSessionId, promptContent, (message: AgentMessage) => this.handleAgentMessage(message));
+                await backend.prompt(acpSessionId, promptContent, (message: AgentMessage) => this.handleAgentMessage(message), {
+                    shouldSend: () => !turn.signal.aborted && !this.shouldExit,
+                    timing: {
+                        onSent: () => {
+                            if (!turn.signal.aborted && !this.shouldExit) this.setSteeringActive(turn, true);
+                        },
+                        onAnswered: () => this.setSteeringActive(turn, false),
+                    },
+                });
                 return;
             } catch (error) {
                 if (turn.signal.aborted || this.shouldExit) return;
@@ -360,6 +367,12 @@ class MinimaxRemoteLauncher extends RemoteLauncherBase {
                 delayMs = Math.min(delayMs * 2, 2000);
             }
         }
+    }
+
+    private setSteeringActive(turn: MinimaxTurn, active: boolean): void {
+        if (turn.acceptingSteers === active) return;
+        turn.acceptingSteers = active;
+        this.session.client.updateAgentState((state) => ({ ...state, steeringActive: active }));
     }
 
     /**
@@ -488,6 +501,7 @@ class MinimaxRemoteLauncher extends RemoteLauncherBase {
         const turn = this.activeTurn;
         const backend = this.backend;
         this.abortController.abort();
+        if (turn) this.setSteeringActive(turn, false);
         this.abortController = new AbortController();
         this.minimaxAbortInFlight = this.stopTurn(backend, turn).finally(() => { this.minimaxAbortInFlight = null; });
         return this.minimaxAbortInFlight;

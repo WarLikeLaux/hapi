@@ -916,7 +916,8 @@ export default {
   'queuedMessages.retryFailed': '再試行に失敗しました',
   'queuedMessages.retryMissing': 'メッセージはすでに存在しません',
   'queuedMessages.retryUnavailable': 'エージェントがこの配信をまだ処理中です',
-  'queuedMessages.steeredBadge': '↳ ステア済み',
+  'queuedMessages.title': 'キュー内のメッセージ',
+  'queuedMessages.steeredBadge': '↳ 現在のターンに送信済み',
   'queuedMessages.steeredBadgeTitle': '実行中のターンにステアしました',
 
   // スクラッチリスト（セッションごとのワークベンチ、issue #11）
