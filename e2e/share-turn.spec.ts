@@ -1,9 +1,18 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Locator } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 
 function pngSize(bytes: Buffer): { width: number; height: number } {
     expect(bytes.subarray(1, 4).toString()).toBe('PNG')
     return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) }
+}
+
+// The dialog now defaults to answer-only mode; tests that exercise the full
+// turn (user prompt, attachments, original title) turn the switch off first.
+async function showFullTurn(dialog: Locator): Promise<void> {
+    const onlyAgentResponse = dialog.getByRole('switch', { name: 'Only agent response' })
+    await expect(onlyAgentResponse).toHaveAttribute('aria-checked', 'true')
+    await onlyAgentResponse.click()
+    await expect(onlyAgentResponse).toHaveAttribute('aria-checked', 'false')
 }
 
 for (const { kind, title, viewportWidth, sourceWidth } of [
@@ -98,6 +107,7 @@ for (const viewport of [
         await page.getByTestId('source-turn').screenshot({ path: testInfo.outputPath(`source-${viewport.name}.png`) })
         await page.getByRole('button', { name: 'Open share preview' }).click()
         await expect(page.getByRole('dialog')).toBeVisible()
+        await showFullTurn(page.getByRole('dialog'))
         await expect(page.getByRole('dialog').locator('.katex')).toHaveCount(4)
         await expect(page.getByRole('dialog').getByText('Excluded tool output')).toHaveCount(0)
         await expect(page.getByRole('dialog').locator('.happy-message-actions')).toHaveCount(0)
@@ -146,11 +156,28 @@ for (const viewport of [
     })
 }
 
-test('exports a text-only user fallback by default and removes it in answer-only mode', async ({ page }, testInfo) => {
+test('hides a text-only user fallback by default in answer-only mode and shows it in the full turn', async ({ page }, testInfo) => {
     await page.goto('/e2e-fixtures/share-turn-fixture.html?fallback=user')
     await page.getByRole('button', { name: 'Open share preview' }).click()
 
     const dialog = page.getByRole('dialog')
+    const onlyAgentResponse = dialog.getByRole('switch', { name: 'Only agent response' })
+    await expect(onlyAgentResponse).toHaveAttribute('aria-checked', 'true')
+    await expect(dialog.getByText(/这个失败不用说吧/)).toHaveCount(0)
+    await expect(dialog.getByText('Complex response fixture')).toBeVisible()
+
+    const answerDownloadPromise = page.waitForEvent('download')
+    await dialog.getByRole('button', { name: /^(Download|下载)$/ }).click()
+    const answerDownload = await answerDownloadPromise
+    const answerPath = testInfo.outputPath('answer-only-export.png')
+    await answerDownload.saveAs(answerPath)
+    const answerSize = pngSize(await readFile(answerPath))
+    expect(answerDownload.suggestedFilename()).toMatch(/^HAPI-Agent response-\d{14}\.png$/)
+    expect(answerSize.width).toBe(1920)
+    expect(answerSize.height).toBeGreaterThan(1_000)
+
+    await onlyAgentResponse.click()
+    await expect(onlyAgentResponse).toHaveAttribute('aria-checked', 'false')
     await expect(dialog.getByText(/这个失败不用说吧/)).toBeVisible()
     await expect(dialog.getByText('Complex response fixture')).toBeVisible()
     await dialog.screenshot({ path: testInfo.outputPath('fallback-preview.png') })
@@ -163,23 +190,15 @@ test('exports a text-only user fallback by default and removes it in answer-only
 
     const bytes = await readFile(path)
     const size = pngSize(bytes)
+    expect(download.suggestedFilename()).toMatch(/^HAPI-Complex HAPI turn-\d{14}\.png$/)
     expect(bytes.byteLength).toBeGreaterThan(80_000)
-    expect(size.width).toBe(1920)
-    expect(size.height).toBeGreaterThan(1_000)
+    expect(size.width).toBe(answerSize.width)
+    expect(size.height).toBeGreaterThan(answerSize.height)
 
-    await dialog.getByRole('checkbox', { name: 'Only agent response' }).check()
+    await onlyAgentResponse.click()
+    await expect(onlyAgentResponse).toHaveAttribute('aria-checked', 'true')
     await expect(dialog.getByText(/这个失败不用说吧/)).toHaveCount(0)
     await expect(dialog.getByText('Complex response fixture')).toBeVisible()
-
-    const answerDownloadPromise = page.waitForEvent('download')
-    await dialog.getByRole('button', { name: 'Download' }).click()
-    const answerDownload = await answerDownloadPromise
-    const answerPath = testInfo.outputPath('answer-only-export.png')
-    await answerDownload.saveAs(answerPath)
-    const answerSize = pngSize(await readFile(answerPath))
-    expect(answerDownload.suggestedFilename()).toMatch(/^HAPI-Agent response-\d{14}\.png$/)
-    expect(answerSize.width).toBe(size.width)
-    expect(answerSize.height).toBeLessThan(size.height)
 })
 
 test('keeps a stripped tool-only assistant snapshot out of the export', async ({ page }, testInfo) => {
@@ -214,6 +233,7 @@ test('keeps long inline code aligned when exporting a wrapped message', async ({
 
     await page.getByRole('button', { name: 'Open share preview' }).click()
     const dialog = page.getByRole('dialog')
+    await showFullTurn(dialog)
     const previewCode = dialog.locator('.aui-md-code').filter({ hasText: 'useClientLookup: Index 0 out of bounds' }).first()
     await expect(previewCode).toBeVisible()
     await expect(previewCode).toHaveCSS('display', 'inline')
@@ -366,6 +386,7 @@ test('keeps code and image controls interactive in preview', async ({ page }, te
     await expect(copyButton).toHaveAttribute('title', 'Copied')
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('type ExportResult')
 
+    await showFullTurn(dialog)
     const previewImage = dialog.locator('[data-image-preview-trigger] img').first()
     const previewImageBox = await previewImage.boundingBox()
     await previewImage.click()
@@ -534,6 +555,7 @@ test('allows three or more attachments to wrap instead of shrinking into one row
         grid.dataset.hapiImageCount = '3'
     })
     await page.getByRole('button', { name: 'Open share preview' }).click()
+    await showFullTurn(page.getByRole('dialog'))
 
     const mediaGrid = page.getByRole('dialog').locator('.hapi-share-media-grid')
     await expect(mediaGrid).toHaveCSS('flex-wrap', 'wrap')
@@ -559,7 +581,7 @@ test('copies the full-size PNG from the phone dialog with click activation', asy
     const dialog = page.getByRole('dialog')
     await expect(dialog.getByRole('button', { name: 'Share', exact: true })).toHaveCount(0)
     await expect(dialog.getByRole('button', { name: 'Download', exact: true })).toBeVisible()
-    await dialog.getByRole('checkbox', { name: 'Only agent response' }).check()
+    await expect(dialog.getByRole('switch', { name: 'Only agent response' })).toHaveAttribute('aria-checked', 'true')
 
     await dialog.getByRole('button', { name: 'Copy', exact: true }).click()
     await expect(dialog.getByRole('button', { name: 'Copied', exact: true })).toBeVisible()
