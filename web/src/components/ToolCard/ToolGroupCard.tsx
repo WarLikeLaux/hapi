@@ -200,6 +200,7 @@ export function ToolGroupCard(props: {
     const [now, setNow] = useState(() => Date.now())
     const hydrationRunRef = useRef(0)
     const groupTiming = getToolGroupTiming(props.block.tools, now)
+    const showHistoryHint = props.block.needsOlderHistory && ctx.hasMoreMessages && ctx.messagesResourceBudgetReached
 
     useEffect(() => {
         if (!groupTiming.running) return
@@ -217,7 +218,7 @@ export function ToolGroupCard(props: {
     }, [props.block.id, props.block.defaultOpen])
 
     useEffect(() => {
-        if (!open) {
+        if (!open || showHistoryHint) {
             hydrationRunRef.current += 1
             setIsHydratingHistory(false)
             setHistoryExhausted(false)
@@ -262,6 +263,7 @@ export function ToolGroupCard(props: {
     }, [
         open,
         props.block.needsOlderHistory,
+        showHistoryHint,
         ctx.hasMoreMessages,
         ctx.isSyncingTail,
         ctx.isLoadingMoreMessages,
@@ -384,6 +386,11 @@ export function ToolGroupCard(props: {
 
             {open ? (
                 <CardContent className="px-3 pb-3 pt-1">
+                    {showHistoryHint ? (
+                        <div className="mb-2 text-xs text-[var(--app-hint)]">
+                            {t('toolGroup.historyInConversation')}
+                        </div>
+                    ) : null}
                     <div className="flex flex-col gap-2">
                         {props.block.presentationMode === 'codex-exploration' ? (
                             <CodexExplorationRows tools={props.block.tools} onSelect={setSelectedToolId} />
@@ -413,12 +420,12 @@ export function ToolGroupCard(props: {
                         })}
                     </div>
 
-                    {isHydratingHistory ? (
+                    {isHydratingHistory && !showHistoryHint ? (
                         <div className="mt-3 text-xs text-[var(--app-hint)]">
                             {t('toolGroup.loadingOlderHistory')}
                         </div>
                     ) : null}
-                    {!isHydratingHistory && historyExhausted && props.block.needsOlderHistory ? (
+                    {!showHistoryHint && !isHydratingHistory && historyExhausted && props.block.needsOlderHistory ? (
                         <div className="mt-3 text-xs text-[var(--app-hint)]">
                             {t('toolGroup.historyUnavailable')}
                         </div>

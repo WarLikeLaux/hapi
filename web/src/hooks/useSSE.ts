@@ -26,7 +26,7 @@ import type {
 import { observeSessionDetail } from '@/lib/sessionDetailRead'
 import { queryKeys } from '@/lib/query-keys'
 import { applyAgyCatalogAnnouncement } from '@/lib/agyCatalogAnnouncement'
-import { clearMessageWindow, getMessageWindowState, ingestIncomingMessages, markMessagesConsumed, markMessagesIndeterminate, markMessagesDispatching, markMessagesRequeued, removeOptimisticMessage, updateMessageStatus } from '@/lib/message-window-store'
+import { clearMessageWindow, ingestGlobalMessage, ingestIncomingMessages, markMessagesConsumed, markMessagesIndeterminate, markMessagesDispatching, markMessagesRequeued, removeOptimisticMessage, updateMessageStatus } from '@/lib/message-window-store'
 import {
     applySessionDetailPatch,
     isNewerVersionedPatch,
@@ -810,14 +810,10 @@ export function useSSE(options: {
                 ) {
                     queueSessionListInvalidation()
                 }
-                // Keep every session's tail warm from the global stream. The session
-                // list can announce that an agent finished before the user opens that
-                // chat; caching the already-delivered answer here makes it available
-                // on the first render instead of waiting for a route-mounted REST sync.
-                // A selected session also receives the event on its scoped stream, but
-                // message ids make the second merge harmless.
+                // Cache a small first frame for unmounted chats. Opening the
+                // chat restores the full available window over REST.
                 if (event.type === 'message-received') {
-                    ingestIncomingMessages(event.sessionId, [event.message])
+                    ingestGlobalMessage(event.sessionId, event.message)
                 }
                 if (event.type === 'messages-consumed') {
                     markMessagesConsumed(event.sessionId, event.localIds, event.invokedAt, event.steered)

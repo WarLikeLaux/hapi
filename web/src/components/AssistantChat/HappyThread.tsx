@@ -579,6 +579,7 @@ export function HappyThread(props: {
     cachedTailFirstFrame?: boolean
     messagesWarning: string | null
     hasMoreMessages: boolean
+    messagesResourceBudgetReached?: boolean
     isLoadingMoreMessages: boolean
     onLoadMore: (onBeforeApply?: (historyVersion: number) => boolean) => Promise<OlderLoadOutcome>
     onCancelLoadMore: () => void
@@ -2097,6 +2098,7 @@ export function HappyThread(props: {
             isLatestCompletedBoundary: props.isLatestCompletedBoundary,
             onShareTurn: handleShareTurn,
             hasMoreMessages: props.hasMoreMessages,
+            messagesResourceBudgetReached: props.messagesResourceBudgetReached,
             isSyncingTail: props.isSyncingTail,
             isLoadingMoreMessages: props.isLoadingMoreMessages,
             onNestedScrollFollowChange: handleNestedScrollFollowChange,

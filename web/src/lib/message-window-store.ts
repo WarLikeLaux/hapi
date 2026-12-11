@@ -38,6 +38,7 @@ export type MessageWindowState = {
     sessionId: string
     messages: DecryptedMessage[]
     hasMore: boolean
+    resourceBudgetReached: boolean
     oldestSeq: number | null
     newestSeq: number | null
     epoch: number | null
@@ -77,6 +78,11 @@ const INITIAL_COVERAGE_MAX_PAGES = 256
 const OLDER_LOAD_MAX_PAGES = 256
 const AGENT_RUN_WINDOW_SIZE = 800
 const PAGE_SIZE = 200
+// A conversation unit can contain an entire test run. Keep both the raw
+// transcript and the work of projecting it bounded even when units are few.
+const TAIL_CHARACTER_BUDGET = 4 * 1024 * 1024
+const HISTORY_CHARACTER_BUDGET = 8 * 1024 * 1024
+const WINDOW_RECORD_BUDGET = 4096
 
 type MessagePosition = {
     at: number
@@ -123,6 +129,10 @@ const PERSIST_THROTTLE_MS = 200
 const PERSIST_YIELD_MS = 16
 const CACHE_UNIT_BUDGET = 4
 const CACHE_CHARACTER_BUDGET = 256 * 1024
+const INACTIVE_CHARACTER_BUDGET = 2 * 1024 * 1024
+const INACTIVE_WINDOW_LIMIT = 48
+const inactiveWindows = new Map<string, number>()
+let inactiveCharacters = 0
 const messageCharacterSizes = new WeakMap<DecryptedMessage, number>()
 // V3 cursors certify REST coverage. V2 could persist a live message past an unseen gap, so those snapshots must be fetched again rather than resumed.
 const STORAGE_KEY_PREFIX = 'hapi:message-window:v3:'
@@ -243,6 +253,7 @@ function persistState(sessionId: string, state: InternalState): void {
 }
 
 function clearPersistedState(sessionId: string): void {
+    forgetInactiveWindow(sessionId)
     cachedTails.delete(sessionId)
     dirtyCachedTails.delete(sessionId)
     pendingPersistSessionIds.delete(sessionId)
@@ -264,9 +275,11 @@ function persistPendingSession(sessionId: string): void {
         if (tail && !listeners.has(sessionId) && !state.isSyncingTail && !state.isLoadingMore) {
             // Defer cleanup so React's temporary unsubscribe in StrictMode
             // cannot replace a mounted reader's history window.
-            states.set(sessionId, restoreCachedTail(state, tail))
+            const restored = restoreCachedTail(state, tail)
+            states.set(sessionId, restored)
             if (!tailSyncControllers.get(sessionId)?.running) {
                 tailSyncControllers.delete(sessionId)
+                retainInactiveWindow(restored)
             }
         }
     } else {
@@ -321,6 +334,7 @@ function createState(sessionId: string): InternalState {
         newestPositionAt: null,
         newestPositionSeq: null,
         requiresLatestReset: false,
+        resourceBudgetReached: false,
         syncGeneration: 0,
         olderGeneration: 0
     }
@@ -390,6 +404,7 @@ function notifyImmediate(sessionId: string): void {
 }
 
 function setState(sessionId: string, next: InternalState, immediate = false): void {
+    forgetInactiveWindow(sessionId)
     const previous = states.get(sessionId)
     if (next.viewMode === 'tail' && !next.requiresLatestReset) {
         // Most live updates replace this snapshot again before it is needed.
@@ -433,27 +448,55 @@ function setState(sessionId: string, next: InternalState, immediate = false): vo
     }
 }
 
+function messageCharacterSize(message: DecryptedMessage): number {
+    const cached = messageCharacterSizes.get(message)
+    if (cached !== undefined) return cached
+    const size = JSON.stringify(message).length
+    messageCharacterSizes.set(message, size)
+    return size
+}
+
 function cachedCharacterSize(messages: DecryptedMessage[]): number {
-    let total = 0
-    for (const message of messages) {
-        let size = messageCharacterSizes.get(message)
-        if (size === undefined) {
-            size = JSON.stringify(message).length
-            messageCharacterSizes.set(message, size)
-        }
-        total += size
+    return messages.reduce((total, message) => total + messageCharacterSize(message), 0)
+}
+
+function forgetInactiveWindow(sessionId: string): void {
+    const size = inactiveWindows.get(sessionId)
+    if (size === undefined) return
+    inactiveCharacters -= size
+    inactiveWindows.delete(sessionId)
+}
+
+function retainInactiveWindow(state: InternalState): void {
+    forgetInactiveWindow(state.sessionId)
+    // These are the only copies of client-only delivery state if storage
+    // is unavailable or full. Keep them until the server can reconcile them.
+    if (state.messages.some(message => optimisticMessage(message) || message.queueDismissed)) return
+    const characters = cachedCharacterSize(state.messages)
+    inactiveWindows.set(state.sessionId, characters)
+    inactiveCharacters += characters
+    while (inactiveCharacters > INACTIVE_CHARACTER_BUDGET || inactiveWindows.size > INACTIVE_WINDOW_LIMIT) {
+        const oldest = inactiveWindows.keys().next().value
+        if (oldest === undefined) break
+        forgetInactiveWindow(oldest)
+        states.delete(oldest)
+        cachedTails.delete(oldest)
+        dirtyCachedTails.delete(oldest)
+        pendingPersistSessionIds.delete(oldest)
+        appliedRewindLocalIds.delete(oldest)
     }
-    return total
 }
 
 function compactCachedTail(previous: InternalState): InternalState {
-    let { kept, oldest: oldestKept } = trimToUnitBudget(previous.messages, CACHE_UNIT_BUDGET, 'append')
+    let { kept, oldest: oldestKept } = trimToUnitBudget(
+        dropSupersededReasoningSnapshots(previous.messages), CACHE_UNIT_BUDGET, 'append'
+    )
     let partialCoverage = previous.requiresLatestReset
     if (cachedCharacterSize(kept) > CACHE_CHARACTER_BUDGET) {
         // The final text stays complete. Intermediate tool/stream records can
         // be restored asynchronously without delaying the cached first paint.
         const anchors = findConversationAnchorIds(kept)
-        const compacted = kept.filter(message => anchors.has(message.id) || isQueuedForInvocation(message))
+        const compacted = kept.filter(message => anchors.has(message.id) || isProtectedWindowMessage(message))
         partialCoverage ||= compacted.length !== kept.length
         kept = compacted
         for (let units = CACHE_UNIT_BUDGET - 1; units >= 2 && cachedCharacterSize(kept) > CACHE_CHARACTER_BUDGET; units--) {
@@ -470,6 +513,7 @@ function compactCachedTail(previous: InternalState): InternalState {
         hasMore: previous.hasMore || dropped,
         isSyncingTail: false,
         isLoadingMore: false,
+        resourceBudgetReached: false,
         oldestPositionAt: oldest?.at ?? null,
         oldestPositionSeq: oldest?.seq ?? null,
         newestPositionAt: partialCoverage ? null : previous.newestPositionAt,
@@ -495,7 +539,7 @@ function getCachedTail(sessionId: string): InternalState | undefined {
 
 function restoreCachedTail(previous: InternalState, tail: InternalState): InternalState {
     return buildState(previous, {
-        messages: mergeMessages(tail.messages, previous.messages.filter(isQueuedForInvocation)),
+        messages: mergeMessages(tail.messages, previous.messages.filter(isProtectedWindowMessage)),
         viewMode: 'tail',
         hasMore: tail.hasMore,
         epoch: tail.epoch,
@@ -503,6 +547,7 @@ function restoreCachedTail(previous: InternalState, tail: InternalState): Intern
         oldestPositionSeq: tail.oldestPositionSeq,
         newestPositionAt: tail.newestPositionAt,
         newestPositionSeq: tail.newestPositionSeq,
+        resourceBudgetReached: false,
         requiresLatestReset: previous.requiresLatestReset || tail.requiresLatestReset
     })
 }
@@ -580,6 +625,7 @@ function buildState(
         | 'newestPositionAt'
         | 'newestPositionSeq'
         | 'requiresLatestReset'
+        | 'resourceBudgetReached'
         | 'syncGeneration'
         | 'olderGeneration'
         | 'historyVersion'
@@ -649,7 +695,9 @@ function findConversationAnchorIds(messages: DecryptedMessage[]): Set<string> {
             continue
         }
 
-        lastAgentMessageId = message.id
+        if (messageCharacterSize(message) <= CACHE_CHARACTER_BUDGET) {
+            lastAgentMessageId = message.id
+        }
         if (normalized.content.some((part) => (
             (part.type === 'text' && part.text.trim().length > 0)
             || part.type === 'codex-review'
@@ -744,12 +792,11 @@ function findDroppedSubagentParents(
 
 
 function trimToUnitBudget(
-    incoming: DecryptedMessage[],
+    messages: DecryptedMessage[],
     maxUnits: number,
     mode: 'append' | 'prepend'
 ): { kept: DecryptedMessage[]; dropped: DecryptedMessage[]; oldest: MessagePosition | null } {
-    const messages = dropSupersededReasoningSnapshots(incoming)
-    const queued = messages.filter(isQueuedForInvocation)
+    const queued = messages.filter(isProtectedWindowMessage)
     const queuedIds = new Set(queued.map((message) => message.id))
     const nonQueued = messages.filter((message) => !queuedIds.has(message.id))
     const agentRuns = nonQueued.filter(isCodexAgentRunMessage)
@@ -768,6 +815,53 @@ function trimToUnitBudget(
         // Parent context can sit before a gap; paginate from the contiguous window.
         oldest: derivePosition(window, 'oldest')
     }
+}
+
+function trimToWindowBudget(
+    incoming: DecryptedMessage[],
+    units: number,
+    mode: 'append' | 'prepend',
+    keepLatestOnOverflow = false
+): ReturnType<typeof trimToUnitBudget> & { resourceBudgetReached: boolean } {
+    const messages = dropSupersededReasoningSnapshots(incoming)
+    const protectedMessages = messages.filter(isProtectedWindowMessage)
+    const protectedIds = new Set(protectedMessages.map(message => message.id))
+    const regular = messages.filter(message => !protectedIds.has(message.id))
+    const keepNewest = mode === 'append' || keepLatestOnOverflow
+    const characterBudget = units === TAIL_UNIT_BUDGET ? TAIL_CHARACTER_BUDGET : HISTORY_CHARACTER_BUDGET
+    const clipped = trimToResourceBudget(regular, characterBudget, keepNewest ? 'append' : 'prepend')
+    if (clipped.dropped.length === 0) {
+        return { ...trimToUnitBudget(messages, units, mode), resourceBudgetReached: false }
+    }
+
+    const withinBudget = mergeMessages(clipped.kept, protectedMessages)
+    const trimmed = trimToUnitBudget(withinBudget, units, keepNewest ? 'append' : 'prepend')
+    const trimmedIds = new Set(trimmed.kept.map(message => message.id))
+    return {
+        kept: trimmed.kept,
+        dropped: [...clipped.dropped, ...trimmed.dropped],
+        // Pending prompts can precede a gap. Page from the retained server records.
+        oldest: derivePosition(clipped.kept.filter(message => trimmedIds.has(message.id)), 'oldest'),
+        resourceBudgetReached: true
+    }
+}
+
+function trimToResourceBudget(
+    messages: DecryptedMessage[],
+    characters: number,
+    mode: 'append' | 'prepend'
+): ReturnType<typeof sliceForTrim<DecryptedMessage>> {
+    let remaining = characters
+    let count = 0
+    for (; count < Math.min(messages.length, WINDOW_RECORD_BUDGET); count++) {
+        const index = mode === 'append' ? messages.length - 1 - count : count
+        const size = messageCharacterSize(messages[index])
+        // A single stored row must still be readable even if it exceeds the
+        // window's budget. Its content and the hub transcript stay intact.
+        if (count > 0 && size > remaining) break
+        remaining -= size
+    }
+    return sliceForTrim(messages, count, mode)
 }
 
 /**
@@ -877,6 +971,10 @@ function optimisticMessage(message: DecryptedMessage): boolean {
     return Boolean(message.localId && message.id === message.localId)
 }
 
+function isProtectedWindowMessage(message: DecryptedMessage): boolean {
+    return isQueuedForInvocation(message) || optimisticMessage(message) || message.queueDismissed === true
+}
+
 function shouldRetainWindowMessage(message: DecryptedMessage): boolean {
     return isQueuedForInvocation(message) || normalizeWindowMessage(message) !== null
 }
@@ -925,6 +1023,7 @@ function mergeIntoWindow(
         mode?: 'append' | 'prepend'
         budgetUnits?: number
         advanceTailRevision?: boolean
+        keepLatestOnOverflow?: boolean
     } = {}
 ): InternalState {
     const retainedIncoming = incoming.filter(shouldRetainWindowMessage)
@@ -935,9 +1034,12 @@ function mergeIntoWindow(
     const budgetUnits = options.budgetUnits
         ?? (previous.viewMode === 'history' ? HISTORY_UNIT_BUDGET : TAIL_UNIT_BUDGET)
     const merged = mergeMessages(previous.messages, retainedIncoming)
-    const { kept, dropped, oldest: oldestKept } = trimToUnitBudget(merged, budgetUnits, mode)
+    const { kept, dropped, oldest: oldestKept, resourceBudgetReached } = budgetUnits === CACHE_UNIT_BUDGET
+        ? { ...trimToUnitBudget(dropSupersededReasoningSnapshots(merged), budgetUnits, mode), resourceBudgetReached: false }
+        : trimToWindowBudget(merged, budgetUnits, mode, options.keepLatestOnOverflow)
     let next = buildState(previous, {
         messages: kept,
+        resourceBudgetReached: resourceBudgetReached || previous.resourceBudgetReached,
         ...(options.advanceTailRevision
             ? { tailRevision: previous.tailRevision + 1 }
             : {})
@@ -945,7 +1047,7 @@ function mergeIntoWindow(
     if (dropped.length === 0) {
         return next
     }
-    if (mode === 'append') {
+    if (mode === 'append' || (options.keepLatestOnOverflow && resourceBudgetReached)) {
         const oldest = oldestKept
         return buildState(next, {
             hasMore: true,
@@ -1005,7 +1107,7 @@ function applyLatestResponse(
     const incoming = mergeMessages(authoritative, concurrentServerRows)
     const budgetUnits = options.budgetUnits ?? TAIL_UNIT_BUDGET
     const trimMode = options.trimMode ?? 'append'
-    const { kept, dropped, oldest: oldestKept } = trimToUnitBudget(incoming, budgetUnits, trimMode)
+    const { kept, dropped, oldest: oldestKept, resourceBudgetReached } = trimToWindowBudget(incoming, budgetUnits, trimMode)
     const bumpTailRevision = options.bumpTailRevision ?? true
     const snapshotHead = pagePosition(response.page.snapshotHeadAt, response.page.snapshotHeadSeq)
         ?? derivePosition(response.messages, 'newest')
@@ -1027,7 +1129,8 @@ function applyLatestResponse(
         newestPositionAt: snapshotHead?.at ?? null,
         newestPositionSeq: snapshotHead?.seq ?? null,
         tailRevision: bumpTailRevision ? previous.tailRevision + 1 : previous.tailRevision,
-        requiresLatestReset: false,
+        requiresLatestReset: trimMode === 'prepend' && resourceBudgetReached,
+        resourceBudgetReached,
         isLoadingMore: options.replaceServerRows ? false : previous.isLoadingMore,
         olderGeneration: options.replaceServerRows
             ? previous.olderGeneration + 1
@@ -1218,7 +1321,7 @@ async function extendToInitialCoverage(api: ApiClient, sessionId: string, genera
     for (let page = 0; page < INITIAL_COVERAGE_MAX_PAGES; page++) {
         const state = getState(sessionId)
         if (!isCurrentTailSync(sessionId, generation)) return
-        if (hasInitialConversationCoverage(state.messages)) return
+        if (state.resourceBudgetReached || hasInitialConversationCoverage(state.messages)) return
         const before = readPosition(state.oldestPositionAt, state.oldestPositionSeq)
         if (!before || !state.hasMore) return
         const response = await api.getMessages(sessionId, {
@@ -1228,16 +1331,17 @@ async function extendToInitialCoverage(api: ApiClient, sessionId: string, genera
         })
         if (!isCurrentTailSync(sessionId, generation)) return
         updateState(sessionId, (previous) => {
-            if (previous.syncGeneration !== generation) return previous
+            if (previous.syncGeneration !== generation || previous.resourceBudgetReached) return previous
             const merged = mergeIntoWindow(previous, response.messages, {
                 mode: 'prepend',
-                budgetUnits: HISTORY_UNIT_BUDGET
+                budgetUnits: HISTORY_UNIT_BUDGET,
+                keepLatestOnOverflow: true
             })
             return buildState(merged, {
-                hasMore: response.page.hasMore,
+                hasMore: merged.resourceBudgetReached || response.page.hasMore,
                 epoch: response.page.epoch,
-                oldestPositionAt: response.page.nextBeforeAt,
-                oldestPositionSeq: response.page.nextBeforeSeq
+                oldestPositionAt: merged.resourceBudgetReached ? merged.oldestPositionAt : response.page.nextBeforeAt,
+                oldestPositionSeq: merged.resourceBudgetReached ? merged.oldestPositionSeq : response.page.nextBeforeSeq
             })
         }, true)
     }
@@ -1346,7 +1450,7 @@ function enterTailMode(previous: InternalState): InternalState {
     if (previous.viewMode === 'history' && previous.requiresLatestReset && tail) {
         previous = restoreCachedTail(previous, tail)
     }
-    const { kept, dropped, oldest: oldestKept } = trimToUnitBudget(previous.messages, TAIL_UNIT_BUDGET, 'append')
+    const { kept, dropped, oldest: oldestKept, resourceBudgetReached } = trimToWindowBudget(previous.messages, TAIL_UNIT_BUDGET, 'append')
     const forceLatest = previous.requiresLatestReset
     const oldest = dropped.length > 0
         ? oldestKept
@@ -1359,20 +1463,20 @@ function enterTailMode(previous: InternalState): InternalState {
         oldestPositionAt: oldest?.at ?? null,
         oldestPositionSeq: oldest?.seq ?? null,
         newestPositionAt: forceLatest ? null : previous.newestPositionAt,
-        newestPositionSeq: forceLatest ? null : previous.newestPositionSeq
+        newestPositionSeq: forceLatest ? null : previous.newestPositionSeq,
+        resourceBudgetReached: resourceBudgetReached || previous.resourceBudgetReached
     })
 }
 
 export function activateMessageWindow(sessionId: string): void {
     updateState(sessionId, (previous) => {
-        const { kept } = trimToUnitBudget(previous.messages, TAIL_UNIT_BUDGET, 'append')
         const forceLatest = previous.requiresLatestReset
         // A persisted cursor may be many pages behind after another client
         // has added messages. The incremental tail sync started by the
         // consumer catches the window up; no authoritative replace is needed.
         if (
             previous.viewMode === 'tail'
-            && kept.length === previous.messages.length
+            && trimToWindowBudget(previous.messages, TAIL_UNIT_BUDGET, 'append').kept.length === previous.messages.length
             && !forceLatest
         ) {
             return previous
@@ -1386,6 +1490,12 @@ export function syncTailMessages(
     sessionId: string,
     options: { ensureAfterCurrent?: boolean } = {}
 ): Promise<void> {
+    const state = getState(sessionId)
+    if (state.viewMode === 'history' && state.requiresLatestReset && state.resourceBudgetReached) {
+        // The newest page cannot fit beside this history. A reconnect must
+        // not replace the reader's window. Returning to the tail loads it.
+        return Promise.resolve()
+    }
     let controller = tailSyncControllers.get(sessionId)
     if (!controller) {
         controller = {
@@ -1435,7 +1545,7 @@ export async function fetchOlderMessages(
     try {
         let cursor: MessagePosition | null = before
         let preview = initial
-        let incoming: DecryptedMessage[] = []
+        const incoming: DecryptedMessage[] = []
         let lastPageHasMore: boolean = initial.hasMore
         let lastEpoch = initial.epoch
         // A single scroll restore must correspond to the complete batch. A
@@ -1470,15 +1580,21 @@ export async function fetchOlderMessages(
             }
 
             const unitsBefore = countConversationUnits(preview.messages)
-            incoming.push(...response.messages)
-            preview = mergeIntoWindow(preview, response.messages, {
+            const retained = dropSupersededReasoningSnapshots(response.messages.filter(shouldRetainWindowMessage))
+            // If one server page alone is too large, keep its newest segment
+            // so the next request can still page through the omitted prefix.
+            const { kept, dropped } = trimToResourceBudget(retained, HISTORY_CHARACTER_BUDGET, 'append')
+            incoming.push(...kept)
+            preview = mergeIntoWindow(preview, kept, {
                 mode: 'prepend',
                 budgetUnits: HISTORY_UNIT_BUDGET
             })
-            lastPageHasMore = response.page.hasMore
+            lastPageHasMore = dropped.length > 0 || response.page.hasMore
             lastEpoch = response.page.epoch
-            cursor = pagePosition(response.page.nextBeforeAt, response.page.nextBeforeSeq)
-            if (countConversationUnits(preview.messages) > unitsBefore || !lastPageHasMore || !cursor) {
+            cursor = dropped.length > 0
+                ? derivePosition(kept, 'oldest')
+                : pagePosition(response.page.nextBeforeAt, response.page.nextBeforeSeq)
+            if (dropped.length > 0 || preview.resourceBudgetReached || countConversationUnits(preview.messages) > unitsBefore || !lastPageHasMore || !cursor) {
                 break
             }
         }
@@ -1496,15 +1612,16 @@ export async function fetchOlderMessages(
                 })
             }
             historyVersion = nextHistoryVersion
-            addedRenderableCount = countNewRenderableMessages(previous, incoming)
             const merged = mergeIntoWindow(previous, incoming, {
                 mode: 'prepend',
                 budgetUnits: HISTORY_UNIT_BUDGET
             })
+            addedRenderableCount = countNewRenderableMessages(previous, merged.resourceBudgetReached ? merged.messages : incoming)
             return buildState(merged, {
                 hasMore: lastPageHasMore,
                 historyVersion,
                 epoch: lastEpoch,
+                viewMode: merged.requiresLatestReset && merged.resourceBudgetReached ? 'history' : previous.viewMode,
                 oldestPositionAt: cursor?.at ?? null,
                 oldestPositionSeq: cursor?.seq ?? null,
                 isLoadingMore: true,
@@ -1526,6 +1643,7 @@ export async function fetchOlderMessages(
         if (
             finalState.olderGeneration === generation
             && finalState.requiresLatestReset
+            && !finalState.resourceBudgetReached
         ) {
             await refillLatestAfterUserHistoryLoad(api, sessionId, generation)
         }
@@ -1603,11 +1721,33 @@ export function ingestIncomingMessages(sessionId: string, incoming: DecryptedMes
     })
 }
 
+export function ingestGlobalMessage(sessionId: string, message: DecryptedMessage): void {
+    const state = states.get(sessionId)
+    if (listeners.has(sessionId) || state?.isSyncingTail || state?.isLoadingMore) {
+        ingestIncomingMessages(sessionId, [message])
+        return
+    }
+    if (!shouldRetainWindowMessage(message)) return
+
+    const previous = getState(sessionId)
+    const tail = previous.viewMode === 'history' ? getCachedTail(sessionId) : undefined
+    const base = tail ? restoreCachedTail(previous, tail) : previous
+    const merged = mergeIntoWindow(base, [message], { mode: 'append', budgetUnits: CACHE_UNIT_BUDGET })
+    const compacted = compactCachedTail(merged)
+    const restored = restoreCachedTail(merged, compacted)
+    states.set(sessionId, restored)
+    cachedTails.set(sessionId, compacted)
+    dirtyCachedTails.delete(sessionId)
+    schedulePersist(sessionId)
+    retainInactiveWindow(restored)
+}
+
 export function getMessageWindowState(sessionId: string): MessageWindowState {
     return getState(sessionId)
 }
 
 export function subscribeMessageWindow(sessionId: string, listener: () => void): () => void {
+    forgetInactiveWindow(sessionId)
     const subscribers = listeners.get(sessionId) ?? new Set()
     subscribers.add(listener)
     listeners.set(sessionId, subscribers)
@@ -1637,6 +1777,7 @@ export function resumeMessageWindowCache(sessionId: string): void {
 
 export function clearMessageWindow(sessionId: string): void {
     stoppedCacheSessionIds.delete(sessionId)
+    appliedRewindLocalIds.delete(sessionId)
     tailSyncControllers.delete(sessionId)
     clearPersistedState(sessionId)
     const previous = states.get(sessionId)
@@ -1662,6 +1803,7 @@ function markMessageWindowForLatestReset(sessionId: string, messages: DecryptedM
         newestPositionAt: null,
         newestPositionSeq: null,
         requiresLatestReset: true,
+        resourceBudgetReached: false,
         isSyncingTail: true,
         isLoadingMore: false,
         warning: null,
