@@ -436,11 +436,11 @@ export function QueuedMessagesBar({
             <div className="px-3 pb-0 pt-2 text-sm text-[var(--app-fg-muted)]">
                 <div className="flex items-center gap-1.5 mb-1.5 text-xs font-medium text-[var(--app-hint)]">
                     <ClockIcon />
-                    <span>Queued</span>
+                    <span>{t('queuedMessages.title')}</span>
                 </div>
                 <ul
                     className="flex flex-col gap-1.5 max-h-32 sm:max-h-48 overflow-y-auto"
-                    aria-label="Queued messages"
+                    aria-label={t('queuedMessages.title')}
                 >
                     {queued.map((msg) => {
                         const preview = getQueuedMessagePreview(msg)
@@ -695,6 +695,18 @@ export function QueuedMessagesBar({
                                             </span>
                                         </div>
                                     )}
+                                    {canSteerRow ? (
+                                        <button
+                                            type="button"
+                                            disabled={steerPending}
+                                            onClick={handleSteer}
+                                            onMouseDown={(e) => e.preventDefault()}
+                                            className="mt-2 flex min-h-7 max-w-full items-center gap-1.5 rounded border border-[var(--app-border)] px-2 py-1 text-left text-xs text-[var(--app-fg)] transition-colors hover:bg-[var(--app-border)] disabled:opacity-40"
+                                        >
+                                            <span className="shrink-0"><SteerIcon /></span>
+                                            {t('queuedMessages.steer')}
+                                        </button>
+                                    ) : null}
                                     {showStart ? (
                                         <>
                                             {startFailed ? (
@@ -736,19 +748,6 @@ export function QueuedMessagesBar({
                                             className="flex h-6 w-6 items-center justify-center rounded text-[var(--app-hint)] transition-colors hover:bg-[var(--app-border)] hover:text-[var(--app-fg)] disabled:cursor-not-allowed disabled:opacity-40"
                                         >
                                             <span aria-hidden="true">↻</span>
-                                        </button>
-                                    ) : null}
-                                    {canSteerRow ? (
-                                        <button
-                                            type="button"
-                                            aria-label="Steer queued message"
-                                            title={t('queuedMessages.steer')}
-                                            disabled={steerPending}
-                                            onClick={handleSteer}
-                                            onMouseDown={(e) => e.preventDefault()}
-                                            className="flex h-6 w-6 items-center justify-center rounded text-[var(--app-hint)] transition-colors hover:bg-[var(--app-border)] hover:text-[var(--app-fg)] disabled:cursor-not-allowed disabled:opacity-40"
-                                        >
-                                            <SteerIcon />
                                         </button>
                                     ) : null}
                                     <button

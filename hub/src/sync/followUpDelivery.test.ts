@@ -12,7 +12,18 @@ let engine: SyncEngine
 let store: Store
 let steer: ReturnType<typeof spyOn<RpcGateway, 'steerQueuedMessage'>>
 
-async function createSession(options: { thinking?: boolean; followUpDefault?: 'queue' | 'steer'; flavor?: string; requests?: Record<string, unknown>; automaticSteer?: boolean } = {}) {
+type SessionOptions = {
+    thinking?: boolean
+    active?: boolean
+    steeringActive?: boolean
+    followUpDefault?: 'queue' | 'steer'
+    flavor?: string
+    agentProtocol?: { agyProtocol?: 'acp' | 'stream-json'; cursorSessionProtocol?: 'acp' | 'stream-json' }
+    requests?: Record<string, unknown>
+    automaticSteer?: boolean
+}
+
+async function createSession(options: SessionOptions = {}) {
     store = new Store(':memory:')
     engine = new SyncEngine(store, io as never, new RpcRegistry(), { broadcast() {} } as never)
     const dataDir = await mkdtemp(join(tmpdir(), 'hapi-follow-up-'))
@@ -23,11 +34,13 @@ async function createSession(options: { thinking?: boolean; followUpDefault?: 'q
     steer = spyOn(RpcGateway.prototype, 'steerQueuedMessage').mockResolvedValue({ steered: true })
     const session = engine.getOrCreateSession(
         'follow-up',
-        { path: '/tmp/project', host: 'localhost', flavor: options.flavor ?? 'claude', capabilities: { automaticSteer: options.automaticSteer ?? true } },
-        { requests: options.requests ?? {}, completedRequests: {}, steeringActive: true },
+        { path: '/tmp/project', host: 'localhost', flavor: options.flavor ?? 'claude',
+            ...options.agentProtocol, capabilities: { automaticSteer: options.automaticSteer ?? true } },
+        { requests: options.requests ?? {}, completedRequests: {}, steeringActive: options.steeringActive ?? true },
         'default'
     )
     engine.handleSessionAlive({ sid: session.id, time: Date.now(), thinking: options.thinking ?? true })
+    if (options.active === false) engine.handleSessionEnd({ sid: session.id, time: Date.now() })
     return session.id
 }
 
@@ -40,8 +53,18 @@ afterEach(() => {
 })
 
 describe('follow-up delivery', () => {
-    it('queues a default send and steers it into the running turn', async () => {
-        const sessionId = await createSession()
+    const steerableSessions: Array<[string, SessionOptions]> = [
+        ['Claude', { flavor: 'claude' }],
+        ['Codex', { flavor: 'codex' }],
+        ['Pi', { flavor: 'pi', steeringActive: false }],
+        ['OpenCode', { flavor: 'opencode' }],
+        ['MiniMax', { flavor: 'minimax' }],
+        ['Antigravity ACP', { flavor: 'agy', agentProtocol: { agyProtocol: 'acp' } }],
+        ['Cursor ACP', { flavor: 'cursor', agentProtocol: { cursorSessionProtocol: 'acp' } }],
+    ]
+
+    it.each(steerableSessions)('steers a default send into the running %s turn', async (_name, options) => {
+        const sessionId = await createSession(options)
         await engine.sendMessage(sessionId, { text: 'also check the tests', localId: 'm1', deliveryMode: 'default' })
         await settle()
 
@@ -73,7 +96,11 @@ describe('follow-up delivery', () => {
         ['the send asks for Queue', {}, { text: 'hi', deliveryMode: 'queue' as const }],
         ['the mode is omitted (older clients, peers)', {}, { text: 'hi' }],
         ['no turn is running', { thinking: false }, { text: 'hi', deliveryMode: 'default' as const }],
+        ['the session is inactive', { active: false }, { text: 'hi', deliveryMode: 'default' as const }],
+        ['MiniMax is still preparing its turn', { flavor: 'minimax', steeringActive: false }, { text: 'hi', deliveryMode: 'default' as const }],
         ['the agent cannot steer', { flavor: 'gemini' }, { text: 'hi', deliveryMode: 'default' as const }],
+        ['Antigravity uses the legacy transport', { flavor: 'agy', agentProtocol: { agyProtocol: 'stream-json' as const } }, { text: 'hi', deliveryMode: 'default' as const }],
+        ['Cursor uses the legacy transport', { flavor: 'cursor', agentProtocol: { cursorSessionProtocol: 'stream-json' as const } }, { text: 'hi', deliveryMode: 'default' as const }],
         ['the Claude runner predates the automatic-steer guard', { automaticSteer: false }, { text: 'hi', deliveryMode: 'default' as const }],
         ['an approval or question is waiting', { requests: { r1: { tool: 'Bash', arguments: {}, createdAt: 1 } } }, { text: 'hi', deliveryMode: 'default' as const }],
         ['the text is a slash command', {}, { text: '/compact', deliveryMode: 'default' as const }],

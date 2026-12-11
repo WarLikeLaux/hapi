@@ -45,8 +45,8 @@ function setup() {
     const row = (text: string) => within(screen.getByText(text).closest('li')!)
     const first = row('Correction one')
     const second = row('Correction two')
-    const button = first.getByRole('button', { name: 'Steer queued message' })
-    const otherButton = second.getByRole('button', { name: 'Steer queued message' })
+    const button = first.getByRole('button', { name: 'queuedMessages.steer' })
+    const otherButton = second.getByRole('button', { name: 'queuedMessages.steer' })
     const click = async () => {
         fireEvent.click(button)
         await waitFor(() => expect(steerMessage).toHaveBeenCalledWith(sid, 'server-one'))
@@ -124,7 +124,7 @@ it.each(['failed', 'network'])('clears request feedback after %s without claimin
         await waitFor(() => expect(isQueuedOperationPending(sid)).toBe(false))
     }
     expect(view.first.queryByText('queuedMessages.steerRequesting')).toBeNull()
-    expect(view.first.getByRole('button', { name: 'Steer queued message' })).toBeEnabled()
+    expect(view.first.getByRole('button', { name: 'queuedMessages.steer' })).toBeEnabled()
     expect(getMessageWindowState(sid).messages.find(message => message.localId === localId)!.invokedAt).toBeNull()
     expect(addToast).toHaveBeenCalledTimes(1)
 })

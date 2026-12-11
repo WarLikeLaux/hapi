@@ -853,17 +853,17 @@ describe('QueuedMessagesBar steer action', () => {
 
     it('shows the Steer button only when canSteer is set and the row is immediate', () => {
         const immediate = renderSteerable(true)
-        expect(screen.getByRole('button', { name: 'Steer queued message' })).toBeTruthy()
+        expect(screen.getByRole('button', { name: 'queuedMessages.steer' })).toBeTruthy()
         immediate.unmount()
 
         renderSteerable(false)
-        expect(screen.queryByRole('button', { name: 'Steer queued message' })).toBeNull()
+        expect(screen.queryByRole('button', { name: 'queuedMessages.steer' })).toBeNull()
     })
 
     it('hides the Steer button on future-scheduled rows', () => {
         const api = { steerMessage: mocks.steerMessage } as unknown as ApiClient
         renderQueuedMessage(Date.now() + 60_000, null, 0, true, api)
-        expect(screen.queryByRole('button', { name: 'Steer queued message' })).toBeNull()
+        expect(screen.queryByRole('button', { name: 'queuedMessages.steer' })).toBeNull()
     })
 
     it('steers through steerHeadRef (empty-composer Ctrl/Cmd+Enter bridge)', async () => {
@@ -895,7 +895,7 @@ describe('QueuedMessagesBar steer action', () => {
     it('calls the steer api with the session and message id', async () => {
         renderSteerable(true)
 
-        fireEvent.click(screen.getByRole('button', { name: 'Steer queued message' }))
+        fireEvent.click(screen.getByRole('button', { name: 'queuedMessages.steer' }))
 
         await waitFor(() => expect(mocks.steerMessage).toHaveBeenCalledWith('session-1', 'server-message-id'))
         // Settle the pending mutation so the queued-operation token releases;
@@ -909,7 +909,7 @@ describe('QueuedMessagesBar steer action', () => {
     it('toasts when the steer fails and leaves the row queued', async () => {
         renderSteerable(true)
 
-        fireEvent.click(screen.getByRole('button', { name: 'Steer queued message' }))
+        fireEvent.click(screen.getByRole('button', { name: 'queuedMessages.steer' }))
         await waitFor(() => expect(mocks.steerMessage).toHaveBeenCalled())
         await act(async () => {
             mocks.resolveSteer?.({ status: 'failed', error: 'Session is not streaming', localId: 'local-server-message-id' })
@@ -927,7 +927,7 @@ describe('QueuedMessagesBar steer action', () => {
     it('does not toast on a successful steer (the consumed event clears the row)', async () => {
         renderSteerable(true)
 
-        fireEvent.click(screen.getByRole('button', { name: 'Steer queued message' }))
+        fireEvent.click(screen.getByRole('button', { name: 'queuedMessages.steer' }))
         await waitFor(() => expect(mocks.steerMessage).toHaveBeenCalled())
         await act(async () => {
             mocks.resolveSteer?.({ status: 'steered', localId: 'local-server-message-id' })
@@ -940,7 +940,7 @@ describe('QueuedMessagesBar steer action', () => {
     it('reconciles a stale queued row when the steer returns invoked (missed consumption SSE)', async () => {
         renderSteerable(true)
 
-        fireEvent.click(screen.getByRole('button', { name: 'Steer queued message' }))
+        fireEvent.click(screen.getByRole('button', { name: 'queuedMessages.steer' }))
         await waitFor(() => expect(mocks.steerMessage).toHaveBeenCalled())
         await act(async () => {
             mocks.resolveSteer?.({

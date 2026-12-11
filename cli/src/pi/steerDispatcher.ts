@@ -3,6 +3,7 @@ import type { PiConversationHistory } from './conversationHistory';
 import type { PiSession } from './session';
 import type { PiTransport } from './piTransport';
 import type { PiPreparedPrompt } from './promptQueue';
+import { logger } from '@/ui/logger';
 
 export type PiPreparedSteer = PiPreparedPrompt & {
     /** Active Pi generation observed when this message arrived at HAPI. */
@@ -13,6 +14,7 @@ type ActiveSteer = {
     entry: PiPreparedSteer;
     cancelled: boolean;
     nativeSent: boolean;
+    nativeSettled: boolean;
 };
 
 /**
@@ -69,9 +71,16 @@ export class PiSteerDispatcher {
 
     /** Stop all local work; never turn a shutdown race into a queued prompt. */
     stop(): void {
+        if (this.stopped) return;
         this.stopped = true;
         this.entries.length = 0;
-        if (this.active && !this.active.nativeSent) this.active.cancelled = true;
+        if (this.active) {
+            const { entry, nativeSent, nativeSettled } = this.active;
+            if (nativeSent && !nativeSettled && entry.localId) {
+                this.options.session.client.emitSteerIndeterminate([entry.localId]);
+            }
+            if (!nativeSent) this.active.cancelled = true;
+        }
         // Shutdown must never wake the ordinary prompt pump: transport error
         // handlers call stop() before cleanup marks the runner terminal.
     }
@@ -79,7 +88,7 @@ export class PiSteerDispatcher {
     private pump(): void {
         if (this.stopped || this.active || this.entries.length === 0) return;
         const entry = this.entries.shift()!;
-        const active: ActiveSteer = { entry, cancelled: false, nativeSent: false };
+        const active: ActiveSteer = { entry, cancelled: false, nativeSent: false, nativeSettled: false };
         this.active = active;
         void this.dispatch(active).finally(() => {
             if (this.active !== active) return;
@@ -125,7 +134,8 @@ export class PiSteerDispatcher {
                 });
 
                 if (this.stopped) return;
-                if (active.entry.localId) this.options.session.emitMessagesConsumed([active.entry.localId]);
+                active.nativeSettled = true;
+                if (active.entry.localId) this.options.session.emitMessagesConsumed([active.entry.localId], { steered: true });
             }, { poisonOnError: (error) => error instanceof PiRpcTimeoutError });
         } catch (error) {
             // Transport teardown rejects outstanding RPCs. Its cleanup owns the
@@ -133,7 +143,7 @@ export class PiSteerDispatcher {
             // degrade this steer into the prompt queue afterwards.
             if (this.stopped || active.cancelled || !active.nativeSent) return;
 
-            const detail = error instanceof Error ? error.message : String(error);
+            active.nativeSettled = true;
             this.options.conversationHistory.rejectPendingEntry(active.entry.localId);
 
             // A deterministic native rejection means Pi never accepted the
@@ -148,20 +158,16 @@ export class PiSteerDispatcher {
                     outboundSequence: active.entry.outboundSequence,
                     ...(active.entry.localId ? { localId: active.entry.localId } : {}),
                 });
-                this.options.session.sendSessionEvent({ type: 'message', message: `Pi steer failed: ${detail}` });
+                logger.debug('[pi] Native steer rejected, returning the message to the prompt queue', error);
                 return;
             }
 
             // Indeterminate timeout: Pi may or may not have accepted the
-            // steer. Keep the fail-closed handling (consume + escalate) rather
-            // than risking a duplicate delivery via the prompt FIFO.
+            // steer. Keep the row for explicit retry or cancellation, outside
+            // the prompt FIFO to avoid replaying a message Pi may have accepted.
             if (active.entry.localId) {
-                this.options.session.emitMessagesConsumed(
-                    [active.entry.localId],
-                    { clearQueuedThinkingGrace: true },
-                );
+                this.options.session.client.emitSteerIndeterminate([active.entry.localId]);
             }
-            this.options.session.sendSessionEvent({ type: 'message', message: `Pi steer failed: ${detail}` });
             this.options.onIndeterminateTimeout(error);
         }
     }

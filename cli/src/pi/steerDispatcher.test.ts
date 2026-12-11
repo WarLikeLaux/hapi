@@ -9,6 +9,7 @@ function createHarness(options: { streaming?: boolean } = {}) {
     const client = {
         keepAlive: vi.fn(),
         emitMessagesConsumed: vi.fn(),
+        emitSteerIndeterminate: vi.fn(),
         sendSessionEvent: vi.fn(),
         updateMetadata: vi.fn(),
         emitSessionReady: vi.fn(),
@@ -80,7 +81,7 @@ describe('PiSteerDispatcher', () => {
         expect(h.client.emitMessagesConsumed).not.toHaveBeenCalled();
 
         resolveSteer(h.session, command);
-        await vi.waitFor(() => expect(h.client.emitMessagesConsumed).toHaveBeenCalledWith(['steer-1'], undefined));
+        await vi.waitFor(() => expect(h.client.emitMessagesConsumed).toHaveBeenCalledWith(['steer-1'], { steered: true }));
         expect(h.session.piIsStreaming).toBe(true);
     });
 
@@ -191,9 +192,8 @@ describe('PiSteerDispatcher', () => {
             localId: 'failed-steer', message: 'will fail', images: [], outboundSequence: 1,
         });
         expect(h.client.emitMessagesConsumed).not.toHaveBeenCalled();
-        expect(h.client.sendSessionEvent).toHaveBeenCalledWith({
-            type: 'message', message: 'Pi steer failed: steer rejected',
-        });
+        expect(h.client.sendSessionEvent).not.toHaveBeenCalled();
+        expect(h.client.emitSteerIndeterminate).not.toHaveBeenCalled();
         expect(h.session.piIsStreaming).toBe(true);
     });
 
@@ -230,11 +230,24 @@ describe('PiSteerDispatcher', () => {
 
         await vi.advanceTimersByTimeAsync(10_001);
         await vi.waitFor(() => expect(h.onIndeterminateTimeout).toHaveBeenCalledTimes(1));
-        expect(h.client.emitMessagesConsumed).toHaveBeenCalledWith(
-            ['timeout-steer'],
-            { clearQueuedThinkingGrace: true },
-        );
+        expect(h.client.emitMessagesConsumed).not.toHaveBeenCalled();
+        expect(h.client.emitSteerIndeterminate).toHaveBeenCalledExactlyOnceWith(['timeout-steer']);
         expect(steerCommands(h.transport)).toHaveLength(1);
+    });
+
+    it('keeps an unconfirmed in-flight steer for review if the transport dies', async () => {
+        const h = createHarness();
+        h.dispatcher.enqueue({ localId: 'in-flight', message: 'follow-up', images: [], outboundSequence: 1, targetStreamingGeneration: h.session.currentStreamingGeneration });
+        await vi.waitFor(() => expect(steerCommands(h.transport)).toHaveLength(1));
+
+        h.dispatcher.stop();
+        h.dispatcher.stop();
+        h.session.rpcResolver!.rejectAll(new Error('Transport lost'));
+        await Promise.resolve();
+
+        expect(h.client.emitSteerIndeterminate).toHaveBeenCalledExactlyOnceWith(['in-flight']);
+        expect(h.client.emitMessagesConsumed).not.toHaveBeenCalled();
+        expect(h.enqueuePrompt).not.toHaveBeenCalled();
     });
 
     it('stops local steers during transport cleanup without falling back to prompts', async () => {
