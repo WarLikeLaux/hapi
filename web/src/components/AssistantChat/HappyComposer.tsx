@@ -56,7 +56,7 @@ import { ChoiceLabel } from '@/components/NewSession/ChoiceLabel'
 import { Autocomplete } from '@/components/ChatInput/Autocomplete'
 import type { AgentActivity } from '@/lib/agentActivity'
 import { getSessionSpeedLabel } from '@/lib/sessionFastMode'
-import { modelChipText } from '@/lib/modelChipLabel'
+import { resolveModelDisplayLabel, modelChipText } from '@/lib/modelChipLabel'
 import { StatusBar, type StatusBarInputTranslation } from '@/components/AssistantChat/StatusBar'
 import {
     ComposerButtons,
@@ -69,7 +69,7 @@ import { ComposerParkingContext } from '@/components/AssistantChat/composerParki
 import type { ScratchlistParkResult } from '@/lib/scratchlistAttachmentFlow'
 import { getCursorReasoningOptions } from '@/lib/cursorModelOptions'
 import { useTranslation } from '@/lib/use-translation'
-import { getModelOptionsForFlavor, getNextModelForFlavor } from './modelOptions'
+import { getModelOptionsForFlavor, getNextModelForFlavor, type ModelOption } from './modelOptions'
 import { getClaudeComposerEffortOptions } from './claudeEffortOptions'
 import { formatCodexReasoningEffortLabel, getCodexComposerReasoningEffortOptions } from './codexReasoningEffortOptions'
 import { useClaudeGlmBranding } from '@/lib/claudeGlmBranding'
@@ -294,11 +294,12 @@ function settingsChipClass(selected: boolean): string {
 
 type CompactChoice = { key: string; label: string; selected: boolean; onSelect: () => void }
 
-function CompactChoices({ options, disabled, limitDesktop = false, primaryOptions }: {
+function CompactChoices({ options, disabled, limitDesktop = false, primaryOptions, wrapLabels = false }: {
     options: CompactChoice[]
     disabled: boolean
     limitDesktop?: boolean
     primaryOptions?: CompactChoice[]
+    wrapLabels?: boolean
 }) {
     const { t } = useTranslation()
     const [position, setPosition] = useState<{ left: number; bottom: number } | null>(null)
@@ -312,9 +313,8 @@ function CompactChoices({ options, disabled, limitDesktop = false, primaryOption
         <div className={`flex min-w-0 flex-1 flex-wrap gap-2 ${primaryOptions ? 'max-sm:gap-1.5' : 'max-sm:flex-nowrap'}`}>
             {(primaryOptions ?? options).map((option, index) => (
                 <button key={option.key} type="button" aria-pressed={option.selected} disabled={disabled}
-                    className={`${settingsChipClass(option.selected)} min-w-0 max-w-full ${primaryOptions
-                        ? 'break-words text-left'
-                        : `truncate ${!visible(index) ? (limitDesktop ? 'hidden' : 'max-sm:hidden') : ''} ${limitDesktop && options.length > 2 && selectedIndex >= 0 && index !== selectedIndex ? 'max-sm:hidden' : ''}`}`}
+                    className={`${settingsChipClass(option.selected)} min-w-0 max-w-full ${primaryOptions || wrapLabels ? 'break-words text-left' : 'truncate'} ${primaryOptions ? ''
+                        : `${!visible(index) ? (limitDesktop ? 'hidden' : 'max-sm:hidden') : ''} ${limitDesktop && options.length > 2 && selectedIndex >= 0 && index !== selectedIndex ? 'max-sm:hidden' : ''}`}`}
                     onClick={option.onSelect} onMouseDown={(event) => event.preventDefault()}>
                     {option.label}
                 </button>
@@ -379,7 +379,7 @@ export function HappyComposer(props: {
     contextModel?: string | null
     controlledByUser?: boolean
     agentFlavor?: string | null
-    availableModelOptions?: Array<{ value: string | null; label: string; group?: string }>
+    availableModelOptions?: ModelOption[]
     /** Full Pi model data with thinkingLevelMap for provider grouping + thinking level filtering */
     piModels?: PiModelSummary[]
     /** Pi: provider-qualified selected model from metadata (survives reload;
@@ -2018,7 +2018,7 @@ export function HappyComposer(props: {
         showModelReasoningEffortSettings, codexReasoningEffortOptions, selectedReasoningEffort, defaultModelReasoningEffort, handleModelReasoningEffortChange,
         showEffortSettings, effort, selectedPiModel, claudeEffortOptions, handleEffortChange,
         showModelEffortSettings, modelEffortOptions, selectedModelVariant, handleModelEffortChange])
-    const modelValueLabel = useMemo(() => {
+    const displayedModel = useMemo<{ label: string; alias?: string | null } | undefined>(() => {
         if (isNarrowViewport) return undefined
         if (!supportsModelChange(agentFlavor)) return undefined
         // Pi models come from the dynamic piModels catalog; show the
@@ -2027,23 +2027,24 @@ export function HappyComposer(props: {
         // would have no Model section to open anyway.
         if (agentFlavor === 'pi') {
             if (!selectedPiModel) return undefined
-            return selectedPiModel.name ?? selectedPiModel.modelId
+            return { label: selectedPiModel.name ?? selectedPiModel.modelId }
         }
         // MiniMax: surface the model the ACP session is actually running. If the
         // catalog is still loading, fall through to the generic option lookup so
         // we at least show the picked (or "Default") option label.
         if (agentFlavor === 'minimax' && selectedMinimaxModel) {
-            return selectedMinimaxModel.name ?? selectedMinimaxModel.modelId
+            return { label: selectedMinimaxModel.name ?? selectedMinimaxModel.modelId }
         }
         if (modelOptions.length === 0) {
-            return model?.trim() || undefined
+            const label = model?.trim()
+            return label ? { label } : undefined
         }
         const rawKey = selectedModelBase !== undefined ? selectedModelBase : model
         const normalizedKey = agentFlavor === 'cursor'
             ? (!rawKey || rawKey === 'auto' || rawKey === 'default' || rawKey === 'default[]' ? 'auto' : rawKey)
             : (!rawKey || rawKey === 'auto' || rawKey === 'default' ? null : rawKey)
         const option = modelOptions.find((candidate) => candidate.value === normalizedKey)
-        return option?.label ?? rawKey ?? undefined
+        return option ?? (rawKey ? { label: rawKey } : undefined)
     }, [isNarrowViewport, agentFlavor, selectedPiModel, selectedMinimaxModel, model, modelOptions, selectedModelBase])
     const effortValueLabel = useMemo(() => {
         if (isNarrowViewport) return undefined
@@ -2086,9 +2087,10 @@ export function HappyComposer(props: {
     }, [isNarrowViewport, onModelReasoningEffortChange, agentFlavor, modelReasoningEffort, defaultModelReasoningEffort, codexReasoningEffortOptions])
     // One pill: icon + pretty name + Fast + (Effort). Effort is display-only.
     const modelPillLabel = useMemo(() => {
-        if (!modelValueLabel || isOpencode) return modelValueLabel
+        if (!displayedModel || isOpencode) return displayedModel?.label
         return modelChipText({
-            name: modelValueLabel,
+            name: displayedModel.label,
+            alias: displayedModel.alias,
             wireId: model,
             flavor: agentFlavor,
             modelReasoningEffort,
@@ -2096,7 +2098,7 @@ export function HappyComposer(props: {
             effortLabel: effortValueLabel ?? reasoningEffortValueLabel,
             speedLabel: getSessionSpeedLabel(agentFlavor, serviceTier, model),
         })
-    }, [modelValueLabel, isOpencode, model, agentFlavor, modelReasoningEffort, effort, effortValueLabel, reasoningEffortValueLabel, serviceTier, isGlmBrandedClaude])
+    }, [displayedModel, isOpencode, model, agentFlavor, modelReasoningEffort, effort, effortValueLabel, reasoningEffortValueLabel, serviceTier, isGlmBrandedClaude])
 
     // Wrapper for DOM onClick consumers: never leak the MouseEvent into the
     // `section` parameter (the gear must always open the full sheet).
@@ -2145,14 +2147,14 @@ export function HappyComposer(props: {
                 })))
                 : modelOptions.map((option) => ({
                     key: option.value ?? 'default',
-                    label: option.label,
+                    label: resolveModelDisplayLabel(option.label, option.alias),
                     selected: (selectedModelBase !== undefined ? selectedModelBase : agentFlavor === 'cursor' && (!model || model === 'default' || model === 'auto') ? 'auto' : (!model || model === 'default' || model === 'auto' ? null : model)) === option.value,
                     onSelect: () => resolveModelVariantsForBase ? handleCursorModelRowClick(option.value) : handleModelChange(option.value)
                 }))
             const modelSettings = showModelSettings && !cursorVariantDrillDownActive ? (
                 <div className="flex min-w-0 items-center gap-3 px-3 py-2.5" role="group" aria-label={t('newSession.model')}>
                     <ChoiceLabel kind="model" />
-                    <CompactChoices limitDesktop disabled={modelEffortControlsDisabled} options={modelChoices}
+                    <CompactChoices limitDesktop wrapLabels disabled={modelEffortControlsDisabled} options={modelChoices}
                         primaryOptions={isOpencode ? modelChoices.filter((option) =>
                             option.selected || props.opencodePinnedModelIds?.includes(option.key)) : undefined} />
                 </div>
@@ -2310,7 +2312,6 @@ export function HappyComposer(props: {
         showFastModeSettings,
         agentFlavor,
         modelOptions,
-        modelValueLabel,
         codexReasoningEffortOptions,
         defaultModelReasoningEffort,
         claudeEffortOptions,

@@ -52,6 +52,13 @@ describe('resolveSessionModelLabel', () => {
         { modelId: 'm:minimax:Other', name: 'Other Model' }
     ]
 
+    it('uses the same Codex model name for session details and shares', () => {
+        const args = { session: { model: 'gpt-6.1-sol' }, agentFlavor: 'codex' }
+        expect(resolveSessionModelLabel({ ...args, codexModelOption: { label: 'GPT-6.1-Sol', alias: 'Daily Sol' } })?.value).toBe('Daily Sol')
+        expect(resolveSessionModelLabel({ ...args, codexModelOption: { label: 'GPT-6.1-Sol' } })?.value).toBe('GPT-6.1 Sol')
+        expect(resolveSessionModelLabel({ ...args, session: { model: 'gpt-6.2-sol' }, codexModelOption: { label: 'GPT-6.2-Sol' } })?.value).toBe('GPT-6.2-Sol')
+    })
+
     it('returns the friendly name when an explicit pick is in the dynamic catalog', () => {
         expect(resolveSessionModelLabel({
             session: { model: 'm:minimax:M2-Mini' },

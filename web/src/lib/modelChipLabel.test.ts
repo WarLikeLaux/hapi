@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { modelChipText } from './modelChipLabel'
+import { getCodexModelDisplayName, getHapiModelDisplayName, getOpencodeModelDisplayName, modelChipText, resolveModelDisplayLabel } from './modelChipLabel'
 
 describe('modelChipText', () => {
     it('peels cursor wire suffixes into a name and capitalized effort', () => {
@@ -42,6 +42,28 @@ describe('modelChipText', () => {
         expect(modelChipText({
             name: 'Muse Spark 1.3 Contributor',
             flavor: 'opencode',
-        })).toBe('Muse Spark 1.3')
+        })).toBe('Muse Spark 1.3 Contributor')
+    })
+
+    it('prefers the HAPI name to the catalog and falls back to the catalog or ID', () => {
+        expect(getCodexModelDisplayName('gpt-6.1-terra', 'GPT-6.1-Terra')).toBe('GPT-6.1 Terra')
+        expect(getOpencodeModelDisplayName('opencode-go/gemini-4-argon', 'OpenCode / Gemini Argon')).toBe('Gemini 4 Argon')
+        expect(getOpencodeModelDisplayName('custom/model', 'From OpenCode')).toBe('From OpenCode')
+        expect(getHapiModelDisplayName('codex', 'gpt-6.3-astra')).toBeUndefined()
+        expect(getCodexModelDisplayName('gpt-6.3-astra')).toBe('GPT-6.3 Astra')
+        expect(getCodexModelDisplayName('gpt-6.3-astra', 'GPT-6.3-Astra')).toBe('GPT-6.3-Astra')
+        expect(resolveModelDisplayLabel('GPT-6.3-Astra', '   ')).toBe('GPT-6.3-Astra')
+        expect(resolveModelDisplayLabel('GPT-6.3-Astra', ' Astra Work ')).toBe('Astra Work')
+    })
+
+    it('uses only the custom name and adds live speed and effort', () => {
+        expect(modelChipText({
+            name: 'GPT-6.3-Astra',
+            alias: 'Fast work',
+            wireId: 'gpt-6.3-astra',
+            flavor: 'codex',
+            speedLabel: 'Fast',
+            modelReasoningEffort: 'high',
+        })).toBe('Fast work Fast (High)')
     })
 })

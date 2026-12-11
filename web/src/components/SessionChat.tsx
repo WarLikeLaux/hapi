@@ -116,7 +116,7 @@ import { usePlatform } from '@/hooks/usePlatform'
 import { getToolCardDisplayPresentation, useToolCardDisplayMode } from '@/hooks/useToolCardDisplayMode'
 import { useConciseChatMode } from '@/hooks/useConciseChatMode'
 import { useIsSessionParking, useSessionActions } from '@/hooks/mutations/useSessionActions'
-import { useCodexModels } from '@/hooks/queries/useCodexModels'
+import { useCodexSessionModels } from '@/hooks/queries/useCodexModels'
 import { useCursorModels } from '@/hooks/queries/useCursorModels'
 import { useCursorModelsForMachine } from '@/hooks/queries/useCursorModelsForMachine'
 import { useAgyModels } from '@/hooks/queries/useAgyModels'
@@ -1206,13 +1206,7 @@ function SessionChatInner(props: SessionChatProps) {
     }, [agentFlavor, sessionId, sessionModel, queryClient])
     const controlledByUser = props.session.agentState?.controlledByUser === true && !props.session.metadata?.capabilities?.concurrentClients
     const codexCollaborationModeSupported = agentFlavor === 'codex' && !controlledByUser
-    const codexModelsState = useCodexModels({
-        api: props.api,
-        sessionId: props.session.id,
-        machineId: props.session.metadata?.machineId ?? null,
-        preferSession: props.session.metadata?.capabilities?.concurrentClients === true,
-        enabled: agentFlavor === 'codex' && props.session.active && !controlledByUser
-    })
+    const { catalog: codexModelsState, options: codexModelOptions, selectedOption: selectedCodexModelOption } = useCodexSessionModels(props.api, props.session)
     const effectiveCodexServiceTier = agentFlavor === 'codex'
         ? getEffectiveCodexServiceTier(
             props.session.serviceTier,
@@ -1220,20 +1214,6 @@ function SessionChatInner(props: SessionChatProps) {
             codexModelsState.models
         )
         : undefined
-    const codexModelOptions = useMemo(() => {
-        if (agentFlavor !== 'codex') {
-            return undefined
-        }
-
-        const options: Array<{ value: string | null; label: string }> = []
-        for (const codexModel of codexModelsState.models) {
-            options.push({
-                value: codexModel.id,
-                label: codexModel.displayName
-            })
-        }
-        return options
-    }, [agentFlavor, codexModelsState.models])
     const codexSupportedReasoningEfforts = useMemo(
         () => agentFlavor === 'codex'
             ? getCodexModelReasoningEfforts(codexModelsState.models, props.session.model)
@@ -2368,6 +2348,7 @@ function SessionChatInner(props: SessionChatProps) {
         <div ref={chatSwipeRef} className="flex h-full min-h-0 flex-col">
             <SessionHeader
                 session={props.session}
+                codexModelOption={selectedCodexModelOption}
                 serviceTier={effectiveCodexServiceTier}
                 onBack={props.onBack}
                 onToggleFiles={props.session.metadata?.path ? handleToggleFiles : undefined}
@@ -2502,6 +2483,7 @@ function SessionChatInner(props: SessionChatProps) {
                         key={`thread-${props.session.id}`}
                         api={props.api}
                         session={props.session}
+                        codexModelOption={selectedCodexModelOption}
                         serviceTier={effectiveCodexServiceTier}
                         sessionId={props.session.id}
                         metadata={props.session.metadata}

@@ -963,12 +963,12 @@ describe('NewSession launch preferences', () => {
     it('hides effort in model choices while keeping it in card summaries, duplication and launches', async () => {
         const launch = vi.fn().mockResolvedValue({ state: 'succeeded', sessionId: 'started' })
         await renderComposer(launch)
-        const muse = screen.getByRole('button', { name: 'Muse Spark 1.3 (Medium)' })
+        const muse = screen.getByRole('button', { name: 'Muse Spark 1.3' })
         expect(muse).not.toHaveTextContent('(Medium)')
         fireEvent.click(muse)
         fireEvent.click(screen.getByRole('button', { name: 'batch.addAnother' }))
         const second = screen.getAllByRole('article')[1]
-        const argon = await within(second).findByRole('button', { name: 'Gemini 4 Argon (High)' })
+        const argon = await within(second).findByRole('button', { name: 'Gemini 4 Argon' })
         expect(argon).not.toHaveTextContent('(High)')
         fireEvent.click(argon)
         expect(within(screen.getAllByRole('article')[0]).getByText('Muse Spark 1.3 (Medium)')).toBeVisible()
@@ -976,7 +976,7 @@ describe('NewSession launch preferences', () => {
         fireEvent.click(screen.getByRole('button', { name: 'batch.duplicate 1' }))
         const duplicate = screen.getAllByRole('article')[2]
         expect(within(duplicate).getByText('Muse Spark 1.3 (Medium)')).toBeVisible()
-        expect(await within(duplicate).findByRole('button', { name: 'Muse Spark 1.3 (Medium)' })).toHaveAttribute('aria-pressed', 'true')
+        expect(await within(duplicate).findByRole('button', { name: 'Muse Spark 1.3' })).toHaveAttribute('aria-pressed', 'true')
         await waitFor(() => expect(screen.getByRole('button', { name: 'batch.launchCount' })).toBeEnabled())
         fireEvent.click(screen.getByRole('button', { name: 'batch.launchCount' }))
         await waitFor(() => expect(launch).toHaveBeenCalledTimes(3))
@@ -1432,6 +1432,37 @@ describe('NewSession launch preferences', () => {
         expect(screen.getByTestId('create')).toBeInTheDocument()
     })
 
+    it('edits configured models across All agents and exposes additions only for a specific agent', async () => {
+        mocks.agyModels = ['low', 'high'].map(effort => ({
+            modelId: `gemini-4-argon-${effort}`, name: `Gemini 4 Argon (${effort})`
+        }))
+        mocks.modelPreferences = [{
+            agent: 'agy', modelId: 'gemini-4-argon', pinned: true, alias: 'Argon work', showInAll: false
+        }]
+        render(<NewSession api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Manage models' }))
+        expect(screen.getByRole('radio', { name: 'newSession.allAgents' })).toBeChecked()
+        expect(screen.getByRole('region', { name: 'Codex' })).toBeVisible()
+        const agyModels = within(screen.getByRole('region', { name: 'Antigravity' }))
+        expect(agyModels.getByRole('textbox', { name: 'Alias for Gemini 4 Argon' })).toHaveValue('Argon work')
+        expect(agyModels.getByRole('checkbox', { name: 'Show Gemini 4 Argon in All agents' })).not.toBeChecked()
+        expect(screen.queryByRole('combobox', { name: 'Choose a model' })).not.toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: /^Add(?: |$)/ })).not.toBeInTheDocument()
+        expect(screen.queryByRole('combobox', { name: 'Effort for GPT-5.6 Sol' })).not.toBeInTheDocument()
+
+        fireEvent.change(agyModels.getByRole('combobox', { name: 'Effort for Gemini 4 Argon' }), { target: { value: 'low' } })
+        await waitFor(() => expect(mocks.saveModelPreference).toHaveBeenLastCalledWith(expect.objectContaining({
+            agent: 'agy', modelId: 'gemini-4-argon', reasoningEffort: 'low', alias: 'Argon work', showInAll: false
+        })))
+
+        fireEvent.click(screen.getByRole('radio', { name: 'Codex' }))
+        expect(screen.getByRole('combobox', { name: 'Choose a model' })).toBeVisible()
+        fireEvent.click(screen.getByRole('radio', { name: 'newSession.allAgents' }))
+        expect(screen.getByRole('region', { name: 'Antigravity' })).toBeVisible()
+        expect(screen.queryByRole('combobox', { name: 'Choose a model' })).not.toBeInTheDocument()
+    })
+
     it('opens Codex on GPT-6.1 Terra with Fast and orders the three requested badges', async () => {
         render(
             <NewSession
@@ -1487,17 +1518,24 @@ describe('NewSession launch preferences', () => {
         expect(screen.getByRole('option', { name: 'GPT-5.6 Sol' })).toHaveValue('gpt-5.6-sol')
     })
 
-    it('uses the Codex catalog name until a user alias replaces it', async () => {
+    it('shows both Codex name sources and applies the saved alias by itself', async () => {
         mocks.codexTerraName = 'Catalog Terra'
         render(<NewSession api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
         await act(async () => {})
-        expect(screen.getByRole('button', { name: 'Catalog Terra' })).toBeVisible()
+        expect(screen.getByRole('button', { name: 'GPT-6.1 Terra' })).toBeVisible()
         fireEvent.click(screen.getByRole('radio', { name: 'Codex' }))
         fireEvent.click(screen.getByRole('button', { name: 'Manage models' }))
-        const alias = screen.getByRole('textbox', { name: 'Alias for Catalog Terra' })
+        const alias = screen.getByRole('textbox', { name: 'Alias for GPT-6.1 Terra' })
         fireEvent.change(alias, { target: { value: 'My Terra' } })
         fireEvent.blur(alias)
         await waitFor(() => expect(mocks.saveModelPreference).toHaveBeenCalledWith(expect.objectContaining({ alias: 'My Terra' })))
+        fireEvent.change(screen.getByRole('textbox', { name: 'Search models' }), { target: { value: 'My Terra' } })
+        const catalogName = screen.getByText('Catalog Terra', { exact: true })
+        expect(catalogName).toBeVisible()
+        expect(catalogName.parentElement).toHaveTextContent('Catalog Terra | GPT-6.1 Terra')
+        expect(screen.getByText('GPT-6.1 Terra', { exact: true })).toBeVisible()
+        expect(screen.getByRole('textbox', { name: 'Alias for GPT-6.1 Terra' })).toHaveValue('My Terra')
+        expect(screen.queryByRole('textbox', { name: 'Alias for GPT-5.6 Sol' })).not.toBeInTheDocument()
         fireEvent.click(screen.getByRole('button', { name: 'Hide models' }))
         await waitFor(() => expect(screen.getByRole('button', { name: 'My Terra' })).toBeVisible())
         fireEvent.click(screen.getByTestId('create'))
@@ -1507,7 +1545,6 @@ describe('NewSession launch preferences', () => {
     it('pins a discovered Codex model and applies its saved alias without changing the launch id', async () => {
         render(<NewSession api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
         await act(async () => {})
-        expect(screen.queryByRole('button', { name: 'Manage models' })).toBeNull()
         fireEvent.click(screen.getByRole('radio', { name: 'Codex' }))
         fireEvent.click(screen.getByRole('button', { name: 'Manage models' }))
         const alias = screen.getByRole('textbox', { name: 'Alias for GPT-5.6 Sol' })
@@ -1516,6 +1553,7 @@ describe('NewSession launch preferences', () => {
         await waitFor(() => expect(mocks.saveModelPreference).toHaveBeenCalledWith({
             agent: 'codex', modelId: 'gpt-5.6-sol', pinned: false, hidden: false, alias: 'My Sol', reasoningEffort: null, speed: null, showInAll: true
         }))
+        expect(await screen.findByRole('option', { name: 'My Sol' })).toHaveValue('gpt-5.6-sol')
         fireEvent.click(screen.getByRole('button', { name: 'Add GPT-5.6 Sol' }))
         await waitFor(() => expect(mocks.saveModelPreference).toHaveBeenLastCalledWith(expect.objectContaining({ modelId: 'gpt-5.6-sol', pinned: true })))
         fireEvent.click(screen.getByRole('button', { name: 'Hide models' }))
@@ -1607,7 +1645,7 @@ describe('NewSession launch preferences', () => {
         mocks.agyModels = [{ modelId: 'gemini-4-argon-high', name: 'Gemini 4 Argon (High)' }]
         mocks.modelPreferences = [{ agent: 'agy', modelId: 'gemini-4-argon', pinned: true, alias: null, showInAll: true }]
         render(<NewSession initialAgent="codex" api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
-        await waitFor(() => expect(screen.getByRole('button', { name: 'Gemini 4 Argon' })).toBeInTheDocument())
+        expect(await screen.findByRole('button', { name: 'Gemini 4 Argon', description: 'Antigravity' })).toBeVisible()
     })
 
     it('groups Antigravity Argon variants and launches the selected effort', async () => {
@@ -2237,7 +2275,7 @@ describe('NewSession launch preferences', () => {
         await act(async () => {})
 
         await waitFor(() => expect(screen.getByTestId('create')).toBeEnabled())
-        expect(screen.getByRole('button', { name: 'Muse Spark 1.3 (Medium)' })).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Muse Spark 1.3' })).toBeInTheDocument()
         await waitFor(() => expect(getMachineOpencodeModelsForCwd).toHaveBeenCalledTimes(1))
         expect(getMachineOpencodeModelVariants.mock.calls.length).toBe(0)
         fireEvent.click(screen.getByTestId('create'))
@@ -2263,7 +2301,7 @@ describe('NewSession launch preferences', () => {
         await act(async () => {})
         fireEvent.click(screen.getByRole('button', { name: 'Sonnet 5.5' }))
         await waitFor(() => expect(screen.getByRole('button', { name: 'Sonnet 5.5' })).toHaveAttribute('aria-pressed', 'true'))
-        expect(screen.getByRole('button', { name: 'Muse Spark 1.3 (Medium)' })).toHaveAttribute('aria-pressed', 'false')
+        expect(screen.getByRole('button', { name: 'Muse Spark 1.3' })).toHaveAttribute('aria-pressed', 'false')
         await waitFor(() => expect(screen.getByTestId('create')).toBeEnabled())
         fireEvent.click(screen.getByTestId('create'))
         await waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({
@@ -2271,7 +2309,7 @@ describe('NewSession launch preferences', () => {
         })))
     })
 
-    it('shows only saved aliases and OpenCode catalog names in Manage models', async () => {
+    it('shows OpenCode catalog names and editable aliases in Manage models', async () => {
         mocks.directoryExists = true
         const deepseek = 'opencode-go/deepseek-v4.1-flash'
         const muse = 'opencode-go/muse-spark-1.3-contributor'
@@ -2288,8 +2326,10 @@ describe('NewSession launch preferences', () => {
         fireEvent.click(screen.getByRole('radio', { name: 'OpenCode' }))
         fireEvent.click(await screen.findByRole('button', { name: 'Manage models' }))
 
-        expect(await screen.findByRole('textbox', { name: 'Alias for OpenCode Go / DeepSeek V4.1 Flash 1017' })).toHaveValue('')
-        expect(screen.getByRole('textbox', { name: 'Alias for My Muse (High)' })).toHaveValue('My Muse (High)')
+        expect(await screen.findByRole('textbox', { name: 'Alias for DeepSeek V4.1 Flash' })).toHaveValue('')
+        expect(screen.getByRole('textbox', { name: 'Alias for Muse Spark 1.3' })).toHaveValue('My Muse (High)')
+        expect(screen.getByText('OpenCode Go / Muse Spark 1.3 Contributor', { exact: true })).toBeVisible()
+        expect(screen.getByText('Muse Spark 1.3', { exact: true })).toBeVisible()
     })
 
     it('launches DeepSeek V4.1 Flash from the quick pick even when the discovered catalog omits it', async () => {
@@ -2298,9 +2338,9 @@ describe('NewSession launch preferences', () => {
         render(<NewSession initialAgent="opencode" api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
         await act(async () => {})
 
-        fireEvent.click(screen.getByRole('button', { name: 'DeepSeek V4.1 Flash (Max)' }))
-        await waitFor(() => expect(screen.getByRole('button', { name: 'DeepSeek V4.1 Flash (Max)' })).toHaveAttribute('aria-pressed', 'true'))
-        expect(screen.getByRole('button', { name: 'Muse Spark 1.3 (Medium)' })).toHaveAttribute('aria-pressed', 'false')
+        fireEvent.click(screen.getByRole('button', { name: 'DeepSeek V4.1 Flash' }))
+        await waitFor(() => expect(screen.getByRole('button', { name: 'DeepSeek V4.1 Flash' })).toHaveAttribute('aria-pressed', 'true'))
+        expect(screen.getByRole('button', { name: 'Muse Spark 1.3' })).toHaveAttribute('aria-pressed', 'false')
         await waitFor(() => expect(screen.getByTestId('create')).toBeEnabled())
         fireEvent.click(screen.getByTestId('create'))
         await waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({
@@ -2336,8 +2376,8 @@ describe('NewSession launch preferences', () => {
             <NewSession initialAgent="opencode" api={catalogApi} machines={[machine]} initialMachineId={machine.id} initialDirectory={'C:\\repo'} onSuccess={mocks.onSuccess} onCancel={() => {}} />
         </QueryClientProvider>)
 
-        const deepSeekBadge = () => screen.getByRole('button', { name: 'DeepSeek V4.1 Flash (Max)' })
-        fireEvent.click(await screen.findByRole('button', { name: 'DeepSeek V4.1 Flash (Max)' }))
+        const deepSeekBadge = () => screen.getByRole('button', { name: 'DeepSeek V4.1 Flash' })
+        fireEvent.click(await screen.findByRole('button', { name: 'DeepSeek V4.1 Flash' }))
         expect(deepSeekBadge()).toHaveAttribute('aria-pressed', 'true')
         fireEvent.click(screen.getByRole('button', { name: nextDirectory }))
         await waitFor(() => expect(getMachineOpencodeModelsForCwd).toHaveBeenCalledWith(machine.id, nextDirectory))
@@ -2366,7 +2406,7 @@ describe('NewSession launch preferences', () => {
         await act(async () => {})
         const effort = screen.getByRole('group', { name: 'newSession.effort' })
         await waitFor(() => expect(within(effort).getByRole('button', { name: 'Low' })).toHaveAttribute('aria-pressed', 'true'))
-        fireEvent.click(screen.getByRole('button', { name: 'DeepSeek V4.1 Flash (Max)' }))
+        fireEvent.click(screen.getByRole('button', { name: 'DeepSeek V4.1 Flash' }))
         expect(within(effort).getByRole('button', { name: 'High' })).toHaveAttribute('aria-pressed', 'true')
         fireEvent.click(within(effort).getByRole('button', { name: 'Low' }))
         await waitFor(() => expect(screen.getByTestId('create')).toBeEnabled(), { timeout: 5000 })
@@ -2393,13 +2433,13 @@ describe('NewSession launch preferences', () => {
         mocks.spawnSession.mockResolvedValue({ type: 'success', sessionId: 'opencode-session' })
         render(<NewSession initialAgent="opencode" api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
         await act(async () => {})
-        const argon = screen.getByRole('button', { name: 'Gemini 4 Argon (High)' })
+        const argon = screen.getByRole('button', { name: 'Gemini 4 Argon' })
         expect(argon).toHaveAttribute('aria-pressed', 'true')
         expect(screen.getAllByRole('button').indexOf(argon)).toBeLessThan(
-            screen.getAllByRole('button').indexOf(screen.getByRole('button', { name: 'Muse Spark 1.3 (Medium)' }))
+            screen.getAllByRole('button').indexOf(screen.getByRole('button', { name: 'Muse Spark 1.3' }))
         )
         if (returnToDefault) {
-            fireEvent.click(screen.getByRole('button', { name: 'DeepSeek V4.1 Flash (Max)' }))
+            fireEvent.click(screen.getByRole('button', { name: 'DeepSeek V4.1 Flash' }))
             fireEvent.click(argon)
         }
         await waitFor(() => expect(screen.getByTestId('create')).toBeEnabled())
@@ -2414,8 +2454,8 @@ describe('NewSession launch preferences', () => {
     })
 
     it.each([
-        { label: 'Gemini 4 Argon (High)', model: 'opencode-go/gemini-4-argon', effort: 'high' },
-        { label: 'DeepSeek V4.1 Flash (Max)', model: 'opencode-go/deepseek-v4.1-flash', effort: 'max' },
+        { label: 'Gemini 4 Argon', model: 'opencode-go/gemini-4-argon', effort: 'high' },
+        { label: 'DeepSeek V4.1 Flash', model: 'opencode-go/deepseek-v4.1-flash', effort: 'max' },
     ])('pins $label to $effort despite stale remembered effort', async ({label, model, effort}) => {
         savePreferredAgent('opencode')
         savePreferredLaunchSettings('machine-1', 'opencode', {
@@ -2438,7 +2478,7 @@ describe('NewSession launch preferences', () => {
         mocks.spawnSession.mockResolvedValue({ type: 'success', sessionId: 'muse-session' })
         render(<NewSession initialAgent="opencode" api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory={'C:\\repo'} onSuccess={mocks.onSuccess} onCancel={() => {}} />)
         await act(async () => {})
-        fireEvent.click(screen.getByRole('button', { name: 'Muse Spark 1.3 (Medium)' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Muse Spark 1.3' }))
         await waitFor(() => expect(screen.getByTestId('create')).toBeEnabled())
         fireEvent.click(screen.getByTestId('create'))
         await waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({
@@ -2503,7 +2543,7 @@ describe('NewSession launch preferences', () => {
         mocks.spawnSession.mockResolvedValue({ type: 'success', sessionId: 'opencode-session' })
         render(<NewSession initialAgent="opencode" api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
         await act(async () => {})
-        await waitFor(() => expect(screen.getByRole('button', { name: 'Gemini 4 Argon (High)' })).toHaveAttribute('aria-pressed', 'true'))
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Gemini 4 Argon' })).toHaveAttribute('aria-pressed', 'true'))
         fireEvent.click(screen.getByTestId('create'))
         await waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({
             agent: 'opencode',
@@ -3477,7 +3517,7 @@ describe('NewSession fork launch defaults', () => {
         render(<NewSession api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
         await act(async () => {})
         const choices = screen.getByRole('region', { name: 'newSession.model' })
-        expect(within(choices).getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual(['GPT-6.1 Terra', 'GPT-6 Sol', 'GPT-6.1 Sol', 'GPT-6 Luna', 'GLM 5.3 Flash', 'GLM 5.3', 'Gemini 4 Argon (High)', 'Muse Spark 1.3 (Medium)', 'DeepSeek V4.1 Flash (Max)', 'Gemini 3.8 Flash (High)', 'Grok 4.7 Extra High', 'Composer 2.5', ...(minimaxAvailable ? ['MiniMax M3.1-Flash-Preview'] : [])])
+        expect(within(choices).getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual(['GPT-6.1 Terra', 'GPT-6 Sol', 'GPT-6.1 Sol', 'GPT-6 Luna', 'GLM 5.3 Flash', 'GLM 5.3', 'Gemini 4 Argon', 'Muse Spark 1.3', 'DeepSeek V4.1 Flash', 'Gemini 3.8 Flash (High)', 'Grok 4.7 Extra High', 'Composer 2.5', ...(minimaxAvailable ? ['MiniMax M3.1-Flash-Preview'] : [])])
         expect(screen.getByRole('button', { name: 'GPT-6.1 Terra' })).toHaveAttribute('aria-pressed', 'true')
         expect(screen.getByRole('button', { name: 'GPT-6.1 Terra' }).querySelector('svg')).not.toBeNull()
         expect(screen.getByRole('button', { name: 'GPT-6 Luna' })).toBeVisible()
@@ -3509,18 +3549,18 @@ describe('NewSession fork launch defaults', () => {
         await act(async () => {})
         expect(screen.queryByLabelText('newSession.allAgents')).toBeNull()
         expect(screen.getAllByRole('radio').every(input => !(input as HTMLInputElement).checked)).toBe(true)
-        expect(screen.getByRole('button', { name: 'Muse Spark 1.3 (Medium)' })).toBeVisible()
-        expect(screen.getByRole('button', { name: 'Muse Spark 1.3 (Medium)' })).not.toHaveTextContent('(Medium)')
+        expect(screen.getByRole('button', { name: 'Muse Spark 1.3' })).toBeVisible()
+        expect(screen.getByRole('button', { name: 'Muse Spark 1.3' })).not.toHaveTextContent('(Medium)')
         expect(screen.getByRole('button', { name: 'GPT-6 Luna' })).toBeVisible()
         fireEvent.click(screen.getByRole('radio', { name: 'OpenCode' }))
         expect(screen.getByRole('radio', { name: 'OpenCode' })).toBeChecked()
-        expect(screen.getByRole('button', { name: 'DeepSeek V4.1 Flash (Max)' })).toBeVisible()
+        expect(screen.getByRole('button', { name: 'DeepSeek V4.1 Flash' })).toBeVisible()
         expect(screen.queryByRole('button', { name: 'GPT-6.1 Sol' })).toBeNull()
-        fireEvent.click(screen.getByRole('button', { name: 'Muse Spark 1.3 (Medium)' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Muse Spark 1.3' }))
         fireEvent.click(screen.getByRole('radio', { name: 'OpenCode' }))
         expect(screen.getAllByRole('radio').every(input => !(input as HTMLInputElement).checked)).toBe(true)
         expect(screen.getByRole('button', { name: 'GPT-6.1 Sol' })).toBeVisible()
-        expect(screen.getByRole('button', { name: 'Muse Spark 1.3 (Medium)' })).toHaveAttribute('aria-pressed', 'true')
+        expect(screen.getByRole('button', { name: 'Muse Spark 1.3' })).toHaveAttribute('aria-pressed', 'true')
         expect(screen.getByTestId('create')).toBeEnabled()
         fireEvent.click(screen.getByTestId('create'))
         await waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({ agent: 'opencode', model: 'opencode-go/muse-spark-1.3-contributor', modelReasoningEffort: 'medium', serviceTier: undefined })))

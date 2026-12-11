@@ -20,6 +20,7 @@ import { useScratchlistCount } from '@/lib/use-scratchlist-count'
 import { formatReopenError } from '@/lib/reopenError'
 import { formatReasoningLabel, getReasoningEffortForFlavor } from '@/lib/codexStatusLabels'
 import { modelChipText, prettyModelName } from '@/lib/modelChipLabel'
+import type { SessionCodexModelOption } from '@/lib/sessionModelLabel'
 import { formatCodexReasoningEffortLabel } from '@/components/AssistantChat/codexReasoningEffortOptions'
 import { retargetSharePendingTransfer } from '@/lib/sharePendingState'
 import { useSessionModelLabel } from '@/hooks/useSessionModelLabel'
@@ -180,6 +181,7 @@ function ModelChangingStatus() {
 
 export function SessionHeader(props: {
     session: Session
+    codexModelOption?: SessionCodexModelOption
     serviceTier?: string | null
     onBack: () => void
     onToggleFiles?: () => void
@@ -272,7 +274,7 @@ export function SessionHeader(props: {
         const baseUrl = (import.meta.env.VITE_CODE_SERVER_URL || 'https://code.local').replace(/\/+$/, '')
         return buildExternalEditorFolderUrl(baseUrl, session.metadata.path)
     }, [session.metadata?.path])
-    const modelLabel = useSessionModelLabel({ session, api })
+    const modelLabel = useSessionModelLabel({ session, api, codexModelOption: props.codexModelOption })
     const isModelChanging = useIsMutating({
         mutationKey: sessionModelMutationKey(session.id),
         exact: true,
@@ -307,16 +309,20 @@ export function SessionHeader(props: {
         || null
     const projectLabel = projectDirectory ? basename(projectDirectory) : null
     const projectHue = projectDirectory ? getProjectLabelHue(projectDirectory) : null
+    const codexModelOption = props.codexModelOption
     const modelChip = !modelLabel ? null
         : agentFlavor === 'opencode' ? modelLabel.value
             : modelChipText({
-                name: modelLabel.value,
+                name: codexModelOption?.label ?? modelLabel.value,
+                alias: codexModelOption?.alias,
                 wireId: session.model,
                 flavor: agentFlavor,
                 modelReasoningEffort: session.modelReasoningEffort,
                 effort: session.effort,
                 speedLabel,
             })
+    const modelDetailsLabel = !modelLabel ? null
+        : agentFlavor === 'codex' || agentFlavor === 'opencode' ? modelLabel.value : prettyModelName(modelLabel.value)
     const showMobileModel = headerMetadata.model && modelChip !== null
     const mobileSecondary = selectMobileSessionHeaderSecondary({
         project: headerMetadata.project && projectLabel !== null,
@@ -755,7 +761,7 @@ export function SessionHeader(props: {
                     </DialogHeader>
                     <dl className="mt-4 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
                         {agentLabel ? <><dt className="text-[var(--app-hint)]">{t('session.item.agent')}</dt><dd className="min-w-0 break-all">{agentLabel}</dd></> : null}
-                        {modelLabel ? <><dt className="text-[var(--app-hint)]">{t('session.item.model')}</dt><dd className="min-w-0 break-all">{agentFlavor === 'opencode' ? modelLabel.value : prettyModelName(modelLabel.value)}</dd></> : null}
+                        {modelDetailsLabel ? <><dt className="text-[var(--app-hint)]">{t('session.item.model')}</dt><dd className="min-w-0 break-all">{modelDetailsLabel}</dd></> : null}
                         {gitBranch ? <><dt className="text-[var(--app-hint)]">{t('session.item.branch')}</dt><dd className="min-w-0 break-all select-text">{gitBranch}</dd></> : null}
                         {reasoningEffort ? <><dt className="text-[var(--app-hint)]">{t('settings.display.sessionHeader.reasoning')}</dt><dd className="min-w-0 break-all">{formatCodexReasoningEffortLabel(reasoningEffort)}</dd></> : null}
                         {machineLabel ? <><dt className="text-[var(--app-hint)]">{t('session.item.machine')}</dt><dd className="min-w-0 break-all">{machineLabel}</dd></> : null}
