@@ -2054,7 +2054,8 @@ export function HappyThread(props: {
             if (role === 'user' || role === 'assistant') {
                 snapshots.push({
                     html: current.outerHTML,
-                    text: (current.innerText || current.textContent || '').trim()
+                    text: (current.innerText || current.textContent || '').trim(),
+                    role,
                 })
             }
             current = current.nextElementSibling

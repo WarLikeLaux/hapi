@@ -6,6 +6,69 @@ function pngSize(bytes: Buffer): { width: number; height: number } {
     return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) }
 }
 
+for (const { kind, title, viewportWidth, sourceWidth } of [
+    { kind: 'long-cell', title: 'fits a full-width table preview on a phone and exports a full-size PNG', viewportWidth: 361 },
+    { kind: 'columns', title: 'fits all columns into the phone preview and PNG', viewportWidth: 361 },
+    { kind: 'columns', title: 'exports all columns from a narrow desktop chat', viewportWidth: 900, sourceWidth: 440 },
+]) {
+    test(title, async ({ page }, testInfo) => {
+        await page.setViewportSize({ width: viewportWidth, height: 738 })
+        await page.goto(`/e2e-fixtures/share-turn-fixture.html?wideTable=${kind}`)
+        const source = page.getByTestId('source-turn')
+        if (sourceWidth) await source.evaluate((element, width) => { element.style.width = `${width}px` }, sourceWidth)
+        await source.locator('tbody tr:last-child td:last-child').evaluate((cell) => {
+            const marker = document.createElement('span')
+            marker.style.cssText = 'display:block;width:10px;height:6px;margin-left:auto;background:#ff00ff'
+            cell.appendChild(marker)
+        })
+        await page.getByRole('button', { name: 'Open share preview' }).click()
+
+        const dialog = page.getByRole('dialog')
+        const preview = dialog.locator('.hapi-share-preview-root')
+        const wrapper = dialog.locator('.aui-md-table-wrapper')
+        await expect(dialog.getByRole('button', { name: 'Copy', exact: true })).toBeEnabled()
+        await expect.poll(() => wrapper.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(Boolean(sourceWidth))
+        if (!sourceWidth) {
+            const widths = await preview.evaluate((element) => ({
+                layout: element.offsetWidth,
+                displayed: element.getBoundingClientRect().width
+            }))
+            expect(widths.layout).toBeGreaterThanOrEqual(960)
+            expect(widths.displayed).toBeLessThan(viewportWidth)
+        }
+        const lastColumn = dialog.getByRole('columnheader', { name: 'State' })
+        await lastColumn.scrollIntoViewIfNeeded()
+        await expect(lastColumn).toBeInViewport({ ratio: 0.98 })
+
+        const downloadPromise = page.waitForEvent('download')
+        await dialog.getByRole('button', { name: 'Download' }).click()
+        const path = testInfo.outputPath('wide-table.png')
+        await (await downloadPromise).saveAs(path)
+        const bytes = await readFile(path)
+        if (kind === 'columns') {
+            expect(pngSize(bytes).width).toBeGreaterThan((sourceWidth ? sourceWidth + 40 : 960) * 2)
+        } else {
+            expect(pngSize(bytes).width).toBe(1920)
+        }
+        const hasBottomRightCell = await page.evaluate(async (base64) => {
+            const image = new Image()
+            image.src = `data:image/png;base64,${base64}`
+            await image.decode()
+            const canvas = document.createElement('canvas')
+            canvas.width = image.naturalWidth
+            canvas.height = image.naturalHeight
+            const context = canvas.getContext('2d')
+            if (!context) throw new Error('Missing canvas context')
+            context.drawImage(image, 0, 0)
+            const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data
+            return pixels.some((channel, index) => (
+                index % 4 === 0 && channel === 255 && pixels[index + 1] === 0 && pixels[index + 2] === 255
+            ))
+        }, bytes.toString('base64'))
+        expect(hasBottomRightCell).toBe(true)
+    })
+}
+
 for (const viewport of [
     { name: 'desktop', width: 1280, height: 2200, theme: 'light' },
     { name: 'mobile', width: 390, height: 844, theme: 'light' },
@@ -83,7 +146,7 @@ for (const viewport of [
     })
 }
 
-test('exports a text-only user fallback alongside assistant DOM', async ({ page }, testInfo) => {
+test('exports a text-only user fallback by default and removes it in answer-only mode', async ({ page }, testInfo) => {
     await page.goto('/e2e-fixtures/share-turn-fixture.html?fallback=user')
     await page.getByRole('button', { name: 'Open share preview' }).click()
 
@@ -103,6 +166,20 @@ test('exports a text-only user fallback alongside assistant DOM', async ({ page 
     expect(bytes.byteLength).toBeGreaterThan(80_000)
     expect(size.width).toBe(1920)
     expect(size.height).toBeGreaterThan(1_000)
+
+    await dialog.getByRole('checkbox', { name: 'Only agent response' }).check()
+    await expect(dialog.getByText(/这个失败不用说吧/)).toHaveCount(0)
+    await expect(dialog.getByText('Complex response fixture')).toBeVisible()
+
+    const answerDownloadPromise = page.waitForEvent('download')
+    await dialog.getByRole('button', { name: 'Download' }).click()
+    const answerDownload = await answerDownloadPromise
+    const answerPath = testInfo.outputPath('answer-only-export.png')
+    await answerDownload.saveAs(answerPath)
+    const answerSize = pngSize(await readFile(answerPath))
+    expect(answerDownload.suggestedFilename()).toMatch(/^HAPI-Agent response-\d{14}\.png$/)
+    expect(answerSize.width).toBe(size.width)
+    expect(answerSize.height).toBeLessThan(size.height)
 })
 
 test('keeps a stripped tool-only assistant snapshot out of the export', async ({ page }, testInfo) => {
@@ -218,7 +295,7 @@ test('localizes the share dialog actions in Chinese', async ({ page }) => {
     await expect(dialog.getByText('Generated by HAPI', { exact: true })).toBeVisible()
     await expect(dialog.getByRole('button', { name: '取消' })).toHaveCount(0)
     await expect(dialog.getByRole('button', { name: '复制' }).last()).toBeVisible()
-    await expect(dialog.getByRole('button', { name: '分享' })).toBeVisible()
+    await expect(dialog.getByRole('button', { name: '分享', exact: true })).toHaveCount(0)
     await expect(dialog.getByRole('button', { name: '下载' })).toBeVisible()
 })
 
@@ -400,6 +477,24 @@ test('preserves the desktop source width but keeps mobile export width stable', 
     expect(pngSize(await readFile(mobilePath)).width).toBe(1920)
 })
 
+test('exports the same full-size table PNG on phone and desktop at the same layout width', async ({ page }) => {
+    const exports: Buffer[] = []
+    for (const width of [361, 1120]) {
+        await page.setViewportSize({ width, height: 900 })
+        await page.goto('/e2e-fixtures/share-turn-fixture.html?wideTable=long-cell')
+        await page.getByRole('button', { name: 'Open share preview' }).click()
+        const dialog = page.getByRole('dialog')
+        const downloadPromise = page.waitForEvent('download')
+        await dialog.getByRole('button', { name: 'Download' }).click()
+        const path = await (await downloadPromise).path()
+        exports.push(await readFile(path))
+    }
+
+    const [phone, desktop] = exports
+    expect(pngSize(phone).width).toBe(1920)
+    expect(phone.equals(desktop)).toBe(true)
+})
+
 test('keeps a landscape touch device on the fixed mobile export path', async ({ page }, testInfo) => {
     await page.addInitScript(() => {
         const nativeMatchMedia = window.matchMedia.bind(window)
@@ -445,41 +540,35 @@ test('allows three or more attachments to wrap instead of shrinking into one row
     await expect(mediaGrid.locator(':scope > button')).toHaveCount(3)
 })
 
-test('uses a prepared PNG while native share still has click activation', async ({ page }) => {
+test('copies the full-size PNG from the phone dialog with click activation', async ({ page }) => {
+    await page.setViewportSize({ width: 361, height: 738 })
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
     await page.addInitScript(() => {
-        const state = { calls: 0, active: false, fileType: '', fileName: '' }
-        Object.defineProperty(window, '__hapiShareTest', { value: state, configurable: true })
-        Object.defineProperty(navigator, 'canShare', {
+        const write = navigator.clipboard.write.bind(navigator.clipboard)
+        Object.defineProperty(navigator.clipboard, 'write', {
             configurable: true,
-            value: () => true
-        })
-        Object.defineProperty(navigator, 'share', {
-            configurable: true,
-            value: (data: ShareData) => {
-                state.calls += 1
-                state.active = navigator.userActivation?.isActive ?? false
-                state.fileType = data.files?.[0]?.type ?? ''
-                state.fileName = data.files?.[0]?.name ?? ''
-                return Promise.resolve()
+            value: (items: ClipboardItem[]) => {
+                document.documentElement.dataset.copyActivation = String(navigator.userActivation.isActive)
+                return write(items)
             }
         })
     })
-    await page.goto('/e2e-fixtures/share-turn-fixture.html')
+    await page.goto('/e2e-fixtures/share-turn-fixture.html?wideTable=long-cell')
     await page.getByRole('button', { name: 'Open share preview' }).click()
 
-    const shareButton = page.getByRole('dialog').getByRole('button', { name: 'Share' })
-    await expect(shareButton).toBeEnabled()
-    await shareButton.click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.getByRole('button', { name: 'Share', exact: true })).toHaveCount(0)
+    await expect(dialog.getByRole('button', { name: 'Download', exact: true })).toBeVisible()
+    await dialog.getByRole('checkbox', { name: 'Only agent response' }).check()
 
-    await expect.poll(() => page.evaluate(() => {
-        return (window as typeof window & { __hapiShareTest: { calls: number } }).__hapiShareTest.calls
-    })).toBe(1)
-    const result = await page.evaluate(() => {
-        return (window as typeof window & {
-            __hapiShareTest: { active: boolean; fileType: string; fileName: string }
-        }).__hapiShareTest
+    await dialog.getByRole('button', { name: 'Copy', exact: true }).click()
+    await expect(dialog.getByRole('button', { name: 'Copied', exact: true })).toBeVisible()
+    await expect(page.locator('html')).toHaveAttribute('data-copy-activation', 'true')
+
+    const png = await page.evaluate(async () => {
+        const [item] = await navigator.clipboard.read()
+        const blob = await item.getType('image/png')
+        return Array.from(new Uint8Array(await blob.slice(0, 24).arrayBuffer()))
     })
-    expect(result.active).toBe(true)
-    expect(result.fileType).toBe('image/png')
-    expect(result.fileName).toMatch(/^HAPI-Complex HAPI turn-\d{14}\.png$/)
+    expect(pngSize(Buffer.from(png)).width).toBe(1920)
 })
