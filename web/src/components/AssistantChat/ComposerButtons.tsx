@@ -900,13 +900,13 @@ export function ComposerButtons(props: {
                     settings sheet, so the label is not a control. */}
                 {props.modelValueLabel ? (
                     <span
-                        title={props.modelWireId || props.modelValueLabel}
-                        className="flex h-8 items-center gap-1 rounded-full px-1 text-xs font-medium text-[var(--app-fg)]/60"
+                        title={props.modelWireId ? `${props.modelValueLabel}\n${props.modelWireId}` : props.modelValueLabel}
+                        className="flex h-8 min-w-0 items-center gap-1 rounded-full px-1 text-xs font-medium text-[var(--app-fg)]/60"
                     >
                         {props.agentFlavor ? (
                             <AgentFlavorIcon flavor={props.agentFlavor} className="h-3.5 w-3.5 shrink-0" />
                         ) : null}
-                        {props.modelValueLabel}
+                        <span className="truncate">{props.modelValueLabel}</span>
                     </span>
                 ) : null}
                 </ToolbarItemSlot>

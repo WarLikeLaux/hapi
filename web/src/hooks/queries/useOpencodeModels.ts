@@ -3,8 +3,9 @@ import type { OpencodeModelsResponse } from '@hapi/protocol/apiTypes'
 import { useMemo } from 'react'
 import type { ApiClient } from '@/api/client'
 import type { OpencodeModelSummary } from '@/types/api'
-import { getOpencodeModelDisplayLabel } from '@/lib/modelChipLabel'
+import { resolveModelDisplayLabel, getOpencodeModelDisplayName } from '@/lib/modelChipLabel'
 import { queryKeys } from '@/lib/query-keys'
+import { useModelPreferencesQuery } from './useModelPreferencesQuery'
 
 export function shouldRetryOpencodeModelsQuery(failureCount: number): boolean {
     return failureCount < 3
@@ -51,11 +52,7 @@ export function useOpencodeSessionModels(args: {
             query.state.dataUpdateCount + query.state.errorUpdateCount
         ),
     })
-    const { data: preferences } = useQuery({
-        queryKey: queryKeys.modelPreferences,
-        queryFn: enabled && api ? () => api.getModelPreferences() : skipToken,
-        refetchOnWindowFocus: true,
-    })
+    const { data: preferences } = useModelPreferencesQuery(api, enabled)
     const modelId = args.model?.trim() || (catalogEnabled ? catalog?.currentModelId ?? null : null)
     const availableModels = catalogEnabled ? catalog?.availableModels ?? EMPTY_MODELS : EMPTY_MODELS
     return useMemo(() => {
@@ -63,7 +60,7 @@ export function useOpencodeSessionModels(args: {
             .filter((row) => row.agent === 'opencode')
             .map((row) => [row.modelId, row]))
         const available = new Map(availableModels.map((entry) => [entry.modelId, entry]))
-        const labelFor = (id: string) => getOpencodeModelDisplayLabel(id, available.get(id)?.name, saved.get(id)?.alias)
+        const labelFor = (id: string) => resolveModelDisplayLabel(getOpencodeModelDisplayName(id, available.get(id)?.name), saved.get(id)?.alias)
 
         const options: Array<{ value: string; label: string }> = []
         const pins = new Set<string>()

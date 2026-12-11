@@ -24,6 +24,7 @@ import { useTranslation } from '@/lib/use-translation'
 import { CloseIcon } from '@/components/icons'
 import { ShareTurnDialog } from '@/components/AssistantChat/ShareTurnDialog'
 import { useSessionModelLabel } from '@/hooks/useSessionModelLabel'
+import type { SessionCodexModelOption } from '@/lib/sessionModelLabel'
 import { getSessionTitle } from '@/lib/sessionTitle'
 import { getSessionSpeedLabel } from '@/lib/sessionFastMode'
 import type { OlderLoadOutcome } from '@/lib/message-window-store'
@@ -553,6 +554,7 @@ export function ConversationOutlinePanel(props: {
 export function HappyThread(props: {
     api: ApiClient
     session: Session
+    codexModelOption?: SessionCodexModelOption
     serviceTier?: string | null
     sessionId: string
     metadata: SessionMetadataSummary | null
@@ -610,7 +612,7 @@ export function HappyThread(props: {
     )
     const shareTitle = shareTurn ? getSessionTitle(props.session) : ''
     const shareRelativeTimeTick = useMinuteTick(headerMetadata.lastActive && shareDialogOpen)
-    const shareModelLabel = useSessionModelLabel({ session: props.session, api: props.api })
+    const shareModelLabel = useSessionModelLabel({ session: props.session, api: props.api, codexModelOption: props.codexModelOption })
     const shareMetadataItems = useMemo(() => {
         const agentFlavor = props.session.metadata?.flavor ?? null
         const agentLabel = agentFlavor?.trim() || null

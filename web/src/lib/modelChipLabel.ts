@@ -4,6 +4,7 @@ import {
     CODEX_HARDCODED_OPTIONS,
     OPENCODE_HARDCODED_LABEL,
     OPENCODE_HARDCODED_MODEL_ID,
+    OPENCODE_HARDCODED_OPTIONS,
 } from '@/components/NewSession/hardcodedModels'
 
 const EFFORT_SUFFIXES = new Set(['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
@@ -93,9 +94,31 @@ function effortWord(
     return formatCodexReasoningEffortLabel(raw)
 }
 
+export function getCodexModelDisplayName(modelId: string, catalogName?: string | null): string {
+    const hapiName = getHapiModelDisplayName('codex', modelId)
+    if (hapiName) return hapiName
+    const name = catalogName?.trim()
+    if (name && name !== modelId) return name
+    return modelId.startsWith('gpt-') ? prettyModelName(modelId).replace(/^GPT (?=\d)/, 'GPT-') : modelId
+}
+
+export function getHapiModelDisplayName(flavor: string, modelId: string): string | undefined {
+    if (flavor === 'codex') {
+        return modelId === 'gpt-6-astra' ? KNOWN_MODEL_NAMES[modelId]
+            : CODEX_HARDCODED_OPTIONS.find(option => option.value === modelId)?.label
+    }
+    if (flavor === 'opencode') return OPENCODE_HARDCODED_OPTIONS.find(option => option.value === modelId)?.label
+    return undefined
+}
+
+export function resolveModelDisplayLabel(name: string, alias?: string | null): string {
+    return alias?.trim() || name
+}
+
 /** Icon sits beside this string: "Grok 4.7 Fast (XHigh)". */
 export function modelChipText(args: {
     name: string
+    alias?: string | null
     wireId?: string | null
     flavor?: string | null
     modelReasoningEffort?: string | null
@@ -108,16 +131,20 @@ export function modelChipText(args: {
     const wireId = args.wireId?.trim() || given
     const parsed = parseSlug(wireId)
     const knownName = KNOWN_MODEL_NAMES[wireId] ?? KNOWN_MODEL_NAMES[basename(wireId)]
-    let name = knownName ?? (given && /[A-Z ]/.test(given) ? given : parsed.name)
-    if (args.flavor === 'opencode') name = name.replace(/\s+Contributor\b/gi, '')
+    const baseName = args.flavor === 'codex'
+        ? getCodexModelDisplayName(wireId, given)
+        : args.flavor === 'opencode' ? getOpencodeModelDisplayName(wireId, given)
+            : knownName ?? (given && /[A-Z ]/.test(given) ? given : parsed.name)
     const effort = effortWord(args.flavor, args.modelReasoningEffort, args.effort, args.effortLabel, parsed.effort)
-    if (args.speedLabel === 'Ultrafast') name += ' Ultrafast'
-    else if ((args.speedLabel || args.fast || parsed.fast) && !/\bfast\b/i.test(name)) name += ' Fast'
-    return effort ? `${name} (${effort})` : name
+    const speed = args.speedLabel === 'Ultrafast' ? 'Ultrafast'
+        : (args.speedLabel || args.fast || parsed.fast) && !/\bfast\b/i.test(baseName) ? 'Fast' : ''
+    const status = [speed, effort && `(${effort})`].filter(Boolean).join(' ')
+    const label = resolveModelDisplayLabel(baseName, args.alias)
+    return status ? `${label} ${status}` : label
 }
 
-export function getOpencodeModelDisplayLabel(modelId: string, catalogName?: string | null, alias?: string | null): string {
-    return alias?.trim() || catalogName?.trim() || modelId
+export function getOpencodeModelDisplayName(modelId: string, catalogName?: string | null): string {
+    return getHapiModelDisplayName('opencode', modelId) ?? (catalogName?.trim() || modelId)
 }
 
 export function prettyModelName(label: string): string {

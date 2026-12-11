@@ -1,13 +1,14 @@
 import { useMemo } from 'react'
 import type { Session } from '@/types/api'
 import type { ApiClient } from '@/api/client'
-import { resolveSessionModelLabel, type SessionModelLabel } from '@/lib/sessionModelLabel'
+import { resolveSessionModelLabel, type SessionCodexModelOption, type SessionModelLabel } from '@/lib/sessionModelLabel'
 import { useMinimaxModelsForSession } from '@/hooks/queries/useMinimaxModelsForSession'
 import { useOpencodeSessionModels } from '@/hooks/queries/useOpencodeModels'
 
 export function useSessionModelLabel(args: {
     session: Session
     api: ApiClient | null
+    codexModelOption?: SessionCodexModelOption
 }): SessionModelLabel | null {
     const agentFlavor = args.session.metadata?.flavor ?? null
     const isMinimax = agentFlavor === 'minimax'
@@ -35,7 +36,8 @@ export function useSessionModelLabel(args: {
                 currentModelId: minimaxState.currentModelId,
                 availableModels: minimaxState.availableModels,
                 catalogEnabled: isMinimax && args.session.active,
+                codexModelOption: args.codexModelOption,
             }),
-        [args.session, agentFlavor, isMinimax, minimaxState.currentModelId, minimaxState.availableModels, opencode.label]
+        [args.session, args.codexModelOption, agentFlavor, isMinimax, minimaxState.currentModelId, minimaxState.availableModels, opencode.label]
     )
 }

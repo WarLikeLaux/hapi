@@ -1,4 +1,5 @@
 import { getAgyModelLabel, getClaudeModelLabel } from '@hapi/protocol'
+import { getCodexModelDisplayName, resolveModelDisplayLabel } from './modelChipLabel'
 
 type SessionModelSource = {
     model?: string | null
@@ -14,6 +15,8 @@ export type SessionModelLabel = {
     key: 'session.item.model'
     value: string
 }
+
+export type SessionCodexModelOption = { label: string; alias?: string | null }
 
 function getModelLabel(model: string): string | null {
     return getAgyModelLabel(model) ?? getClaudeModelLabel(model)
@@ -74,10 +77,16 @@ export function resolveSessionModelLabel(args: {
     currentModelId?: string | null
     availableModels?: ReadonlyArray<DynamicCatalogEntry> | null
     catalogEnabled?: boolean
+    codexModelOption?: SessionCodexModelOption
 }): SessionModelLabel | null {
     const explicitModel = typeof args.session.model === 'string' ? args.session.model.trim() : ''
 
     if (explicitModel) {
+        if (args.agentFlavor === 'codex') {
+            const option = args.codexModelOption
+            const name = getCodexModelDisplayName(explicitModel, option?.label)
+            return { key: 'session.item.model', value: resolveModelDisplayLabel(name, option?.alias) }
+        }
         const staticLabel = getModelLabel(explicitModel)
         const dynamicEntry = findDynamicCatalogEntry(args.availableModels, explicitModel)
         const value = staticLabel ?? dynamicEntry?.name?.trim() ?? dynamicEntry?.modelId ?? explicitModel

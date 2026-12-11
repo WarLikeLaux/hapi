@@ -5,7 +5,7 @@ import { CURSOR_AUTO_MODEL_LABEL } from '@/lib/cursorModelOptions'
 import { getClaudeComposerModelOptions, getNextClaudeComposerModel } from './claudeModelOptions'
 import type { ClaudeComposerModelOption } from './claudeModelOptions'
 
-export type ModelOption = ClaudeComposerModelOption
+export type ModelOption = ClaudeComposerModelOption & { alias?: string | null }
 
 function normalizeCurrentModel(model?: string | null): string | null {
     const trimmedModel = model?.trim()

@@ -19,6 +19,7 @@ import { useHorizontalSwipe } from '@/hooks/useHorizontalSwipe'
 import { useGitStatusFiles } from '@/hooks/queries/useGitStatusFiles'
 import { useGitComparisonFiles } from '@/hooks/queries/useGitComparisonFiles'
 import { useSession } from '@/hooks/queries/useSession'
+import { useCodexSessionModels } from '@/hooks/queries/useCodexModels'
 import { useSessionFileSearch } from '@/hooks/queries/useSessionFileSearch'
 import {
     formatFileSearchError,
@@ -362,6 +363,7 @@ export default function FilesPage() {
     const { sessionId } = useParams({ from: '/sessions/$sessionId/files' })
     const search = useSearch({ from: '/sessions/$sessionId/files' })
     const { session } = useSession(api, sessionId)
+    const { selectedOption: codexModelOption } = useCodexSessionModels(api, filesPanel?.inPanel ? null : session)
 
     // Phone navigation: swipe right goes back to the chat from the diff view.
     const pageSwipeRef = useRef<HTMLDivElement>(null)
@@ -656,6 +658,7 @@ export default function FilesPage() {
             ) : (
             <SessionHeader
                 session={session}
+                codexModelOption={codexModelOption}
                 onBack={goBack}
                 onToggleFiles={session.metadata?.path ? handleToggleFiles : undefined}
                 filesActive={true}

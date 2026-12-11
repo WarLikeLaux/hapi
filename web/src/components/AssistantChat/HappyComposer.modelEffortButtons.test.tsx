@@ -511,6 +511,28 @@ describe('HappyComposer generic model/effort value buttons', () => {
         expect(screen.queryByRole('button', { name: 'High' })).toBeNull()
     })
 
+    it('uses the custom name in the picker and keeps live status on the pill', () => {
+        const model = 'gpt-6.3-astra'
+        const onModelChange = vi.fn()
+        const props = {
+            model,
+            serviceTier: 'fast',
+            modelReasoningEffort: 'high',
+            availableModelOptions: [{ value: model, label: 'GPT-6.3 Astra', alias: 'Work Astra' }],
+            onModelChange,
+        } as const
+        renderComposer('codex', { ...props, availableModelOptions: [...props.availableModelOptions] })
+
+        expect(screen.getByText('Work Astra Fast (High)')).toBeVisible()
+        fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+        const option = within(screen.getByRole('group', { name: 'Model' })).getByRole('button', {
+            name: 'Work Astra'
+        })
+        expect(option).toBeVisible()
+        fireEvent.click(option)
+        expect(onModelChange).toHaveBeenCalledWith(model)
+    })
+
     it('names the Codex inline effort after the config default effort when nothing is pinned', () => {
         renderComposer('codex', {
             modelReasoningEffort: null,

@@ -44,7 +44,7 @@ import { useTranslation } from '@/lib/use-translation'
 import { getClaudeGlmBranded, useClaudeGlmBranding } from '@/lib/claudeGlmBranding'
 import { getCodexModelReasoningEfforts, resolveCodexModel } from '@/lib/codexModelCapabilities'
 import { getSessionSpeedLabel } from '@/lib/sessionFastMode'
-import { getOpencodeModelDisplayLabel, modelChipText, prettyModelName } from '@/lib/modelChipLabel'
+import { getCodexModelDisplayName, getOpencodeModelDisplayName, modelChipText } from '@/lib/modelChipLabel'
 import {
     buildNewSessionCursorModelCatalog,
     CURSOR_COMPOSER_STANDARD_WIRE,
@@ -131,13 +131,6 @@ export type SessionEditorState = {
 function codexCreateModelOrDefault(model: string | null | undefined): string {
     return !model || model === 'auto' || model === 'gpt-6-astra'
         ? CODEX_DEFAULT_MODEL_ID : model
-}
-
-function codexPickerModelLabel(id: string, displayName?: string): string {
-    if (!id.startsWith('gpt-')) return displayName || id
-    // Codex discovery can return the model ID as its display name.
-    if (displayName && displayName.toLowerCase() !== id) return displayName
-    return prettyModelName(id).replace(/^GPT (?=\d)/, 'GPT-')
 }
 
 export function NewSession(props: {
@@ -475,18 +468,18 @@ export function NewSession(props: {
         // is skipped (picking the option already launches it) unless the user
         // explicitly pinned that id.
         const defaultModel = resolveCodexModel(codexModelsState.models, 'auto')
-        const options = [{ value: 'auto', label: defaultModel ? codexPickerModelLabel(defaultModel.id, defaultModel.displayName) : 'Default' }]
+        const options = [{ value: 'auto', label: defaultModel ? getCodexModelDisplayName(defaultModel.id, defaultModel.displayName) : 'Default' }]
         for (const codexModel of codexModelsState.models) {
             if (codexModel.id === defaultModel?.id && model !== codexModel.id) {
                 continue
             }
             options.push({
                 value: codexModel.id,
-                label: codexPickerModelLabel(codexModel.id, codexModel.displayName)
+                label: getCodexModelDisplayName(codexModel.id, codexModel.displayName)
             })
         }
         if (model !== 'auto' && !options.some((option) => option.value === model)) {
-            options.splice(1, 0, { value: model, label: codexPickerModelLabel(model) })
+            options.splice(1, 0, { value: model, label: getCodexModelDisplayName(model) })
         }
         return options
     }, [codexModelsState.models, model])
@@ -1699,16 +1692,17 @@ export function NewSession(props: {
         value: AGY_QUICK_MODEL_ID,
         label: agyGroups.find(group => group.value === AGY_QUICK_MODEL_ID)?.label ?? AGY_HIGH_MODEL_LABEL
     }
+    const codexName = (id: string) => getCodexModelDisplayName(id, resolveCodexModel(codexModelsState.models, id)?.displayName)
+    const opencodeCatalogName = (id: string) => opencodeModelsState.availableModels.find(entry => entry.modelId === id)?.name
+    const opencodeName = (id: string) => getOpencodeModelDisplayName(id, opencodeCatalogName(id))
     const quickModels: Partial<Record<AgentType, readonly { value: string; label: string }[]>> = {
-        codex: CODEX_HARDCODED_OPTIONS.map(({ value }) => ({
-            value, label: codexPickerModelLabel(value, resolveCodexModel(codexModelsState.models, value)?.displayName)
-        })),
+        codex: CODEX_HARDCODED_OPTIONS.map(({ value }) => ({ value, label: codexName(value) })),
         claude: claudeGlmBranded ? [
             { value: 'auto', label: CLAUDE_GLM_HARDCODED_LABEL },
             { value: CLAUDE_GLM_MODEL_ID, label: CLAUDE_GLM_MODEL_LABEL },
         ] : undefined,
         agy: [agyQuickModel],
-        opencode: OPENCODE_HARDCODED_OPTIONS,
+        opencode: OPENCODE_HARDCODED_OPTIONS.map(({ value }) => ({ value, label: opencodeName(value) })),
         cursor: [
             { value: CURSOR_GROK_XHIGH_WIRE, label: 'Grok 4.7 Extra High' },
             { value: CURSOR_COMPOSER_STANDARD_WIRE, label: 'Composer 2.5' },
@@ -1726,16 +1720,12 @@ export function NewSession(props: {
                 : [...(quickModels[agent] ?? []), ...launchModelOptions.filter(option => agent !== 'codex' || (option.value !== 'auto' && option.value !== 'gpt-6-astra'))]
     for (const preference of modelPreferences.preferences) {
         if (preference.agent === agent && !manageModelOptions.some(option => option.value === preference.modelId)) {
-            manageModelOptions.push({ value: preference.modelId, label: agent === 'codex' ? codexPickerModelLabel(preference.modelId) : preference.modelId })
+            manageModelOptions.push({ value: preference.modelId, label: agent === 'codex' ? codexName(preference.modelId) : preference.modelId })
         }
     }
     const labelManagedOpencodeModel = ({ value }: { value: string }) => ({
         value,
-        label: getOpencodeModelDisplayLabel(
-            value,
-            opencodeModelsState.availableModels.find((entry) => entry.modelId === value)?.name,
-            modelPreferences.preferences.find((row) => row.agent === 'opencode' && row.modelId === value)?.alias
-        )
+        label: opencodeName(value)
     })
     const selectedModel = agent === 'agy' ? agyBase
         : agent === 'opencode' ? opencodeSelectedModel ?? OPENCODE_HARDCODED_MODEL_ID
@@ -1759,29 +1749,28 @@ export function NewSession(props: {
             for (const preference of savedForFlavor) {
                 if (preference.pinned && !preference.hidden && !choicesForFlavor.some(option => option.value === preference.modelId)) {
                     const known = catalogOptions.find(option => option.value === preference.modelId)
-                    const fallbackLabel = flavor === 'codex' ? codexPickerModelLabel(preference.modelId) : preference.modelId
+                    const fallbackLabel = flavor === 'codex' ? codexName(preference.modelId)
+                        : flavor === 'opencode' ? opencodeName(preference.modelId) : preference.modelId
                     choicesForFlavor.push({ value: preference.modelId, label: known?.label ?? fallbackLabel })
                 }
             }
             const options = choicesForFlavor.map(option => {
                 const alias = savedForFlavor.find(row => row.modelId === option.value)?.alias
-                if (alias) return { ...option, label: alias, customLabel: true }
-                if (option.value !== 'auto' || flavor === 'opencode' || !defaultName) return option
+                if (option.value !== 'auto' || flavor === 'opencode' || !defaultName) return { ...option, alias }
                 // Hide the promotion suffix while preserving the actual release status.
-                if (flavor === 'minimax') return { ...option, label: defaultName.replace(/\s+\(Free\)$/i, '') }
+                if (flavor === 'minimax') return { ...option, alias, label: defaultName.replace(/\s+\(Free\)$/i, '') }
                 const normalize = (name: string) => name.toLowerCase().replace(/[^a-z0-9.]/g, '')
-                return { ...option, label: normalize(defaultName).startsWith(normalize(option.label)) ? option.label : defaultName }
+                return { ...option, alias, label: normalize(defaultName).startsWith(normalize(option.label)) ? option.label : defaultName }
             })
             if ((quickModels[flavor] || savedForFlavor.length > 0) && flavor === agent && agentChoicePending.current !== flavor && !options.some(option => option.value === displayedModel) && !savedForFlavor.some(row => row.modelId === displayedModel && row.hidden)) {
-                const customLabel = savedForFlavor.find(row => row.modelId === displayedModel)?.alias
-                const codexLabel = agent === 'codex' && displayedModel !== 'auto'
-                    ? codexPickerModelLabel(displayedModel, resolveCodexModel(codexModelsState.models, displayedModel)?.displayName)
-                    : undefined
+                const alias = savedForFlavor.find(row => row.modelId === displayedModel)?.alias
+                const catalogLabel = agent === 'codex' ? codexName(displayedModel)
+                    : agent === 'opencode' ? opencodeName(displayedModel) : undefined
                 const label = displayedModel === 'auto'
                     ? nativeDefaultModelName ?? t('newSession.model.default')
-                    : codexLabel ?? (flavor === 'agy' ? catalogOptions.find(option => option.value === displayedModel)?.label : undefined)
+                    : catalogLabel ?? (flavor === 'agy' ? catalogOptions.find(option => option.value === displayedModel)?.label : undefined)
                         ?? namedLaunchModelOptions.find(option => option.value === displayedModel)?.label ?? displayedModel
-                options.unshift({ value: displayedModel, customLabel: Boolean(customLabel), label: customLabel ?? label })
+                options.unshift({ value: displayedModel, alias, label })
             }
             return options.map(option => ({ ...option, agent: flavor }))
         })
@@ -2338,7 +2327,8 @@ export function NewSession(props: {
         return {
             input, canCreate,
             modelLabel: modelChipText({
-                name: agent === 'opencode' || agent === 'cursor' ? modelChoiceLabel(modelName) : modelName,
+                name: agent === 'cursor' ? modelChoiceLabel(modelName) : modelName,
+                alias: selectedChoice?.alias,
                 wireId: input.model ?? codexModel?.id, flavor: agent,
                 modelReasoningEffort: agent === 'codex' ? undefined : input.modelReasoningEffort,
                 effort: input.effort, speedLabel: getSessionSpeedLabel(agent, input.serviceTier),
@@ -2616,6 +2606,11 @@ export function NewSession(props: {
                 catalog={manageAllModels ? undefined : {
                     agent,
                     options: agent === 'opencode' ? manageModelOptions.map(labelManagedOpencodeModel) : manageModelOptions
+                }}
+                getAgentModelName={(flavor, id) => {
+                    if (flavor === 'codex') return codexModelsState.models.find(model => model.id === id)?.displayName
+                    if (flavor === 'opencode') return opencodeCatalogName(id)
+                    return undefined
                 }}
                 getSpeedOptions={(flavor, id) => {
                     if (flavor === 'codex') return getCodexSpeedOptions(id === 'auto' ? null : id, codexModelsState.models)

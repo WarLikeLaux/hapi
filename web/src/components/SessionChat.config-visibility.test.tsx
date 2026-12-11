@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { ApiClient } from '@/api/client'
@@ -121,6 +121,23 @@ afterEach(() => {
     state.captured = null
 })
 
+it('gives the header and composer the saved Codex alias and HAPI fallback', async () => {
+    const model = 'gpt-6.1-terra'
+    vi.mocked(api.getSessionCodexModels).mockResolvedValueOnce({
+        success: true, models: [{ id: model, displayName: 'GPT-6.1-Terra', isDefault: true }]
+    })
+    vi.mocked(api.getModelPreferences).mockResolvedValueOnce({
+        preferences: [{ agent: 'codex', modelId: model, pinned: true, alias: 'Astra Work' }]
+    })
+    render(shell({ ...makeSession('codex', false, true), model, modelReasoningEffort: 'high' }))
+    await waitFor(() => {
+        expect(state.captured?.availableModelOptions).toEqual([
+            { value: model, label: 'GPT-6.1 Terra', alias: 'Astra Work' }
+        ])
+        expect(screen.getByTestId('session-header-model')).toHaveTextContent('Astra Work (High)')
+    })
+})
+
 it('combines OpenCode session discovery with the user’s model preferences', async () => {
     const model = 'opencode-go/deepseek-v4.1-flash'
     const pinned = 'opencode-go/muse-spark-1.3-contributor'
@@ -156,7 +173,7 @@ it('combines OpenCode session discovery with the user’s model preferences', as
         expect(state.captured?.opencodeCurrentEffort).toBe('max')
         expect(state.captured?.opencodePinnedModelIds).toEqual([pinned])
         expect(state.captured?.availableModelOptions).toEqual([
-            { value: pinned, label: 'OpenCode Go / Muse Spark 1.3 Contributor' },
+            { value: pinned, label: 'Muse Spark 1.3' },
             { value: fable, label: 'Anthropic / Claude Fable 5' },
             { value: model, label: 'DeepSeek (Home)' },
         ])

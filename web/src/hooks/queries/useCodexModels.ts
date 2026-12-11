@@ -1,8 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
+import { useMemo } from 'react'
 import { RPC_TARGET_MISSING_ERROR_CODE } from '@hapi/protocol/rpcMethods'
 import { ApiError, type ApiClient } from '@/api/client'
-import type { CodexModelSummary, CodexModelsResponse } from '@/types/api'
+import type { CodexModelSummary, CodexModelsResponse, Session } from '@/types/api'
+import { getCodexModelDisplayName } from '@/lib/modelChipLabel'
 import { queryKeys } from '@/lib/query-keys'
+import { useModelPreferencesQuery } from './useModelPreferencesQuery'
 
 function isTemporaryFailure(error: unknown): boolean {
     return (error instanceof ApiError && !error.code && [502, 503, 504].includes(error.status))
@@ -97,4 +100,35 @@ export function useCodexModels(args: {
                 ? safeMessage(query.error.message)
                 : query.error ? 'Failed to load Codex models' : null,
     }
+}
+
+export function useCodexSessionModels(api: ApiClient | null, session: Session | null | undefined) {
+    const isCodex = session?.metadata?.flavor === 'codex'
+    const shared = session?.metadata?.capabilities?.concurrentClients === true
+    const controlledByUser = session?.agentState?.controlledByUser === true && !shared
+    const catalog = useCodexModels({
+        api,
+        sessionId: session?.id,
+        machineId: session?.metadata?.machineId,
+        preferSession: shared,
+        enabled: isCodex && session.active && !controlledByUser,
+    })
+    const { data: preferences } = useModelPreferencesQuery(api, isCodex)
+    const currentId = session?.model?.trim()
+    const options = useMemo(() => {
+        if (!isCodex) return undefined
+
+        const aliases = new Map(preferences?.preferences.filter(row => row.agent === 'codex').map(row => [row.modelId, row.alias]))
+        const optionFor = (id: string, displayName?: string) => ({
+            value: id,
+            label: getCodexModelDisplayName(id, displayName),
+            alias: aliases.get(id) ?? undefined,
+        })
+        const modelOptions = catalog.models.map(model => optionFor(model.id, model.displayName))
+        if (currentId && currentId !== 'auto' && currentId !== 'default' && !modelOptions.some(option => option.value === currentId)) {
+            modelOptions.unshift(optionFor(currentId))
+        }
+        return modelOptions
+    }, [isCodex, catalog.models, currentId, preferences])
+    return { catalog, options, selectedOption: options?.find(option => option.value === currentId) }
 }
