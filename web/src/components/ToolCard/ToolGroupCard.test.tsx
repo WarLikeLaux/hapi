@@ -77,6 +77,7 @@ function makeGroup(overrides: Partial<ToolGroupBlock> = {}): ToolGroupBlock {
 function renderCard(block: ToolGroupBlock, options?: {
     loadOlder?: () => Promise<OlderHistoryLoadResult>
     hasMore?: boolean
+    resourceBudgetReached?: boolean
     isSyncingTail?: boolean
     isLoadingMore?: boolean
 }) {
@@ -93,6 +94,7 @@ function renderCard(block: ToolGroupBlock, options?: {
                 disabled: false,
                 onRefresh: vi.fn(),
                 hasMoreMessages: options?.hasMore ?? false,
+                messagesResourceBudgetReached: options?.resourceBudgetReached,
                 isSyncingTail: options?.isSyncingTail ?? false,
                 isLoadingMoreMessages: options?.isLoadingMore ?? false,
                 loadOlderMessagesPreservingScroll,
@@ -347,6 +349,20 @@ describe('ToolGroupCard', () => {
         })
         await new Promise((resolve) => setTimeout(resolve, 300))
         expect(loadOlder).toHaveBeenCalledTimes(1)
+    })
+
+    it('keeps the current results open when loading more would move the bounded chat window', () => {
+        const loadOlder = vi.fn(async () => 'loaded' as const)
+        const view = renderCard(makeGroup({
+            historyState: 'needs-older-history',
+            needsOlderHistory: true,
+        }), { loadOlder, hasMore: true, resourceBudgetReached: true })
+
+        fireEvent.click(within(view.container).getByRole('button', { name: /inspect a\.ts/i }))
+
+        expect(screen.getByText('Scroll up in the conversation to load earlier tool activity.')).toBeInTheDocument()
+        expect(screen.getByText('bun test')).toBeInTheDocument()
+        expect(loadOlder).not.toHaveBeenCalled()
     })
 
     it('waits for tail synchronization after a transient stop, then retries', async () => {

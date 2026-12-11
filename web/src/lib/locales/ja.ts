@@ -856,6 +856,7 @@ export default {
   'toolGroup.toolCount': '{n} 件の操作',
   'toolGroup.loadingOlderHistory': '以前のツールアクティビティを読み込み中…',
   'toolGroup.historyUnavailable': '以前のツールアクティビティを取得できません。',
+  'toolGroup.historyInConversation': '会話を上にスクロールすると、以前のツールアクティビティを読み込めます。',
   'toolGroup.rowStatus.running': '実行中',
   'toolGroup.rowStatus.pending': '保留中',
   'toolGroup.rowStatus.error': 'エラー',

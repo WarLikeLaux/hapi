@@ -648,6 +648,7 @@ function SessionPage() {
         cachedTailFirstFrame: messagesCachedTailFirstFrame,
         isLoadingMore: messagesLoadingMore,
         hasMore: messagesHasMore,
+        resourceBudgetReached: messagesResourceBudgetReached,
         loadMore: loadMoreMessages,
         cancelLoadMore: cancelLoadMoreMessages,
         refetch: refetchMessages,
@@ -1153,6 +1154,7 @@ function SessionPage() {
             messages={messages}
             messagesWarning={messagesWarning}
             hasMoreMessages={messagesHasMore}
+            messagesResourceBudgetReached={messagesResourceBudgetReached}
             isSyncingTail={messagesSyncingTail}
             isCatchingUpFromCache={messagesCatchingUpFromCache}
             cachedTailFirstFrame={messagesCachedTailFirstFrame}

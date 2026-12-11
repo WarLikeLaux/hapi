@@ -1205,6 +1205,7 @@ export default {
   'toolGroup.toolCount': '{n} actions',
   'toolGroup.loadingOlderHistory': 'Loading earlier tool activity…',
   'toolGroup.historyUnavailable': 'Earlier tool activity is unavailable.',
+  'toolGroup.historyInConversation': 'Scroll up in the conversation to load earlier tool activity.',
   'toolGroup.rowStatus.running': 'Running',
   'toolGroup.rowStatus.pending': 'Pending',
   'toolGroup.rowStatus.error': 'Error',

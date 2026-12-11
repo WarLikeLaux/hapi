@@ -6,6 +6,7 @@ import {
     appendOptimisticMessage,
     fetchOlderMessages,
     getMessageWindowState,
+    ingestGlobalMessage,
     ingestIncomingMessages,
     removeOptimisticMessage,
     setMessageViewMode,
@@ -110,9 +111,61 @@ it('updates a hydrated partial cache with the first background response before t
         newestPositionAt: null, newestPositionSeq: null,
     }))
     const answer = row(3, 'agent', 'Fresh background answer')
-    ingestIncomingMessages('warm-persisted', [answer])
+    ingestGlobalMessage('warm-persisted', answer)
     window.dispatchEvent(new Event('pagehide'))
     expect(JSON.parse(sessionStorage.getItem('hapi:message-window:v3:warm-persisted')!).messages.at(-1)).toEqual(answer)
+})
+
+it('keeps large command results off the background heap until the chat is read', async () => {
+    vi.useFakeTimers()
+    const output = 'test output line\n'.repeat(32_768)
+    const result = {
+        ...row(2, 'agent'),
+        content: { role: 'agent', content: { type: 'codex', data: {
+            type: 'tool-call-result', callId: 'command', output: { type: 'exec_command_end', stdout: output },
+        } } },
+    }
+    const prompt = row(1, 'user')
+    const answer = row(3, 'agent', 'Tests completed')
+    for (let index = 0; index < 24; index++) {
+        const id = `background-output-${index}`
+        ids.push(id)
+        ingestGlobalMessage(id, prompt)
+        ingestGlobalMessage(id, result)
+        expect(getMessageWindowState(id).messages).toEqual([prompt])
+        ingestGlobalMessage(id, answer)
+        expect(getMessageWindowState(id).messages).toEqual([prompt, answer])
+    }
+    const viewed = 'background-output-0'
+    const unsubscribe = subscribeMessageWindow(viewed, () => {})
+    try {
+        const getMessages = vi.fn().mockResolvedValue(response([prompt, result, answer]))
+        await syncTailMessages({ getMessages } as unknown as ApiClient, viewed)
+        expect(getMessages).toHaveBeenCalledWith(viewed, { limit: 200 })
+        expect(getMessageWindowState(viewed).messages).toEqual([prompt, result, answer])
+    } finally {
+        unsubscribe()
+    }
+})
+
+it('bounds the aggregate warm heap during a burst and keeps client-only sends', () => {
+    vi.useFakeTimers()
+    const id = 'warm-local-send'
+    ids.push(id)
+    const pending = { ...row(1, 'user'), id: 'pending', localId: 'pending', status: 'sending' as const, invokedAt: null }
+    appendOptimisticMessage(id, pending)
+    ingestGlobalMessage(id, row(2, 'agent', 'Previous answer'))
+
+    const text = 'result'.repeat(37_000)
+    for (let index = 0; index < 16; index++) {
+        const background = `warm-aggregate-${index}`
+        ids.push(background)
+        // Distinct payloads model independent answers in other chats.
+        ingestGlobalMessage(background, row(1, 'agent', `${index}: ${text}`))
+    }
+    expect(getMessageWindowState('warm-aggregate-0').messages).toEqual([])
+    expect(getMessageWindowState('warm-aggregate-15').messages).toHaveLength(1)
+    expect(getMessageWindowState(id).messages).toContainEqual(pending)
 })
 
 it('releases a hung history read so older loading and a fresh synchronization can proceed', async () => {

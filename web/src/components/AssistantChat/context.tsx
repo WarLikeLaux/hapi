@@ -36,6 +36,7 @@ export type HappyChatContextValue = {
         fallbackSnapshot?: { html: string; text: string; role?: 'user' | 'assistant' }
     ) => void
     hasMoreMessages: boolean
+    messagesResourceBudgetReached?: boolean
     isSyncingTail: boolean
     isLoadingMoreMessages: boolean
     onNestedScrollFollowChange?: (followLatest: boolean) => void

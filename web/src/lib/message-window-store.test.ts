@@ -83,6 +83,15 @@ function makeAgentMessage(props: {
     } as DecryptedMessage
 }
 
+function makeCommandResult(seq: number, output: string): DecryptedMessage {
+    return {
+        ...makeAgentMessage({ id: `test-result-${seq}`, seq, at: seq }),
+        content: { role: 'agent', content: { type: 'codex', data: {
+            type: 'tool-call-result', callId: `test-${seq}`, output: { type: 'exec_command_end', stdout: output },
+        } } },
+    }
+}
+
 function makeHiddenAgentMessage(props: { id: string; seq: number; at: number }): DecryptedMessage {
     return {
         id: props.id,
@@ -1499,6 +1508,81 @@ describe('message tail synchronization', () => {
 })
 
 describe('history view and older pagination', () => {
+    it('bounds the number of small command results even when they form one assistant turn', () => {
+        const id = sessionId('raw-record-budget')
+        const rows = Array.from({ length: 4200 }, (_, index) => makeCommandResult(index + 1, 'pass'))
+
+        ingestIncomingMessages(id, rows)
+
+        const state = getMessageWindowState(id)
+        expect(state.messages).toEqual(rows.slice(-4096))
+        expect(state.hasMore).toBe(true)
+        expect(oldestCursorAt(id)).toBe(105)
+    })
+
+    it('bounds live output from one turn by size and restores its omitted records with older paging', async () => {
+        const id = sessionId('raw-output-budget')
+        const prompt = makeUserMessage({ id: 'run tests', seq: 1, createdAt: 1, invokedAt: 1 })
+        const rows = [prompt, ...Array.from({ length: 25 }, (_, index) =>
+            makeCommandResult(index + 2, `${index}: ${'x'.repeat(700 * 1024)}`)
+        )]
+        const unsubscribe = subscribeMessageWindow(id, () => {})
+        try {
+            for (const row of rows) ingestIncomingMessages(id, [row])
+            const tail = getMessageWindowState(id)
+            expect(tail.messages).toEqual(rows.slice(-5))
+            expect(tail.hasMore).toBe(true)
+            expect(oldestCursorAt(id)).toBe(22)
+
+            const getMessages = vi.fn<ApiClient['getMessages']>()
+                .mockImplementation(async (_id, options) => {
+                    if (options.beforeSeq == null) return latestResponse(rows, { epoch: 1 })
+                    const earlier = rows.filter(row => row.seq! < options.beforeSeq!)
+                    return beforeResponse(earlier, { epoch: 1, nextBeforeAt: 1, nextBeforeSeq: 1 })
+                })
+            const api = createApi(getMessages)
+            setMessageViewMode(id, 'history')
+            expect(await fetchOlderMessages(api, id)).toMatchObject({ kind: 'applied', hasMore: true, addedRenderableCount: 11 })
+            expect(getMessages).toHaveBeenLastCalledWith(id, { beforeAt: 22, beforeSeq: 22, limit: 200 })
+            expect(getMessageWindowState(id).messages).toEqual(rows.slice(10, 21))
+            expect(oldestCursorAt(id)).toBe(11)
+
+            await syncTailMessages(api, id)
+            expect(getMessages).toHaveBeenCalledTimes(1)
+            expect(await fetchOlderMessages(api, id)).toMatchObject({ kind: 'applied', hasMore: false })
+            expect(getMessages).toHaveBeenLastCalledWith(id, { beforeAt: 11, beforeSeq: 11, limit: 200 })
+            expect(getMessageWindowState(id).messages.slice(0, 10)).toEqual(rows.slice(0, 10))
+
+            setMessageViewMode(id, 'tail')
+            await syncTailMessages(api, id)
+            expect(getMessages).toHaveBeenLastCalledWith(id, { limit: 200 })
+            expect(getMessageWindowState(id).messages).toEqual(tail.messages)
+        } finally {
+            unsubscribe()
+        }
+    })
+
+    it('stops backfilling a cold heavy chat at the resource limit and keeps the newest answer', async () => {
+        const id = sessionId('cold-output-budget')
+        const answer = makeAgentMessage({ id: 'tests done', seq: 40, at: 40 })
+        const recent = Array.from({ length: 4 }, (_, i) => makeCommandResult(i + 36, 'x'.repeat(700 * 1024)))
+        const earlier = Array.from({ length: 20 }, (_, i) => makeCommandResult(i + 16, 'x'.repeat(700 * 1024)))
+        const getMessages = vi.fn()
+            .mockResolvedValueOnce(latestResponse([...recent, answer], {
+                epoch: 1, hasMore: true, nextBeforeAt: 36, nextBeforeSeq: 36
+            }))
+            .mockResolvedValueOnce(beforeResponse(earlier, {
+                epoch: 1, hasMore: false, nextBeforeAt: 16, nextBeforeSeq: 16
+            }))
+
+        await syncTailMessages(createApi(getMessages), id)
+
+        expect(getMessages).toHaveBeenCalledTimes(2)
+        expect(getMessageWindowState(id).messages).toEqual([...earlier.slice(-7), ...recent, answer])
+        expect(getMessageWindowState(id).hasMore).toBe(true)
+        expect(oldestCursorAt(id)).toBe(29)
+    })
+
     it('keeps the real final answer while backfilling a record-dense response', async () => {
         const id = sessionId('oversized-response-final')
         // 1000 stream records for a single agent run: two conversation units

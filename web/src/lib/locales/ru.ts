@@ -822,6 +822,7 @@ export default {
   'toolGroup.toolCount': '{n} действий',
   'toolGroup.loadingOlderHistory': 'Загрузка более ранней активности инструментов…',
   'toolGroup.historyUnavailable': 'Более ранняя активность инструментов недоступна.',
+  'toolGroup.historyInConversation': 'Прокрутите переписку вверх, чтобы загрузить более ранние вызовы инструментов.',
   'toolGroup.rowStatus.running': 'Выполняется',
   'toolGroup.rowStatus.pending': 'Ожидание',
   'toolGroup.rowStatus.error': 'Ошибка',
