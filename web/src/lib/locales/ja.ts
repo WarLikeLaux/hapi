@@ -33,6 +33,7 @@ export default {
   'shareTurn.copy': 'コピー',
   'shareTurn.copying': 'コピー中…',
   'shareTurn.copied': 'コピーしました',
+  'shareTurn.copyUnavailable': 'このブラウザーでは画像をコピーできません。画像はダウンロードできます。',
   'shareTurn.download': 'ダウンロード',
   'shareTurn.saving': '保存中…',
 

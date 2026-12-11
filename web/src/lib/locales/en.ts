@@ -128,6 +128,7 @@ export default {
   'shareTurn.copy': 'Copy',
   'shareTurn.copying': 'Copying…',
   'shareTurn.copied': 'Copied',
+  'shareTurn.copyUnavailable': 'Copying images is unavailable in this browser. You can still download the image.',
   'shareTurn.download': 'Download',
   'shareTurn.saving': 'Saving…',
 

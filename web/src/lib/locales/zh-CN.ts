@@ -128,6 +128,7 @@ export default {
   'shareTurn.copy': '复制',
   'shareTurn.copying': '复制中…',
   'shareTurn.copied': '已复制',
+  'shareTurn.copyUnavailable': '此浏览器无法复制图片，你仍可以下载图片。',
   'shareTurn.download': '下载',
   'shareTurn.saving': '保存中…',
 
