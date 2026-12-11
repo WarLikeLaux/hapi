@@ -48,7 +48,7 @@ afterEach(() => {
 })
 
 describe('ShareTurnDialog answer-only mode', () => {
-    it('rebuilds the PNG without user snapshots, attachments or the original title', async () => {
+    it('exports only the response by default, restores the full turn on toggle, and resets on reopen', async () => {
         const sourceSnapshots = [
             {
                 html: '<div data-hapi-message-role="user">Private question<img src="data:image/png;base64,fixture" alt="Private attachment"></div>',
@@ -62,6 +62,11 @@ describe('ShareTurnDialog answer-only mode', () => {
         // is removed from the export DOM.
         vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true)
         vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(1)
+        const writeImage = vi.fn().mockResolvedValue(undefined)
+        vi.stubGlobal('navigator', { clipboard: { write: writeImage } })
+        vi.stubGlobal('ClipboardItem', class {
+            constructor(readonly data: Record<string, Blob>) {}
+        })
         const canvas = vi.mocked(html2canvas)
         const dialog = (isOpen: boolean) => (
             <I18nProvider>
@@ -75,18 +80,9 @@ describe('ShareTurnDialog answer-only mode', () => {
             </I18nProvider>
         )
         const view = render(dialog(true))
-        const onlyAnswer = await screen.findByRole('checkbox', { name: 'Only agent response' })
-        expect(onlyAnswer).not.toBeChecked()
-        expect(screen.getByText('Private question')).toBeVisible()
-        expect(screen.getByText('Private fallback')).toBeVisible()
-        expect(screen.getByAltText('Private attachment')).toBeVisible()
-
+        const onlyAnswer = await screen.findByRole('switch', { name: 'Only agent response' })
         const copy = screen.getByRole('button', { name: 'Copy', exact: true })
-        await waitFor(() => expect(copy).toBeEnabled())
-        expect(canvas.mock.lastCall?.[0].textContent).toContain('Title derived from private question')
-
-        fireEvent.click(onlyAnswer)
-        expect(copy).toBeDisabled()
+        expect(onlyAnswer).toBeChecked()
         expect(screen.getByText('Agent response', { exact: true })).toBeVisible()
         expect(screen.queryByText('Private question')).toBeNull()
         expect(screen.queryByText('Private fallback')).toBeNull()
@@ -101,15 +97,54 @@ describe('ShareTurnDialog answer-only mode', () => {
         expect(exported?.textContent).toContain('Agent response')
         expect(exported?.textContent).not.toContain('Title derived from private question')
 
-        fireEvent.click(onlyAnswer)
-        expect(screen.getByText('Private question')).toBeVisible()
-        expect(screen.getByAltText('Private attachment')).toBeVisible()
+        view.rerender(dialog(true))
+        expect(copy).toBeEnabled()
+
+        fireEvent.click(copy)
+        expect(await screen.findByRole('button', { name: 'Copied' })).toBeEnabled()
+        expect(writeImage).toHaveBeenCalledWith([expect.objectContaining({ data: { 'image/png': expect.any(Blob) } })])
 
         fireEvent.click(onlyAnswer)
+        expect(onlyAnswer).not.toBeChecked()
+        expect(screen.getByRole('button', { name: 'Copy', exact: true })).toBeDisabled()
+        expect(screen.getByText('Private question')).toBeVisible()
+        expect(screen.getByText('Private fallback')).toBeVisible()
+        expect(screen.getByAltText('Private attachment')).toBeVisible()
+        await waitFor(() => expect(copy).toBeEnabled())
+        expect(canvas.mock.lastCall?.[0].textContent).toContain('Title derived from private question')
+
         view.rerender(dialog(false))
         view.rerender(dialog(true))
-        expect(await screen.findByRole('checkbox', { name: 'Only agent response' })).not.toBeChecked()
-        expect(screen.getByText('Private question')).toBeVisible()
+        expect(await screen.findByRole('switch', { name: 'Only agent response' })).toBeChecked()
+        expect(screen.queryByText('Private question')).toBeNull()
+    })
+
+    it('keeps the original content and title when only the user message is available', async () => {
+        render(
+            <I18nProvider>
+                <ShareTurnDialog
+                    isOpen
+                    title="In-progress turn"
+                    metadataItems={[]}
+                    sourceSnapshots={[{ html: '', text: 'Question awaiting an answer', role: 'user' }]}
+                    onClose={vi.fn()}
+                />
+            </I18nProvider>
+        )
+        expect(await screen.findByText('Question awaiting an answer')).toBeVisible()
+        expect(screen.getByText('In-progress turn')).toBeVisible()
+        expect(screen.queryByRole('switch')).toBeNull()
+        expect(screen.getByRole('button', { name: 'Download' })).toBeEnabled()
+    })
+
+    it('explains unavailable image copying and keeps Download available', async () => {
+        vi.stubGlobal('ClipboardItem', undefined)
+        renderDialog(vi.fn())
+
+        const copy = await screen.findByRole('button', { name: 'Copy' })
+        expect(copy).toBeDisabled()
+        expect(copy).toHaveAccessibleDescription('Copying images is unavailable in this browser. You can still download the image.')
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Download' })).toBeEnabled())
     })
 })
 

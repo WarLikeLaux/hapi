@@ -48,6 +48,7 @@ export default {
   'shareTurn.copy': 'Копировать',
   'shareTurn.copying': 'Копирование…',
   'shareTurn.copied': 'Скопировано',
+  'shareTurn.copyUnavailable': 'В этом браузере изображение можно скачать. Копирование недоступно.',
   'shareTurn.download': 'Скачать',
   'shareTurn.saving': 'Сохранение…',
 

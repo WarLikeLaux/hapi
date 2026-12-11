@@ -1,7 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useTranslation } from '@/lib/use-translation'
 import { AgentFlavorIcon } from '@/components/AgentFlavorIcon'
+import { CheckIcon, CopyIcon, DownloadIcon } from '@/components/icons'
 import { ZoomableLightbox } from '@/components/ZoomableLightbox'
 import { safeCopyToClipboard } from '@/lib/clipboard'
 import type { ShareTurnMetadataItem } from '@/lib/shareTurnMetadata'
@@ -666,6 +668,7 @@ function downloadBlob(blob: Blob, fileName: string): void {
 
 export function ShareTurnDialog(props: ShareTurnDialogProps) {
     const { t } = useTranslation()
+    const copyUnavailableId = useId()
     const previewViewportRef = useRef<HTMLDivElement | null>(null)
     const captureRef = useRef<HTMLDivElement | null>(null)
     const bodyRef = useRef<HTMLDivElement | null>(null)
@@ -678,14 +681,18 @@ export function ShareTurnDialog(props: ShareTurnDialogProps) {
     const [preparedImage, setPreparedImage] = useState<PreparedShareImage | null>(null)
     const [previewRevision, setPreviewRevision] = useState(0)
     const [canHideUserPrompt, setCanHideUserPrompt] = useState(false)
-    const [hideUserPrompt, setHideUserPrompt] = useState(false)
+    const [hideUserPrompt, setHideUserPrompt] = useState(true)
     const [previewImage, setPreviewImage] = useState<{
         src: string
         label: string
         naturalWidth: number
         naturalHeight: number
     } | null>(null)
-    const shareTitle = hideUserPrompt ? t('shareTurn.answerTitle') : props.title
+    const shareTitle = canHideUserPrompt && hideUserPrompt ? t('shareTurn.answerTitle') : props.title
+    const generatedLabel = t('shareTurn.generated')
+    // Chat updates can recreate the metadata array without changing the preview.
+    const metadataKey = JSON.stringify(props.metadataItems)
+    const canCopyImage = typeof navigator.clipboard?.write === 'function' && typeof window.ClipboardItem === 'function'
     const usesCoarsePrimaryPointer = window.matchMedia('(pointer: coarse)').matches
     const sourceWidth = props.sourceContentWidth ?? 0
     const exportWidth = sourceWidth > 0 && window.matchMedia('(min-width: 640px)').matches && !usesCoarsePrimaryPointer
@@ -697,7 +704,7 @@ export function ShareTurnDialog(props: ShareTurnDialogProps) {
         revokePreviewMediaUrls(previewMediaUrlsRef.current)
         setReady(false)
         if (!props.isOpen) {
-            setHideUserPrompt(false)
+            setHideUserPrompt(true)
             setCanHideUserPrompt(false)
             return undefined
         }
@@ -708,7 +715,7 @@ export function ShareTurnDialog(props: ShareTurnDialogProps) {
             })
             return () => window.cancelAnimationFrame(frame)
         }
-        const fragment = document.createDocumentFragment()
+        const nodes: { element: HTMLElement; role: string | undefined }[] = []
         let hasUser = false
         let hasAssistant = false
         for (const snapshot of props.sourceSnapshots) {
@@ -728,11 +735,13 @@ export function ShareTurnDialog(props: ShareTurnDialogProps) {
                 const role = snapshot.role ?? node.dataset.hapiMessageRole
                 if (role === 'user') hasUser = true
                 if (role === 'assistant') hasAssistant = true
-                if (!hideUserPrompt || role === 'assistant') fragment.appendChild(node)
+                nodes.push({ element: node, role })
             }
         }
-        body.replaceChildren(fragment)
-        setCanHideUserPrompt(hasUser && hasAssistant)
+        const canHide = hasUser && hasAssistant
+        const visibleNodes = hideUserPrompt && canHide ? nodes.filter(({ role }) => role === 'assistant') : nodes
+        body.replaceChildren(...visibleNodes.map(({ element }) => element))
+        setCanHideUserPrompt(canHide)
         setReady(true)
         return undefined
     }, [props.isOpen, props.sourceSnapshots, restoreTick, hideUserPrompt])
@@ -792,7 +801,7 @@ export function ShareTurnDialog(props: ShareTurnDialogProps) {
         return () => {
             cancelled = true
         }
-    }, [props.isOpen, props.sourceSnapshots, props.metadataItems, shareTitle, ready, restoreTick, previewRevision, exportWidth, hideUserPrompt])
+    }, [props.isOpen, props.sourceSnapshots, metadataKey, shareTitle, generatedLabel, ready, restoreTick, previewRevision, exportWidth, hideUserPrompt])
 
     const handlePreviewClick = (event: ReactMouseEvent<HTMLElement>) => {
         const target = event.target
@@ -930,27 +939,10 @@ export function ShareTurnDialog(props: ShareTurnDialogProps) {
                 className="flex max-h-[calc(100dvh-24px)] max-w-3xl flex-col overflow-hidden p-4 [&>button:last-child]:top-4"
                 aria-describedby={undefined}
             >
-                <DialogHeader className="h-8 shrink-0 justify-center !px-10 text-center sm:text-center">
+                <DialogHeader className="min-h-8 shrink-0 justify-center !px-10 text-center sm:text-center">
                     <DialogTitle>{t('shareTurn.title')}</DialogTitle>
                 </DialogHeader>
 
-                {canHideUserPrompt ? (
-                    <label className="mt-2 flex min-h-9 shrink-0 cursor-pointer items-center gap-2 text-sm text-[var(--app-fg)]">
-                        <input
-                            type="checkbox"
-                            checked={hideUserPrompt}
-                            disabled={busy !== null}
-                            className="size-4 accent-[var(--app-button)]"
-                            onChange={(event) => {
-                                setHideUserPrompt(event.currentTarget.checked)
-                                setPreparedImage(null)
-                                setCopied(false)
-                                setError(null)
-                            }}
-                        />
-                        {t('shareTurn.onlyAnswer')}
-                    </label>
-                ) : null}
                 <div ref={previewViewportRef} className="mt-3 min-h-0 max-h-[58dvh] overflow-auto rounded-2xl border border-[var(--app-border)] bg-[var(--app-bg)] p-2 sm:max-h-[65dvh] sm:p-3">
                     <div
                         ref={captureRef}
@@ -1018,7 +1010,7 @@ export function ShareTurnDialog(props: ShareTurnDialogProps) {
                         </div>
                         <div ref={bodyRef} data-hapi-share-body="true" className="flex flex-col gap-3" />
                         <div className="mt-4 border-t border-[var(--app-divider)] pt-3 text-right text-[10px] text-[var(--app-hint)]">
-                            {t('shareTurn.generated')}
+                            {generatedLabel}
                         </div>
                     </div>
                 </div>
@@ -1048,25 +1040,61 @@ export function ShareTurnDialog(props: ShareTurnDialogProps) {
                     <div className="rounded-md bg-red-500/10 px-3 py-2 text-sm text-red-600">{error}</div>
                 ) : null}
 
-                <div className="mt-4 grid shrink-0 grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-end">
-                    <button
-                        type="button"
-                        onClick={() => { void withPng(copyImageBlob, 'copy') }}
-                        disabled={busy !== null || !preparedImage}
-                        className="rounded-md border border-[var(--app-border)] px-3 py-2 text-sm text-[var(--app-fg)] hover:bg-[var(--app-secondary-bg)] disabled:opacity-50 sm:w-32"
-                    >
-                        {busy === 'copy' ? t('shareTurn.copying') : copied ? t('shareTurn.copied') : t('shareTurn.copy')}
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => {
-                            void withPng((blob) => downloadBlob(blob, getShareFileName(shareTitle)), 'download')
-                        }}
-                        disabled={busy !== null || !ready}
-                        className="rounded-md bg-[var(--app-button)] px-3 py-2 text-sm text-[var(--app-button-text)] disabled:opacity-50 sm:w-32"
-                    >
-                        {busy === 'download' ? t('shareTurn.saving') : t('shareTurn.download')}
-                    </button>
+                <div className="mt-3 shrink-0 space-y-2">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                        {canHideUserPrompt ? (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                role="switch"
+                                aria-checked={hideUserPrompt}
+                                disabled={busy !== null}
+                                onClick={() => {
+                                    setHideUserPrompt((previous) => !previous)
+                                    setPreparedImage(null)
+                                    setCopied(false)
+                                    setError(null)
+                                }}
+                                className="group h-auto min-h-11 justify-between gap-3 whitespace-normal rounded-lg px-3 text-left text-[var(--app-fg)]"
+                            >
+                                {t('shareTurn.onlyAnswer')}
+                                <span aria-hidden="true" className="flex h-5 w-9 shrink-0 items-center rounded-full border border-[var(--app-hint)] p-0.5 group-aria-checked:border-[var(--app-button)] group-aria-checked:bg-[var(--app-button)]">
+                                    <span className="size-3.5 rounded-full bg-[var(--app-hint)] motion-safe:transition-transform group-aria-checked:translate-x-4 group-aria-checked:bg-[var(--app-button-text)]" />
+                                </span>
+                            </Button>
+                        ) : null}
+                        <div className="grid grid-cols-2 gap-2 sm:ml-auto sm:grid-cols-[repeat(2,minmax(8rem,auto))]">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() => { void withPng(copyImageBlob, 'copy') }}
+                                disabled={!canCopyImage || busy !== null || !preparedImage}
+                                aria-describedby={canCopyImage ? undefined : copyUnavailableId}
+                                className="h-auto min-h-11 gap-2 whitespace-normal rounded-lg px-2.5 text-[var(--app-fg)]"
+                            >
+                                {copied ? <CheckIcon className="size-4 shrink-0" /> : <CopyIcon className="size-4 shrink-0" />}
+                                <span aria-live="polite">
+                                    {busy === 'copy' ? t('shareTurn.copying') : copied ? t('shareTurn.copied') : t('shareTurn.copy')}
+                                </span>
+                            </Button>
+                            <Button
+                                type="button"
+                                onClick={() => {
+                                    void withPng((blob) => downloadBlob(blob, getShareFileName(shareTitle)), 'download')
+                                }}
+                                disabled={busy !== null || !ready}
+                                className="h-auto min-h-11 gap-2 whitespace-normal rounded-lg px-2.5"
+                            >
+                                <DownloadIcon className="size-4 shrink-0" />
+                                {busy === 'download' ? t('shareTurn.saving') : t('shareTurn.download')}
+                            </Button>
+                        </div>
+                    </div>
+                    {canCopyImage ? null : (
+                        <p id={copyUnavailableId} className="text-sm text-[var(--app-hint)] sm:text-right">
+                            {t('shareTurn.copyUnavailable')}
+                        </p>
+                    )}
                 </div>
             </DialogContent>
         </Dialog>
