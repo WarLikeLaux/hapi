@@ -1403,14 +1403,6 @@ export default {
 
   // Settings page
   'common.back': 'Back',
-  'settings.display.browserTitles': 'Browser tab title',
-  'settings.display.browserTitles.desc': 'Titles for sessions in work and other projects. An empty field restores HAPI.',
-  'settings.display.browserTitles.work': 'Work projects',
-  'settings.display.browserTitles.regular': 'Other projects',
-  'settings.display.browserTitles.loadError': 'Could not load titles.',
-  'settings.display.browserTitles.saving': 'Saving changes…',
-  'settings.display.browserTitles.saveError': 'Changes could not be saved. Your input is kept in this tab.',
-  'settings.display.browserTitles.error': 'Could not load or save titles. Please try again.',
   'settings.title': 'Settings',
   'settings.hub.description': 'Choose a category to adjust HAPI to your workflow.',
   'settings.hub.voice.summary': 'Voice, language, and behavior',

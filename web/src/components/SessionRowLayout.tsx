@@ -7,6 +7,7 @@ export function SessionRowLayout(props: {
     avatar: ReactNode
     title: string
     active: boolean
+    titleIndicator?: ReactNode
     indicators?: ReactNode
     trailing?: ReactNode
     children?: ReactNode
@@ -20,8 +21,11 @@ export function SessionRowLayout(props: {
             <div className="flex min-w-0 flex-1 flex-col gap-1">
                 <div className={`grid grid-cols-[minmax(0,1fr)_minmax(0,max-content)] items-center gap-2 ${!props.active ? 'opacity-50' : ''}`}>
                     <div className="flex min-w-0 items-center gap-2">
-                        <div className={`min-w-0 flex-1 truncate text-sm font-medium ${props.active ? 'text-[var(--app-fg)]' : 'text-[var(--app-hint)]'}`} title={props.title}>
-                            {props.title}
+                        <div className="flex min-w-0 flex-1 items-center gap-2">
+                            <div className={`min-w-0 truncate text-sm font-medium ${props.active ? 'text-[var(--app-fg)]' : 'text-[var(--app-hint)]'}`} title={props.title}>
+                                {props.title}
+                            </div>
+                            {props.titleIndicator}
                         </div>
                         {props.indicators}
                     </div>
@@ -35,12 +39,13 @@ export function SessionRowLayout(props: {
     )
 }
 
-export function SessionWorkingIcon() {
+export function SessionWorkingIcon({ background = false }: { background?: boolean }) {
     const ref = useRef<SVGSVGElement>(null)
     useLowRateAnimation(ref, 'spin')
+    const color = background ? 'text-blue-400' : 'text-[var(--app-badge-success-text)]'
 
     return (
-        <svg ref={ref} aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5 shrink-0 text-[var(--app-badge-success-text)]">
+        <svg ref={ref} aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={`h-3.5 w-3.5 shrink-0 ${color}`}>
             <line x1="12" y1="2" x2="12" y2="6" />
             <line x1="12" y1="18" x2="12" y2="22" />
             <line x1="4.93" y1="4.93" x2="7.76" y2="7.76" />
