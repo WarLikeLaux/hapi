@@ -170,9 +170,9 @@ export function SessionGroupRows(props: {
                         {flavors.length > 2 ? <span className="absolute -right-1 -top-1 rounded bg-[var(--app-secondary-bg)] px-0.5 text-[10px] font-medium">+{flavors.length - 2}</span> : null}
                     </>}
                 </span>}
+                titleIndicator={working ? <span className="inline-flex shrink-0" aria-label={t('groups.working')} title={t('groups.working')}><SessionWorkingIcon /></span> : null}
                 indicators={<>
                     {group.pinned ? <span title={t('groups.unpinGroup')} aria-label={t('groups.unpinGroup')}><GroupIcon pin /></span> : null}
-                    {working ? <span className="inline-flex shrink-0" aria-label={t('groups.working')} title={t('groups.working')}><SessionWorkingIcon /></span> : null}
                     {questions ? <SessionQuestionIcon label={questionLabel} title={questionLabel} /> : null}
                     {permissions ? <SessionAttentionGlyph attention={{ kind: 'permission' }} label={t('session.item.permission')} title={t('session.item.permission')} /> : null}
                     {unread ? <span aria-label={unreadLabel} title={unreadLabel} className="inline-flex h-2 w-2 shrink-0 rounded-full bg-[var(--app-link)]" /> : null}
@@ -257,7 +257,9 @@ export function SessionGroupWorkspace(props: {
         ref={props.selectedSessionId === member.sessionId ? selectedTab : undefined}
         title={`${getSessionTitle(member.session)} · ${member.session.metadata?.flavor ?? ''}`}
         className={cn('flex min-h-11 min-w-0 w-full shrink-0 items-center gap-1.5 border-b-2 px-2 text-sm sm:w-auto sm:max-w-56 sm:gap-2 sm:px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--app-link)]', props.selectedSessionId === member.sessionId ? 'border-[var(--app-link)] bg-[var(--app-secondary-bg)] text-[var(--app-fg)]' : 'border-transparent text-[var(--app-hint)] hover:bg-[var(--app-subtle-bg)]')}>
-        {member.pinned ? <GroupIcon pin /> : null}<span className="min-w-0 flex-1 truncate text-left sm:flex-initial">{getSessionTitle(member.session)}</span><ChatStatus session={member.session} selected={props.selectedSessionId === member.sessionId} />
+        {member.pinned ? <GroupIcon pin /> : null}
+        <span className="min-w-0 truncate text-left">{getSessionTitle(member.session)}</span>
+        <ChatStatus session={member.session} selected={props.selectedSessionId === member.sessionId} />
     </button>}
     </SessionItemActions>
     const candidates = props.sessions.filter(s => s.metadata?.lifecycleState !== 'archived' && !members.some(m => m.sessionId === s.id) && getSessionTitle(s).toLocaleLowerCase().includes(search.toLocaleLowerCase()))

@@ -6,6 +6,7 @@ import { ScheduleIcon } from '@/components/icons'
 import { HoverTooltip, SESSION_ROW_TOOLTIP_FOCUS_CLASS, useSessionRowTooltipIds } from '@/components/HoverTooltip'
 import { getAttentionLabel, SessionAttentionIndicator, SessionQuestionIcon } from '@/components/SessionAttentionIndicator'
 import { classifyVisibleSessionAttention } from '@/lib/sessionAttention'
+import { isWorkingSession } from '@/lib/navigationBadges'
 import { getSessionLastSeenAt, getSessionManualUnreadAt } from '@/lib/sessionLastSeen'
 import { formatRelativeTime } from '@/lib/relativeTime'
 import { formatScheduledTooltipDetail } from '@/lib/scheduledTime'
@@ -52,7 +53,6 @@ const ATTENTION_DOT_CLASS = {
     permission: 'bg-amber-500 animate-pulse',
     input: 'bg-blue-500',
     'async-input': 'bg-blue-500',
-    background: 'bg-blue-400',
     unread: 'bg-[var(--app-link)]',
 } as const
 
@@ -198,6 +198,8 @@ export function SessionRowSummary(props: {
         [s, selected, showDetailedStatus, lastSeenVersion]
     )
     const attentionLabel = attention ? getAttentionLabel(attention, t) : null
+    const working = isWorkingSession(s)
+    const backgroundOnly = working && !s.thinking
     const urgentAttention = attention !== null
         && (attention.kind === 'permission' || attention.kind === 'input' || attention.kind === 'async-input')
     const questionAttention = attention?.kind === 'input' || attention?.kind === 'async-input'
@@ -226,10 +228,19 @@ export function SessionRowSummary(props: {
             active={s.active || props.isParking === true}
             title={sessionName}
             avatar={<span className="contents" aria-hidden="true"><AgentFlavorIcon flavor={s.metadata?.flavor} className="h-full w-full" avatar /></span>}
+            titleIndicator={attention?.kind === 'background' && nestedTooltips && attentionId ? (
+                <SessionAttentionIndicator
+                    attention={attention}
+                    summary={s}
+                    label={attentionLabel ?? ''}
+                    tooltipId={attentionId}
+                />
+            ) : working ? (
+                <span className="inline-flex shrink-0" role="img" aria-label={t(backgroundOnly ? 'session.item.background' : 'session.item.running')}>
+                    <SessionWorkingIcon background={backgroundOnly} />
+                </span>
+            ) : null}
             indicators={<>
-                {s.active && s.thinking && questionAttention ? (
-                    <SessionWorkingIcon />
-                ) : null}
                 {attention?.kind === 'unread' && nestedTooltips && attentionId ? (
                     <SessionAttentionIndicator
                         attention={attention}
@@ -243,8 +254,6 @@ export function SessionRowSummary(props: {
                         title={attentionLabel ?? undefined}
                         aria-label={attentionLabel ?? undefined}
                     />
-                ) : s.active && s.thinking && !questionAttention ? (
-                    <SessionWorkingIcon />
                 ) : urgentAttention && nestedTooltips && attentionId ? (
                     <SessionAttentionIndicator
                         attention={attention}
@@ -263,30 +272,11 @@ export function SessionRowSummary(props: {
                         title={attentionLabel ?? undefined}
                         aria-label={attentionLabel ?? undefined}
                     />
-                ) : showDetailedStatus && attention?.kind === 'background' && nestedTooltips && attentionId ? (
-                    <SessionAttentionIndicator
-                        attention={attention}
-                        summary={s}
-                        label={attentionLabel ?? ''}
-                        tooltipId={attentionId}
-                    />
-                ) : showDetailedStatus && attention?.kind === 'background' ? (
-                    <span
-                        className={`inline-flex h-2 w-2 shrink-0 rounded-full ${ATTENTION_DOT_CLASS.background}`}
-                        title={attentionLabel ?? undefined}
-                        aria-label={attentionLabel ?? undefined}
-                    />
-                ) : s.active && (s.backgroundTaskCount ?? 0) > 0 ? (
-                    <span
-                        className="inline-flex shrink-0 items-center gap-1 text-[var(--app-badge-success-text)]"
-                        title={t('session.item.running')}
-                    >
-                        <span className="h-1.5 w-1.5 rounded-full bg-current animate-pulse" aria-hidden="true" />
-                        {!inRunningSection ? (
-                            <span className="text-[11px] font-medium leading-none">{t('session.item.running')}</span>
-                        ) : null}
+                ) : backgroundOnly && !attention && !inRunningSection ? (
+                    <span className="shrink-0 text-[11px] font-medium leading-none text-[var(--app-badge-success-text)]">
+                        {t('session.item.running')}
                     </span>
-                ) : s.active && (s.pendingRequestsCount ?? 0) > 0 ? (
+                ) : !working && s.active && (s.pendingRequestsCount ?? 0) > 0 ? (
                     <span
                         className="inline-flex shrink-0 items-center gap-1 text-[var(--app-badge-warning-text)]"
                         title={t('session.item.pending')}
@@ -296,19 +286,6 @@ export function SessionRowSummary(props: {
                             <span className="text-[11px] font-medium leading-none">{t('session.item.pending')}</span>
                         ) : null}
                     </span>
-                ) : attention && nestedTooltips && attentionId ? (
-                    <SessionAttentionIndicator
-                        attention={attention}
-                        summary={s}
-                        label={attentionLabel ?? ''}
-                        tooltipId={attentionId}
-                    />
-                ) : attention ? (
-                    <span
-                        className={`inline-flex h-2 w-2 shrink-0 rounded-full ${ATTENTION_DOT_CLASS[attention.kind]}`}
-                        title={attentionLabel ?? undefined}
-                        aria-label={attentionLabel ?? undefined}
-                    />
                 ) : null}
                 {hasScheduleTooltip && nestedTooltips && scheduleId ? (
                     <HoverTooltip

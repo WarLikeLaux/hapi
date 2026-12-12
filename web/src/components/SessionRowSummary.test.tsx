@@ -77,9 +77,11 @@ describe('SessionRowSummary background status', () => {
         expect(screen.getByRole('img', { name: 'Questions · 2' })).toBeVisible()
     })
 
-    it('shows the basic running label in Basic mode', () => {
+    it('shows background activity next to the title in Basic mode', () => {
         renderSummary(false)
 
+        expect(screen.getByRole('img', { name: 'Background tasks running' }).previousElementSibling)
+            .toBe(screen.getByTitle('Background demo'))
         expect(screen.getByText('Running', { exact: true })).toBeInTheDocument()
         expect(screen.queryByRole('tooltip', { hidden: true })).not.toBeInTheDocument()
     })
@@ -197,7 +199,7 @@ describe('SessionRowSummary background status', () => {
         expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent('New activity')
     })
 
-    it('shows an explicit unread dot before the thinking spinner', () => {
+    it('keeps the title-side spinner visible alongside explicit unread status', () => {
         const session = makeSummary({
             id: 'selected-thinking-unread',
             thinking: true,
@@ -217,6 +219,8 @@ describe('SessionRowSummary background status', () => {
             </I18nProvider>
         )
 
+        expect(screen.getByRole('img', { name: 'Running' }).previousElementSibling)
+            .toBe(screen.getByTitle('Background demo'))
         expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent('New activity')
     })
 })
