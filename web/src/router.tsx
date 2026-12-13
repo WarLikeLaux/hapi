@@ -277,7 +277,7 @@ function SessionsPage() {
     const openGroup = (group: SessionGroup) => {
         navigate({ to: '/sessions/groups/$groupId', params: { groupId: group.id }, ...PRESERVE_SESSION_SIDEBAR_SCROLL })
     }
-    const { machines } = useMachines(api, true)
+    const { machines, machineOrder } = useMachines(api, true)
     const handleRefresh = useCallback(() => {
         return (async () => {
             try {
@@ -542,6 +542,7 @@ function SessionsPage() {
                         titleSuggestionAvailable={titleSuggestionAvailable}
                         machineLabelsById={machineLabelsById}
                         machinesById={machinesById}
+                        machineOrder={machineOrder}
                     />
                 </div>
                 <PrimarySectionNav />
@@ -1352,7 +1353,7 @@ function NewSessionPage() {
     const navigate = useNavigate()
     const goBack = useAppGoBack()
     const queryClient = useQueryClient()
-    const { machines, isLoading: machinesLoading, error: machinesError } = useMachines(api, true)
+    const { machines, defaultMachineId, isLoading: machinesLoading, error: machinesError } = useMachines(api, true)
     const { t } = useTranslation()
     const addToast = useAddToast()
     const {
@@ -1459,6 +1460,7 @@ function NewSessionPage() {
                 ) : <NewSession
                     api={api}
                     machines={machines}
+                    defaultMachineId={defaultMachineId}
                     isLoading={machinesLoading}
                     onCancel={handleCancel}
                     onSuccess={handleSuccess}
@@ -1481,7 +1483,7 @@ function BrowsePage() {
     const { api } = useAppContext()
     const navigate = useNavigate()
     const goBack = useAppGoBack()
-    const { machines, isLoading: machinesLoading } = useMachines(api, true)
+    const { machines, defaultMachineId, isLoading: machinesLoading } = useMachines(api, true)
     const { t } = useTranslation()
     const { machineId: initialMachineId, groupId, shareTransferId, continueFromSessionId } = browseRoute.useSearch()
 
@@ -1517,6 +1519,7 @@ function BrowsePage() {
                 <WorkspaceBrowser
                     api={api}
                     machines={machines}
+                    defaultMachineId={defaultMachineId}
                     machinesLoading={machinesLoading}
                     onStartSession={handleStartSession}
                     initialMachineId={initialMachineId}

@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { Store } from './index'
+import { SCHEMA_VERSION, Store } from './index'
 
 describe('schema migration v28 to v29', () => {
     it('adds cached messenger avatars and typed media metadata', () => {
@@ -27,7 +27,7 @@ describe('schema migration v28 to v29', () => {
             const conversationColumns = internalDb.prepare('PRAGMA table_info(external_conversations)').all() as Array<{ name: string }>
             const messageColumns = internalDb.prepare('PRAGMA table_info(external_messages)').all() as Array<{ name: string }>
 
-            expect(version.user_version).toBe(53)
+            expect(version.user_version).toBe(SCHEMA_VERSION)
             expect(conversationColumns.some((column) => column.name === 'avatar_data_url')).toBe(true)
             expect(messageColumns.some((column) => column.name === 'media_json')).toBe(true)
         } finally {

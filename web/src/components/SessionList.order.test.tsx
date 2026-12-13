@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, it, vi } from 'vitest'
 import { toSessionSummary, type Session } from '@hapi/protocol'
@@ -33,6 +33,7 @@ it('keeps working rows stable through agent output, but promotes new user input'
                         onSelect={vi.fn()} onNewSession={vi.fn()} onRefresh={vi.fn()}
                         isLoading={false} renderHeader={false} api={null}
                         machineLabelsById={{ m1: 'Machine One', m2: 'Machine Two' }}
+                        machineOrder={['m2', 'm1']}
                     />
                     </AppContextTestProvider>
                 </I18nProvider>
@@ -42,13 +43,15 @@ it('keeps working rows stable through agent output, but promotes new user input'
     const { rerender } = render(list(sessions))
     const rowOrder = () => screen.getAllByRole('button', { name: /Order [ABC]/ })
         .map(row => row.textContent?.match(/Order [ABC]/)?.[0])
-    // Session rows now show machine names beside the project, so only the
-    // machine filter pills ("Machine Two(2)") define the asserted order.
-    const machineOrder = () => screen.getAllByRole('button', { name: /Machine (One|Two)/ })
+    // Session rows now show machine names beside the project, so scope the
+    // machine order query to the filter pills ("Machine Two(2)").
+    const machineFilter = within(screen.getByRole('group', { name: 'Filter sessions by machine' }))
+    const machineOrder = () => machineFilter.getAllByRole('button', { name: /Machine (One|Two)/ })
         .map(button => button.textContent)
         .filter(text => /^Machine (One|Two)\(\d+\)$/.test(text ?? ''))
     expect(rowOrder()).toEqual(['Order C', 'Order B', 'Order A'])
-    const machinesBefore = machineOrder()
+    const machinesBefore = ['Machine Two(2)', 'Machine One(1)']
+    expect(machineOrder()).toEqual(machinesBefore)
     for (let index = 0; index < 6; index++) {
         rerender(list([...sessions].reverse().map(s => ({
             ...s, updatedAt: 20_000 + index * 1_000 + (s.id === 'A' ? 500 : 0)
@@ -58,5 +61,5 @@ it('keeps working rows stable through agent output, but promotes new user input'
     }
     rerender(list(sessions.map(s => s.id === 'A' ? { ...s, lastUserMessageAt: 100_000 } : s)))
     expect(rowOrder()).toEqual(['Order A', 'Order C', 'Order B'])
-    expect(machineOrder()).toEqual([...machinesBefore].reverse())
+    expect(machineOrder()).toEqual(machinesBefore)
 })

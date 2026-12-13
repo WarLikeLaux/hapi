@@ -10,7 +10,13 @@ import { getMachineTitle } from '@/hooks/useMachineLabels'
 import { queryKeys } from '@/lib/query-keys'
 import { SettingsPageContent, SettingsSection } from '@/components/settings/SettingsPrimitives'
 
-function MachineRow(props: { api: ApiClient | null; machine: Machine }) {
+function MachineRow(props: {
+    api: ApiClient | null
+    machine: Machine
+    move?: (offset: number) => void
+    canMoveUp: boolean
+    canMoveDown: boolean
+}) {
     const { t } = useTranslation()
     const queryClient = useQueryClient()
     const [editing, setEditing] = useState(false)
@@ -104,6 +110,30 @@ function MachineRow(props: { api: ApiClient | null; machine: Machine }) {
                         <div className="mt-0.5 truncate text-xs leading-snug text-[var(--app-hint)]">{subtitle}</div>
                     ) : null}
                 </div>
+                {props.move ? (
+                    <div className="flex shrink-0 gap-1">
+                        {[-1, 1].map(offset => {
+                            const up = offset < 0
+                            const buttonLabel = t(up ? 'settings.machines.moveUp' : 'settings.machines.moveDown', { name: label })
+                            const enabled = up ? props.canMoveUp : props.canMoveDown
+                            return (
+                                <button
+                                    key={offset}
+                                    type="button"
+                                    aria-label={buttonLabel}
+                                    title={buttonLabel}
+                                    aria-disabled={!enabled}
+                                    onClick={() => { if (enabled) props.move?.(offset) }}
+                                    className="flex size-11 items-center justify-center rounded-lg border border-[var(--app-border)] text-[var(--app-fg)] hover:bg-[var(--app-secondary-bg)] aria-disabled:opacity-30 aria-disabled:hover:bg-transparent"
+                                >
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-4" aria-hidden="true">
+                                        <path d={up ? 'm6 11 6-6 6 6M12 5v14' : 'm6 13 6 6 6-6M12 5v14'} />
+                                    </svg>
+                                </button>
+                            )
+                        })}
+                    </div>
+                ) : null}
             </div>
             {error ? <div role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">{error}</div> : null}
         </div>
@@ -113,7 +143,24 @@ function MachineRow(props: { api: ApiClient | null; machine: Machine }) {
 export default function SettingsMachinesPage() {
     const { t } = useTranslation()
     const { api } = useAppContext()
-    const { machines } = useMachines(api, true)
+    const queryClient = useQueryClient()
+    const { machines, machineOrderLoaded, machineOrderError } = useMachines(api, true)
+    const reorderMutation = useMutation({
+        mutationFn: async (machineIds: string[]) => {
+            if (!api) throw new Error('API unavailable')
+            await api.saveMachineOrder(machineIds)
+        },
+        onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.machineOrder }),
+    })
+    const canMove = machineOrderLoaded && !reorderMutation.isPending
+
+    function moveMachine(index: number, offset: number) {
+        const machineIds = machines.map(machine => machine.id)
+        const target = index + offset
+        const [machineId] = machineIds.splice(index, 1)
+        machineIds.splice(target, 0, machineId)
+        reorderMutation.mutate(machineIds)
+    }
 
     return (
         <SettingsPageContent description={t('settings.machines.description')}>
@@ -121,11 +168,23 @@ export default function SettingsMachinesPage() {
                 {machines.length === 0 ? (
                     <div className="px-3 py-3 text-sm text-[var(--app-hint)]">{t('settings.machines.empty')}</div>
                 ) : (
-                    machines.map((machine) => (
-                        <MachineRow key={machine.id} api={api} machine={machine} />
+                    machines.map((machine, index) => (
+                        <MachineRow
+                            key={machine.id}
+                            api={api}
+                            machine={machine}
+                            move={machines.length > 1 ? offset => moveMachine(index, offset) : undefined}
+                            canMoveUp={canMove && index > 0}
+                            canMoveDown={canMove && index < machines.length - 1}
+                        />
                     ))
                 )}
             </SettingsSection>
+            {machines.length > 1 && (reorderMutation.isError || machineOrderError) ? (
+                <p role="alert" className="px-3 text-sm text-red-600 dark:text-red-400">
+                    {t(reorderMutation.isError ? 'settings.machines.orderSaveError' : 'settings.machines.orderLoadError')}
+                </p>
+            ) : null}
         </SettingsPageContent>
     )
 }

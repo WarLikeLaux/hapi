@@ -742,6 +742,11 @@ export function useSSE(options: {
         const handleSyncEvent = (event: SyncEvent) => {
             lastActivityAtRef.current = Date.now()
 
+            if (event.type === 'machine-order-updated') {
+                void queryClient.invalidateQueries({ queryKey: queryKeys.machineOrder })
+                return
+            }
+
             if (event.type === 'groups-updated') {
                 void queryClient.invalidateQueries({ queryKey: ['session-groups'] })
                 if (queryClient.getQueryData<SessionsResponse>(queryKeys.sessions)?.historyDeferred) {
@@ -773,6 +778,9 @@ export function useSSE(options: {
                 // the event stream can resume without a full resync.
                 if (!resumed || queryClient.getQueryState(['session-groups'])?.status === 'error') {
                     void queryClient.invalidateQueries({ queryKey: ['session-groups'] })
+                }
+                if (!resumed || queryClient.getQueryState(queryKeys.machineOrder)?.status === 'error') {
+                    void queryClient.invalidateQueries({ queryKey: queryKeys.machineOrder })
                 }
                 onConnectRef.current?.({ resumed: Boolean(resumed) })
             }

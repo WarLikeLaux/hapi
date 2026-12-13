@@ -210,12 +210,13 @@ export function getSortedWorkspaceDirectories(
 export function WorkspaceBrowser(props: {
     api: ApiClient
     machines: Machine[]
+    defaultMachineId?: string
     machinesLoading: boolean
     onStartSession: (machineId: string, directory: string) => void
     initialMachineId?: string
 }) {
     const { t } = useTranslation()
-    const { api, machines, machinesLoading, initialMachineId } = props
+    const { api, machines, machinesLoading, initialMachineId, defaultMachineId } = props
     const queryClient = useQueryClient()
 
     const [machineId, setMachineId] = useState<string | null>(initialMachineId ?? null)
@@ -248,11 +249,11 @@ export function WorkspaceBrowser(props: {
         try {
             const lastUsed = localStorage.getItem('hapi:lastMachineId')
             const found = lastUsed ? machines.find(m => m.id === lastUsed) : null
-            setMachineId(found ? found.id : machines[0].id)
+            setMachineId(found?.id ?? defaultMachineId ?? machines[0].id)
         } catch {
-            setMachineId(machines[0].id)
+            setMachineId(defaultMachineId ?? machines[0].id)
         }
-    }, [machines, machineId, initialMachineId])
+    }, [machines, machineId, initialMachineId, defaultMachineId])
 
     const selectedMachine = useMemo(
         () => machineId ? machines.find(m => m.id === machineId) ?? null : null,

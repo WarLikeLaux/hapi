@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Store } from '.'
+import { SCHEMA_VERSION, Store } from '.'
 
 it('backfills null session_job run_id when upgrading a v50 database', () => {
     const dir = mkdtempSync(join(tmpdir(), 'hapi-job-runid-v51-migration-'))
@@ -31,11 +31,11 @@ it('backfills null session_job run_id when upgrading a v50 database', () => {
         const migrated = new Store(path)
         try {
             expect(log.mock.calls).toEqual([
-                ['[Store] Migrating database schema from v50 to v53...'],
-                ['[Store] Database schema migration complete (v50 to v53).']
+                [`[Store] Migrating database schema from v50 to v${SCHEMA_VERSION}...`],
+                [`[Store] Database schema migration complete (v50 to v${SCHEMA_VERSION}).`]
             ])
             const internalDb = (migrated as unknown as { db: Database }).db
-            expect((internalDb.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(53)
+            expect((internalDb.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(SCHEMA_VERSION)
             const job = migrated.sessionJobs.get(id, 'stale')
             expect(job?.runId).toMatch(
                 /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i

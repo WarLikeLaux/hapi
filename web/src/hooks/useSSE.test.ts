@@ -112,6 +112,26 @@ describe('useSSE connection liveness (mobile suspend/resume)', () => {
         unmount()
     })
 
+    it('reloads the machine order when another client saves it', async () => {
+        vi.useRealTimers()
+        const queryClient = new QueryClient()
+        const getOrder = vi.fn().mockResolvedValueOnce({ machineIds: ['main', 'remote'] })
+            .mockResolvedValue({ machineIds: ['remote', 'main'] })
+        const observer = new QueryObserver(queryClient, { queryKey: queryKeys.machineOrder, queryFn: getOrder })
+        const unsubscribe = observer.subscribe(() => {})
+        try {
+            await vi.waitFor(() => expect(observer.getCurrentResult().data).toEqual({ machineIds: ['main', 'remote'] }))
+            const { unmount } = renderUseSSE({ scope: 'global', queryClient })
+            act(() => {
+                FakeEventSource.instances[0]?.simulateMessage({ type: 'machine-order-updated', namespace: 'default' })
+            })
+            await vi.waitFor(() => expect(observer.getCurrentResult().data).toEqual({ machineIds: ['remote', 'main'] }))
+            unmount()
+        } finally {
+            unsubscribe()
+        }
+    })
+
     it('reconnects on visibility resume when a heartbeat interval was missed', () => {
         const onDisconnect = vi.fn()
         const { unmount } = renderUseSSE({ onDisconnect })

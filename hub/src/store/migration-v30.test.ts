@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { Store } from './index'
+import { SCHEMA_VERSION, Store } from './index'
 
 describe('schema migration v29 to v30', () => {
     it('adds the deduplicated external participant cache', () => {
@@ -24,7 +24,7 @@ describe('schema migration v29 to v30', () => {
                 SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'external_participants'
             `).get() as { name: string } | undefined
 
-            expect(version.user_version).toBe(53)
+            expect(version.user_version).toBe(SCHEMA_VERSION)
             expect(table?.name).toBe('external_participants')
         } finally {
             store?.close()

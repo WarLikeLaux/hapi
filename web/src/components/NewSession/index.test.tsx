@@ -765,6 +765,15 @@ describe('NewSession launch preferences', () => {
         expect(screen.getByRole('radio', { name: 'New machine' })).toBeChecked()
     })
 
+    it('shows the configured machine order without changing the default selection', () => {
+        render(<NewSession api={api} machines={[secondMachine, machine]} defaultMachineId={machine.id}
+            onSuccess={mocks.onSuccess} onCancel={() => {}} />)
+
+        const pills = within(screen.getByRole('group', { name: 'newSession.machine' })).getAllByRole('radio')
+        expect(pills.map(pill => pill.parentElement?.textContent)).toEqual(['New machine', 'Current machine'])
+        expect(pills[1]).toBeChecked()
+    })
+
     it('uses the shared machine for every chat in a batch', async () => {
         const launch = vi.fn().mockResolvedValue({ state: 'succeeded', sessionId: 'batch-chat' })
         await renderComposer(launch, { machines: [machine, secondMachine] })

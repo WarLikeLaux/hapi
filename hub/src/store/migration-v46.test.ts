@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Store } from './index'
+import { SCHEMA_VERSION, Store } from './index'
 
 it('upgrades the fork v45 database without replacing titles, activity or model preferences', () => {
     const dir = mkdtempSync(join(tmpdir(), 'hapi-fork-v45-'))
@@ -45,7 +45,7 @@ it('upgrades the fork v45 database without replacing titles, activity or model p
         expect(store.turns.open(session.id, 'default', 2_000, 'agent')).toBe(false)
         expect(store.turns.list('default', 0, 3_000)).toHaveLength(1)
         const db = (store as unknown as { db: Database }).db
-        expect(db.query('PRAGMA user_version').get()).toEqual({ user_version: 53 })
+        expect(db.query('PRAGMA user_version').get()).toEqual({ user_version: SCHEMA_VERSION })
         expect(db.query("SELECT name FROM sqlite_master WHERE name = 'idx_messages_future_scheduled_queued'").get()).not.toBeNull()
     } finally {
         store?.close()

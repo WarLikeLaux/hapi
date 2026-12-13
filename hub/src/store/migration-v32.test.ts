@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { Store } from './index'
+import { SCHEMA_VERSION, Store } from './index'
 
 describe('schema migration v31 to v32', () => {
     it('adds local messenger alias columns', () => {
@@ -27,7 +27,7 @@ describe('schema migration v31 to v32', () => {
             const conversations = internalDb.prepare('PRAGMA table_info(external_conversations)').all() as Array<{ name: string }>
             const participants = internalDb.prepare('PRAGMA table_info(external_participants)').all() as Array<{ name: string }>
 
-            expect(version.user_version).toBe(53)
+            expect(version.user_version).toBe(SCHEMA_VERSION)
             expect(conversations.some((column) => column.name === 'custom_title')).toBe(true)
             expect(participants.some((column) => column.name === 'custom_name')).toBe(true)
         } finally {

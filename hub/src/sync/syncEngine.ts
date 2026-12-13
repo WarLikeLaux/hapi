@@ -695,6 +695,10 @@ export class SyncEngine {
         this.eventPublisher.emit({ type: 'groups-updated', namespace })
     }
 
+    publishMachineOrderChanged(namespace: string): void {
+        this.eventPublisher.emit({ type: 'machine-order-updated', namespace })
+    }
+
     getSessionsByNamespace(namespace: string): Session[] {
         return this.sessionCache.getSessionsByNamespace(namespace)
     }

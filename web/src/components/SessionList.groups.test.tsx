@@ -34,6 +34,7 @@ function mount(chats: SessionSummary[], standalone: SessionSummary[] = [], parke
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const tree = (sessions: SessionSummary[], standaloneSessions = standalone, currentGroup = group) => <QueryClientProvider client={client}><ToastProvider><I18nProvider><AppContextTestProvider>
         <SessionList sessions={standaloneSessions} groupedSessions={sessions} sessionGroups={[currentGroup, ...extraGroups]} hasGroupRows
+            machineLabelsById={{ main: 'Main machine', remote: 'Remote machine' }} machineOrder={['remote', 'main']}
             onSelect={vi.fn()} onSelectGroup={vi.fn()} onNewSession={vi.fn()} onRefresh={vi.fn()} isLoading={false} api={conversations.length ? { getExternalConversations: async () => ({ conversations }) } as ApiClient : null} renderHeader={false} />
     </AppContextTestProvider></I18nProvider></ToastProvider></QueryClientProvider>
     const view = render(tree(chats))
@@ -45,6 +46,25 @@ function groupIn(section: string) {
 }
 
 describe('group placement and agent icons', () => {
+    it('can filter to a machine whose working session is in a group', () => {
+        mount(
+            [chat('remote-worker', { metadata: { path: '/remote', machineId: 'remote' } })],
+            [chat('Local worker', { metadata: { path: '/local', name: 'Local worker', machineId: 'main' } })],
+        )
+        const filter = within(screen.getByRole('group', { name: 'Filter sessions by machine' }))
+        expect(filter.getAllByRole('button').map(button => button.textContent)).toEqual([
+            'All(2)', 'Remote machine(1)', 'Main machine(1)',
+        ])
+        expect(screen.getByRole('button', { name: /Local worker/ })).toBeVisible()
+        expect(screen.getByTestId('session-group-row')).toBeVisible()
+        fireEvent.click(filter.getByRole('button', { name: /Remote machine/ }))
+        expect(screen.queryByRole('button', { name: /Local worker/ })).toBeNull()
+        expect(screen.getByTestId('session-group-row')).toBeVisible()
+        fireEvent.click(filter.getByRole('button', { name: /Main machine/ }))
+        expect(screen.getByRole('button', { name: /Local worker/ })).toBeVisible()
+        expect(screen.queryByTestId('session-group-row')).toBeNull()
+    })
+
     it('keeps a pinned group above activity sections without duplicating it', () => {
         const grouped = chat('grouped', { thinking: false })
         const update = mount([grouped], [chat('Working')])

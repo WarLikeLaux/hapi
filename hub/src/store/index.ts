@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync } from 'node:fs'
 import { dirname } from 'node:path'
 
-import { MachineStore } from './machineStore'
+import { MachineStore, createMachineOrderTable } from './machineStore'
 import { MessengerStore } from './messengerStore'
 import { MessageStore } from './messageStore'
 import { addMessage } from './messages'
@@ -64,7 +64,7 @@ export {
     WorkGraphValidationError
 } from './workGraph'
 
-export const SCHEMA_VERSION: number = 53
+export const SCHEMA_VERSION: number = 54
 const REQUIRED_TABLES = [
     'session_launch_requests',
     'session_groups',
@@ -72,6 +72,7 @@ const REQUIRED_TABLES = [
     'session_group_creation_requests',
     'sessions',
     'machines',
+    'machine_order',
     'messages',
     'message_epochs',
     'users',
@@ -488,6 +489,7 @@ export class Store {
             50: () => this.migrateFromV50ToV51(),
             51: () => this.migrateFromV51ToV52(),
             52: () => this.migrateFromV52ToV53(),
+            53: () => createMachineOrderTable(this.db),
         })
 
         if (currentVersion === 0) {
@@ -596,6 +598,7 @@ export class Store {
     }
 
     private createSchema(): void {
+        createMachineOrderTable(this.db)
         createSessionLaunchTable(this.db)
         createSessionGroupTables(this.db)
         createModelPreferenceTable(this.db)

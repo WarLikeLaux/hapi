@@ -6,14 +6,15 @@ import type { Machine } from '@/types/api'
 import SettingsMachinesPage from '@/routes/settings/machines'
 
 const renameMachineMock = vi.fn()
+const saveMachineOrderMock = vi.fn()
 const machinesMock = vi.fn()
 
 vi.mock('@/lib/app-context', () => ({
-    useAppContext: () => ({ api: { renameMachine: renameMachineMock } }),
+    useAppContext: () => ({ api: { renameMachine: renameMachineMock, saveMachineOrder: saveMachineOrderMock } }),
 }))
 
 vi.mock('@/hooks/queries/useMachines', () => ({
-    useMachines: () => ({ machines: machinesMock(), isLoading: false, error: null, refetch: vi.fn() }),
+    useMachines: () => ({ machines: machinesMock(), machineOrderLoaded: true, machineOrderError: false }),
 }))
 
 function makeMachine(overrides?: Partial<Machine>): Machine {
@@ -53,6 +54,7 @@ describe('SettingsMachinesPage', () => {
     beforeEach(() => {
         vi.clearAllMocks()
         renameMachineMock.mockResolvedValue(undefined)
+        saveMachineOrderMock.mockResolvedValue(undefined)
         machinesMock.mockReturnValue([makeMachine()])
     })
 
@@ -179,5 +181,18 @@ describe('SettingsMachinesPage', () => {
         renderPage()
 
         expect(screen.getByText('No machines online.')).toBeTruthy()
+    })
+
+    it('moves a machine one place and prevents moving past the end of the list', async () => {
+        machinesMock.mockReturnValue([makeMachine(), makeMachine({
+            id: 'machine-2',
+            metadata: { host: 'remote.local', platform: 'linux', happyCliVersion: '1.0.0' },
+        })])
+        renderPage()
+
+        fireEvent.click(screen.getByRole('button', { name: 'Move remote.local down' }))
+        expect(saveMachineOrderMock).not.toHaveBeenCalled()
+        fireEvent.click(screen.getByRole('button', { name: 'Move remote.local up' }))
+        await waitFor(() => expect(saveMachineOrderMock).toHaveBeenCalledWith(['machine-2', 'machine-1']))
     })
 })
