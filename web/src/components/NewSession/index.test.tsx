@@ -1538,7 +1538,7 @@ describe('NewSession launch preferences', () => {
 
         const terraBadge = () => screen.getByRole('button', { name: 'GPT-6.1 Terra', pressed: true })
         await waitFor(() => expect(getMachineCodexModels).toHaveBeenCalled())
-        expect(terraBadge()).toBeVisible()
+        await waitFor(() => expect(terraBadge()).toBeVisible())
 
         catalog.resolve({
             success: true,
