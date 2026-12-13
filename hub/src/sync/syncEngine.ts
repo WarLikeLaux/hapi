@@ -863,6 +863,10 @@ export class SyncEngine {
         return this.store.messages.searchMessagesAsync(query, options, signal)
     }
 
+    getMessageContent(sessionId: string, messageId: string): unknown {
+        return this.store.messages.getMessageById(sessionId, messageId)?.content
+    }
+
     getMessageContext(sessionId: string, messageId: string): MessageContextResponse | null {
         return this.messageService.getMessageContext(sessionId, messageId)
     }

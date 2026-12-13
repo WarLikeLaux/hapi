@@ -1521,7 +1521,7 @@ export function SessionList(props: {
     const timeRange = getSessionTimeRange(customStart, customEnd)
     const isFiltering = normalizedQuery.length > 0 || timeRange !== null
     const { historyDeferred, historyLoading, historyError, onLoadHistory } = props
-    const needsHistory = !recentSectionCollapsed || isFiltering || showProjectGroups || machineFilter !== null
+    const needsHistory = !recentSectionCollapsed || isFiltering || showProjectGroups
     useEffect(() => {
         if (historyDeferred && needsHistory) void onLoadHistory?.().catch(() => {})
     }, [historyDeferred, needsHistory, onLoadHistory])

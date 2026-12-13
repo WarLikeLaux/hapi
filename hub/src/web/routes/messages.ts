@@ -4,6 +4,7 @@ import { MessageSearchUnavailable } from '../../store/messageSearchQueue'
 import type { SyncEngine } from '../../sync/syncEngine'
 import type { WebAppEnv } from '../middleware/auth'
 import { requireSessionFromParam, requireSyncEngine } from './guards'
+import { readMessageImage, referenceMessageImages } from './messageImages'
 
 export function createMessagesRoutes(getSyncEngine: () => SyncEngine | null): Hono<WebAppEnv> {
     const app = new Hono<WebAppEnv>()
@@ -62,13 +63,38 @@ export function createMessagesRoutes(getSyncEngine: () => SyncEngine | null): Ho
         const until = parsed.data.untilAt !== undefined && parsed.data.untilSeq !== undefined
             ? { at: parsed.data.untilAt, seq: parsed.data.untilSeq }
             : null
-        return c.json(engine.getMessagesPage(sessionId, {
+        const response = engine.getMessagesPage(sessionId, {
             limit,
             before,
             after,
             until,
             epoch: parsed.data.epoch ?? null
-        }))
+        })
+        return c.json(c.req.query('imageRefs') === '1'
+            ? { ...response, messages: response.messages.map(referenceMessageImages) }
+            : response)
+    })
+
+    app.get('/sessions/:id/messages/:messageId/images/:index', (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) return sessionResult
+
+        const index = Number(c.req.param('index'))
+        if (!Number.isSafeInteger(index) || index < 0) return c.json({ error: 'Invalid image index' }, 400)
+        const content = engine.getMessageContent(sessionResult.sessionId, c.req.param('messageId'))
+        const image = readMessageImage(content, index)
+        if (!image) return c.json({ error: 'Image not found' }, 404)
+
+        return new Response(new Uint8Array(Buffer.from(image.data, 'base64')), {
+            headers: {
+                'Content-Type': image.mimeType,
+                'Cache-Control': 'private, no-store',
+                'Content-Security-Policy': "sandbox; default-src 'none'",
+                'X-Content-Type-Options': 'nosniff'
+            }
+        })
     })
 
     app.get('/sessions/:id/messages/:messageId/context', async (c) => {
@@ -82,7 +108,10 @@ export function createMessagesRoutes(getSyncEngine: () => SyncEngine | null): Ho
             return sessionResult
         }
 
-        return c.json(engine.getMessageContext(sessionResult.sessionId, c.req.param('messageId')))
+        const response = engine.getMessageContext(sessionResult.sessionId, c.req.param('messageId'))
+        return c.json(response && c.req.query('imageRefs') === '1'
+            ? { ...response, messages: response.messages.map(referenceMessageImages) }
+            : response)
     })
 
     app.delete('/sessions/:id/messages/:messageId', async (c) => {

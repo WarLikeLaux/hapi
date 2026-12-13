@@ -1,4 +1,5 @@
 import { compareSessionSummaries } from '@hapi/protocol'
+import { hasSessionTitleSignal } from '@hapi/protocol/sessionTitle'
 import {
     AnswerCodexAsyncQuestionRequestSchema,
     DismissCodexAsyncQuestionRequestSchema,
@@ -45,6 +46,7 @@ import {
     usesEffortWithModelChange,
     usesModelReasoningEffort,
     toSessionSummary,
+    toSessionSummaryMetadata,
     UPLOAD_CHUNK_MAX_BYTES,
     UploadFileRequestSchema
 } from '@hapi/protocol'
@@ -271,10 +273,7 @@ export function createSessionsRoutes(
         )
         const attachedJobs = engine.getPrimaryAttachedJobsBySessionIds(sessionIds)
         let historyDeferred = false
-        // The multi-machine view shows counts and filters across its complete
-        // directory. Keep that view populated even when all work on a machine is idle.
-        if (c.req.query('view') === 'initial'
-            && new Set(sessionRecords.map(session => session.metadata?.machineId ?? null)).size <= 1) {
+        if (c.req.query('view') === 'initial') {
             const groupedIds = new Set(engine.groups.list(namespace).flatMap(group => group.members.map(member => member.sessionId)))
             const initialRecords = sessionRecords.filter((session) => (
                 session.active || session.pinned || session.globalPinned
@@ -283,8 +282,30 @@ export function createSessionsRoutes(
                 || (!session.metadata?.muted && (session.readState?.manualUnread
                     || (session.contentRevision ?? 0) > (session.readState?.readRevision ?? 0)))
             ))
-            historyDeferred = initialRecords.length < sessionRecords.length
-            sessionRecords = initialRecords
+            const machines = new Set(sessionRecords.map(session => session.metadata?.machineId ?? null))
+            if (machines.size > 1) {
+                const represented = new Set(initialRecords
+                    .filter(session => session.active || session.hasConversationContent
+                        || session.pinned || session.globalPinned || isParkedLifecycleState(session.metadata?.lifecycleState)
+                        || (!groupedIds.has(session.id) && (toSessionSummaryMetadata(session.metadata)?.agentSessionId?.trim() || hasSessionTitleSignal(session))))
+                    .map(session => session.metadata?.machineId ?? null))
+                const included = new Set(initialRecords.map(session => session.id))
+                // Keep history-only machines filterable with one visible row each.
+                // All Working and Active rows were already retained above.
+                for (const session of sessionRecords) {
+                    const machine = session.metadata?.machineId ?? null
+                    if (represented.has(machine) || groupedIds.has(session.id)) continue
+                    if (!session.hasConversationContent && !toSessionSummaryMetadata(session.metadata)?.agentSessionId?.trim() && !hasSessionTitleSignal(session)) continue
+                    represented.add(machine)
+                    included.add(session.id)
+                    if (represented.size === machines.size) break
+                }
+                historyDeferred = included.size < sessionRecords.length
+                sessionRecords = sessionRecords.filter(session => included.has(session.id))
+            } else {
+                historyDeferred = initialRecords.length < sessionRecords.length
+                sessionRecords = initialRecords
+            }
         }
         const sessions = sessionRecords.map((session) => {
             const summary = toSessionSummary(session, {

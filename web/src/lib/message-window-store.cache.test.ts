@@ -141,7 +141,7 @@ it('keeps large command results off the background heap until the chat is read',
     try {
         const getMessages = vi.fn().mockResolvedValue(response([prompt, result, answer]))
         await syncTailMessages({ getMessages } as unknown as ApiClient, viewed)
-        expect(getMessages).toHaveBeenCalledWith(viewed, { limit: 200 })
+        expect(getMessages).toHaveBeenCalledWith(viewed, { limit: 50 })
         expect(getMessageWindowState(viewed).messages).toEqual([prompt, result, answer])
     } finally {
         unsubscribe()

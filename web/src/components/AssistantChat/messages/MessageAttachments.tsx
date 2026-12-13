@@ -1,4 +1,7 @@
-import { useId } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { parseMessageImageReference } from '@hapi/protocol'
+import { useHappyChatContext } from '@/components/AssistantChat/context'
+import { useTranslation } from '@/lib/use-translation'
 import type { AttachmentMetadata } from '@/types/api'
 import { FileIcon } from '@/components/FileIcon'
 import { isImageMimeType } from '@/lib/fileAttachments'
@@ -10,11 +13,13 @@ function formatFileSize(bytes: number): string {
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
-function ImageAttachment(props: { attachment: AttachmentMetadata; galleryId: string }) {
+type ImageAttachmentProps = { attachment: AttachmentMetadata; galleryId: string }
+
+function ImageAttachment(props: ImageAttachmentProps & { src: string }) {
     const { attachment } = props
     return (
         <ImagePreview
-            src={attachment.previewUrl ?? ''}
+            src={props.src}
             galleryId={props.galleryId}
             fileName={attachment.filename}
             label={attachment.filename}
@@ -22,6 +27,67 @@ function ImageAttachment(props: { attachment: AttachmentMetadata; galleryId: str
             buttonClassName="relative overflow-hidden rounded-lg text-left cursor-zoom-in"
             imageClassName="max-h-48 max-w-full object-contain"
         />
+    )
+}
+
+function DeferredImageAttachment(props: ImageAttachmentProps & { reference: string }) {
+    const { api, sessionId } = useHappyChatContext()
+    const { t } = useTranslation()
+    const placeholder = useRef<HTMLButtonElement>(null)
+    const [visible, setVisible] = useState(false)
+    const [attempt, setAttempt] = useState(0)
+    const [src, setSrc] = useState<string | null>(null)
+    const [failed, setFailed] = useState(false)
+
+    useEffect(() => {
+        if (visible || !placeholder.current) return
+        if (typeof IntersectionObserver === 'undefined') {
+            setVisible(true)
+            return
+        }
+        const observer = new IntersectionObserver(entries => {
+            if (!entries.some(entry => entry.isIntersecting)) return
+            setVisible(true)
+            observer.disconnect()
+        })
+        observer.observe(placeholder.current)
+        return () => observer.disconnect()
+    }, [visible])
+
+    useEffect(() => {
+        if (!visible) return
+        const abort = new AbortController()
+        let url: string | null = null
+        void api.getMessageImageBlob(sessionId, props.reference, abort.signal).then(blob => {
+            if (abort.signal.aborted) return
+            url = URL.createObjectURL(blob)
+            setSrc(url)
+        }).catch(() => {
+            if (!abort.signal.aborted) setFailed(true)
+        })
+        return () => {
+            abort.abort()
+            if (url) URL.revokeObjectURL(url)
+        }
+    }, [api, sessionId, props.reference, visible, attempt])
+
+    if (src) return <ImageAttachment {...props} src={src} />
+
+    return (
+        <button
+            ref={placeholder}
+            type="button"
+            disabled={!failed}
+            aria-label={props.attachment.filename}
+            data-hapi-message-image={props.reference}
+            className="flex h-24 w-32 max-w-full items-center justify-center rounded-lg bg-[var(--app-subtle-bg)] text-xs text-[var(--app-link)]"
+            onClick={() => {
+                setFailed(false)
+                setAttempt(value => value + 1)
+            }}
+        >
+            {failed ? t('media.displayed.retry') : <span className="sr-only">{props.attachment.filename}</span>}
+        </button>
     )
 }
 
@@ -57,9 +123,12 @@ export function MessageAttachments(props: { attachments: AttachmentMetadata[] })
                     className="hapi-share-media-grid flex flex-wrap gap-2"
                     data-hapi-image-count={images.length}
                 >
-                    {images.map(attachment => (
-                        <ImageAttachment key={attachment.id} attachment={attachment} galleryId={galleryId} />
-                    ))}
+                    {images.map(attachment => {
+                        const src = attachment.previewUrl!
+                        return parseMessageImageReference(src)
+                            ? <DeferredImageAttachment key={src} attachment={attachment} galleryId={galleryId} reference={src} />
+                            : <ImageAttachment key={attachment.id} attachment={attachment} galleryId={galleryId} src={src} />
+                    })}
                 </div>
             )}
             {files.length > 0 && (
