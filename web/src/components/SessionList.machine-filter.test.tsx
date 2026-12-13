@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('@/hooks/useShowProjectGroups', () => ({ useShowProjectGroups: () => ({ showProjectGroups: true }) }))
@@ -136,6 +136,48 @@ describe('SessionList machine filter', () => {
         expect(screen.getByRole('button', { name: /All \(2\)/ })).toBeTruthy()
         expect(screen.getByText('hapi · Mint')).toBeTruthy()
         expect(screen.getByText('docs · Teemo')).toBeTruthy()
+    })
+
+    it('shows each machine alias beside the project in All and hides it when filtered', () => {
+        renderSessionList([
+            makeSession({
+                id: 'mint-chat', active: true, updatedAt: 100,
+                metadata: { name: 'API chat', path: '/work/api', machineId: 'machine-1' }
+            }),
+            makeSession({
+                id: 'teemo-chat', active: true, globalPinned: true, updatedAt: 90,
+                metadata: { name: 'Web chat', path: '/work/web', machineId: 'machine-2' }
+            })
+        ])
+
+        const apiRow = within(screen.getByRole('button', { name: /API chat/ }))
+        const webRow = within(screen.getByRole('button', { name: /Web chat/ }))
+        expect(apiRow.getByTestId('session-machine-label')).toHaveTextContent('Mint')
+        expect(webRow.getByTestId('session-machine-label')).toHaveTextContent('Teemo')
+        expect(webRow.getByTestId('session-project-label').nextElementSibling).toBe(webRow.getByTestId('session-machine-label'))
+
+        fireEvent.click(screen.getByRole('button', { name: /^Teemo \(1\)/ }))
+        expect(screen.queryByRole('button', { name: /API chat/ })).toBeNull()
+        expect(webRow.queryByTestId('session-machine-label')).toBeNull()
+
+        fireEvent.click(screen.getByRole('button', { name: /^All \(2\)/ }))
+        expect(webRow.getByTestId('session-machine-label')).toHaveTextContent('Teemo')
+    })
+
+    it('does not count sessions without a machine as another machine for row labels', () => {
+        renderSessionList([
+            makeSession({
+                id: 'known-machine', active: true, updatedAt: 100,
+                metadata: { name: 'Known machine chat', path: '/work/api', machineId: 'machine-1' }
+            }),
+            makeSession({
+                id: 'unknown-machine', active: true, updatedAt: 90,
+                metadata: { name: 'Unknown machine chat', path: '/work/web' }
+            })
+        ])
+
+        expect(screen.getByRole('button', { name: /^All \(2\)/ })).toBeVisible()
+        expect(screen.queryByTestId('session-machine-label')).toBeNull()
     })
 
     it('filters directory groups when a machine chip is selected', () => {

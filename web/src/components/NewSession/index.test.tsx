@@ -120,12 +120,6 @@ vi.mock('@/hooks/mutations/useSpawnSession', () => ({
 vi.mock('@/hooks/queries/useSessions', () => ({
     useSessions: () => ({ sessions: [], refetch: mocks.refetchSessions })
 }))
-vi.mock('@/hooks/useLastUsedMachine', () => ({
-    useLastUsedMachine: () => ({
-        getLastUsedMachineId: () => null,
-        setLastUsedMachineId: vi.fn()
-    })
-}))
 vi.mock('@/hooks/useMachinePathsExists', () => ({
     useMachinePathsExists: () => ({
         pathExistence: { 'C:\\repo': mocks.directoryExists, ...Object.fromEntries(mocks.existingProjectPaths.map(path => [path, true])) },
@@ -349,18 +343,6 @@ vi.mock('@/hooks/useSessionContextFilter', () => ({
         projectOverrides: {},
     })
 }))
-vi.mock('./MachineSelector', () => ({
-    MachineSelector: (props: { machines: Machine[]; machineId: string | null; isDisabled: boolean; onChange: (machineId: string) => void }) => (
-        <select
-            aria-label="machine-selector"
-            value={props.machineId ?? ''}
-            disabled={props.isDisabled}
-            onChange={(event) => props.onChange(event.target.value)}
-        >
-            {props.machines.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.id}</option>)}
-        </select>
-    )
-}))
 vi.mock('./SessionTypeSelector', () => ({ SessionTypeSelector: () => null }))
 vi.mock('./CopilotAgentModeSelector', () => ({ CopilotAgentModeSelector: () => null }))
 vi.mock('./OpencodeModelSelector', () => ({
@@ -434,7 +416,11 @@ import { NewSession } from './index'
 import { SessionComposer } from './SessionComposer'
 import { OPENCODE_HARDCODED_MODEL_ID } from './hardcodedModels'
 
-const machine = { id: 'machine-1' } as Machine
+const machine = { id: 'machine-1', metadata: { host: 'Current machine' } } as Machine
+const secondMachine = {
+    id: 'machine-2',
+    metadata: { displayName: 'New machine', platform: 'linux', happyCliVersion: '0.37.3', workspaceRoots: ['C:\\new-repo'] },
+} as Machine
 const api = {
     sendMessage: mocks.sendMessage,
     getModelPreferences: async () => ({ preferences: mocks.modelPreferences }),
@@ -722,7 +708,8 @@ describe('NewSession launch preferences', () => {
 
     it('starts the chat from the initial prompt on Enter and leaves modified or composing Enter alone', async () => {
         const launch = vi.fn().mockResolvedValue({ state: 'succeeded', sessionId: 'enter-chat' })
-        await renderComposer(launch)
+        await renderComposer(launch, { machines: [machine, secondMachine] })
+        fireEvent.click(screen.getByRole('radio', { name: 'New machine' }))
         const prompt = screen.getByRole('textbox', { name: 'newSession.initialPrompt' })
         fireEvent.change(prompt, { target: { value: 'Inspect this project' } })
         await waitFor(() => expect(screen.getByTestId('create')).toBeEnabled())
@@ -731,13 +718,16 @@ describe('NewSession launch preferences', () => {
         expect(launch).not.toHaveBeenCalled()
         fireEvent.keyDown(prompt, { key: 'Enter' })
         await waitFor(() => expect(launch).toHaveBeenCalledTimes(1))
-        expect(launch.mock.calls[0][1]).toMatchObject({ initialPrompt: 'Inspect this project' })
+        expect(launch).toHaveBeenCalledWith(secondMachine.id, expect.objectContaining({ initialPrompt: 'Inspect this project', directory: 'C:\\new-repo' }))
     })
 
     it('keeps ordinary creation on the original form until another chat is requested', async () => {
         const launch = vi.fn()
         mocks.spawnSession.mockResolvedValue({ type: 'success', sessionId: 'ordinary-chat' })
         const { createGroup } = await renderComposer(launch)
+        const machineField = screen.getByRole('group', { name: 'newSession.machine' })
+        expect(within(machineField).getAllByRole('radio')).toHaveLength(1)
+        expect(within(machineField).getByRole('radio', { name: 'Current machine' })).toBeChecked()
         expect(screen.getByRole('textbox', { name: /^groups\.name(?: |$)/ })).toHaveValue('')
         expect(screen.queryByRole('checkbox', { name: 'groups.createWithChat' })).toBeNull()
         expect(screen.queryByRole('article')).toBeNull()
@@ -748,9 +738,46 @@ describe('NewSession launch preferences', () => {
         fireEvent.click(screen.getByTestId('create'))
         await waitFor(() => expect(mocks.onSuccess).toHaveBeenCalledWith('ordinary-chat', true))
         expect(mocks.spawnSession).toHaveBeenCalledTimes(1)
-        expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({ groupId: undefined }))
+        expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({ groupId: undefined, machineId: machine.id }))
         expect(createGroup).not.toHaveBeenCalled()
         expect(launch).not.toHaveBeenCalled()
+    })
+
+    it('offers a newly connected machine without resetting the group launch defaults', async () => {
+        mocks.spawnSession.mockResolvedValue({ type: 'success', sessionId: 'group-chat' })
+        const props = { api, groupId: 'existing-group', initialMachineId: machine.id, initialDirectory: 'C:\\repo', onSuccess: mocks.onSuccess, onCancel: () => {} }
+        const { rerender, unmount } = render(<NewSession {...props} machines={[machine]} />)
+
+        rerender(<NewSession {...props} machines={[machine, secondMachine]} />)
+        const machineField = screen.getByRole('group', { name: 'newSession.machine' })
+        expect(within(machineField).getByRole('radio', { name: 'Current machine' })).toBeChecked()
+        const newMachine = within(machineField).getByRole('radio', { name: /^New machine$/ })
+        expect(newMachine).not.toBeChecked()
+        fireEvent.click(newMachine)
+        expect(newMachine).toBeChecked()
+        await waitFor(() => expect(screen.getByTestId('create')).toBeEnabled())
+        fireEvent.click(screen.getByTestId('create'))
+        await waitFor(() => expect(mocks.onSuccess).toHaveBeenCalledWith('group-chat', true))
+        expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({ groupId: 'existing-group', machineId: secondMachine.id, directory: 'C:\\new-repo' }))
+
+        unmount()
+        render(<NewSession api={api} machines={[machine, secondMachine]} onSuccess={mocks.onSuccess} onCancel={() => {}} />)
+        expect(screen.getByRole('radio', { name: 'New machine' })).toBeChecked()
+    })
+
+    it('uses the shared machine for every chat in a batch', async () => {
+        const launch = vi.fn().mockResolvedValue({ state: 'succeeded', sessionId: 'batch-chat' })
+        await renderComposer(launch, { machines: [machine, secondMachine] })
+        fireEvent.click(screen.getByRole('button', { name: 'batch.addAnother' }))
+        expect(screen.getByRole('radio', { name: 'Current machine' })).toBeChecked()
+        fireEvent.click(screen.getByRole('radio', { name: 'New machine' }))
+        const launchButton = screen.getByRole('button', { name: 'batch.launchCount' })
+        await waitFor(() => expect(launchButton).toBeEnabled())
+        fireEvent.click(launchButton)
+        await waitFor(() => expect(launch).toHaveBeenCalledTimes(2))
+        expect(launch.mock.calls.map(([machineId, input]) => [machineId, input.directory])).toEqual([
+            [secondMachine.id, 'C:\\new-repo'], [secondMachine.id, 'C:\\new-repo'],
+        ])
     })
 
     it.each(['failed', 'indeterminate'] as const)('launches a single prompt once and restores a %s result for safe recovery', async state => {
@@ -2696,8 +2723,8 @@ describe('NewSession launch preferences', () => {
     it('discards a stale Pi scan after switching machines', async () => {
         savePreferredAgent('pi')
         mocks.piDialogSelection = ['pi-machine-b']
-        const machineA = { id: 'machine-a' } as Machine
-        const machineB = { id: 'machine-b' } as Machine
+        const machineA = { id: 'machine-a', metadata: { host: 'Machine A' } } as Machine
+        const machineB = { id: 'machine-b', metadata: { host: 'Machine B' } } as Machine
         let resolveMachineA!: (value: Awaited<ReturnType<ApiClient['getPiSessions']>>) => void
         let resolveMachineB!: (value: Awaited<ReturnType<ApiClient['getPiSessions']>>) => void
         const machineAScan = new Promise<Awaited<ReturnType<ApiClient['getPiSessions']>>>((resolve) => {
@@ -2733,7 +2760,7 @@ describe('NewSession launch preferences', () => {
 
         fireEvent.click(screen.getByRole('button', { name: 'piImport.inline.choose' }))
         fireEvent.click(screen.getByTestId('close-pi-history'))
-        fireEvent.change(screen.getByLabelText('machine-selector'), { target: { value: machineB.id } })
+        fireEvent.click(screen.getByRole('radio', { name: 'Machine B' }))
         fireEvent.click(screen.getByRole('button', { name: 'piImport.inline.choose' }))
         await act(async () => {
             resolveMachineB({
@@ -3070,7 +3097,10 @@ describe('NewSession launch preferences', () => {
         }))
     })
 
-    it('reuses source settings and sends its reference when continuing in another folder', async () => {
+    it.each([
+        { target: machine, directory: 'C:\\repo', model: 'gpt-5.6-sol' },
+        { target: secondMachine, directory: 'C:\\new-repo', model: 'gpt-6.1-terra' },
+    ])('continues in another folder on $target.id and sends the source reference', async ({ target, directory, model }) => {
         savePreferredAgent('claude')
         mocks.spawnSession.mockResolvedValue({ type: 'success', sessionId: 'continued-session' })
         const continueFromSession = {
@@ -3093,9 +3123,9 @@ describe('NewSession launch preferences', () => {
         render(
             <NewSession initialAgent="claude"
                 api={api}
-                machines={[machine]}
+                machines={[machine, secondMachine]}
                 initialMachineId="machine-1"
-                initialDirectory="C:\\repo"
+                initialDirectory={'C:\\repo'}
                 continueFromSession={continueFromSession}
                 onSuccess={mocks.onSuccess}
                 onCancel={() => {}}
@@ -3105,12 +3135,17 @@ describe('NewSession launch preferences', () => {
 
         expect(screen.getByText('newSession.continue.description')).toBeInTheDocument()
         await waitFor(() => expect(screen.getByDisplayValue('all')).toBeChecked())
+        if (target !== machine) {
+            fireEvent.click(screen.getByRole('radio', { name: 'New machine' }))
+        }
         fireEvent.click(screen.getByTestId('create'))
 
         await waitFor(() => expect(mocks.onSuccess).toHaveBeenCalledWith('continued-session', true))
         expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({
+            machineId: target.id,
+            directory,
             agent: 'codex',
-            model: 'gpt-5.6-sol',
+            model,
             modelReasoningEffort: 'high',
             permissionMode: 'yolo',
         }))
@@ -3547,8 +3582,9 @@ describe('NewSession fork launch defaults', () => {
         ]
         render(<NewSession api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory={'C:\\repo'} onSuccess={mocks.onSuccess} onCancel={() => {}} />)
         await act(async () => {})
+        const agentPicker = within(screen.getByRole('group', { name: 'newSession.agent' }))
         expect(screen.queryByLabelText('newSession.allAgents')).toBeNull()
-        expect(screen.getAllByRole('radio').every(input => !(input as HTMLInputElement).checked)).toBe(true)
+        expect(agentPicker.getAllByRole('radio').every(input => !(input as HTMLInputElement).checked)).toBe(true)
         expect(screen.getByRole('button', { name: 'Muse Spark 1.3' })).toBeVisible()
         expect(screen.getByRole('button', { name: 'Muse Spark 1.3' })).not.toHaveTextContent('(Medium)')
         expect(screen.getByRole('button', { name: 'GPT-6 Luna' })).toBeVisible()
@@ -3558,7 +3594,7 @@ describe('NewSession fork launch defaults', () => {
         expect(screen.queryByRole('button', { name: 'GPT-6.1 Sol' })).toBeNull()
         fireEvent.click(screen.getByRole('button', { name: 'Muse Spark 1.3' }))
         fireEvent.click(screen.getByRole('radio', { name: 'OpenCode' }))
-        expect(screen.getAllByRole('radio').every(input => !(input as HTMLInputElement).checked)).toBe(true)
+        expect(agentPicker.getAllByRole('radio').every(input => !(input as HTMLInputElement).checked)).toBe(true)
         expect(screen.getByRole('button', { name: 'GPT-6.1 Sol' })).toBeVisible()
         expect(screen.getByRole('button', { name: 'Muse Spark 1.3' })).toHaveAttribute('aria-pressed', 'true')
         expect(screen.getByTestId('create')).toBeEnabled()

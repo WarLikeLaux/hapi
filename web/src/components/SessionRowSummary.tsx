@@ -154,7 +154,7 @@ export function SessionRowSummary(props: {
     projectLabel?: string
     /** Full project path retained as hover/long-press context for a compact label. */
     projectPath?: string
-    /** Optional machine label shown in grouped session rows. */
+    /** Machine name shown beside the project in mixed-machine lists. */
     machineLabel?: string
     /** Live Git branch shown with a branch icon in the metadata line. */
     branchLabel?: string
@@ -343,7 +343,15 @@ export function SessionRowSummary(props: {
                             {projectLabel}
                         </span>
                     ) : null}
-                    {machineLabel ? <span className="min-w-0 truncate">{machineLabel}</span> : null}
+                    {machineLabel ? (
+                        <span data-testid="session-machine-label" className="inline-flex min-w-0 max-w-[55%] shrink-0 items-center gap-1" title={machineLabel}>
+                            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-3 w-3 shrink-0">
+                                <rect x="2" y="3" width="20" height="14" rx="2" />
+                                <path d="M12 17v4M8 21h8" />
+                            </svg>
+                            <span className="truncate">{machineLabel}</span>
+                        </span>
+                    ) : null}
                     {branchLabel ? (
                         <span className="inline-flex min-w-0 items-center gap-1" title={branchLabel}>
                             <GitBranchIcon />
