@@ -336,7 +336,7 @@ export default {
   'sessions.project.deleting': 'Deleting…',
   'sessions.group.archiveAll': 'Archive all',
   'sessions.machineFilter.label': 'Filter sessions by machine',
-  'sessions.machineFilter.all': 'All',
+  'sessions.machineFilter.activityCount': 'Working + active',
   'sessions.context.tabsLabel': 'Filter sessions by context',
   'sessions.context.all': 'All',
   'sessions.context.work': 'Work',

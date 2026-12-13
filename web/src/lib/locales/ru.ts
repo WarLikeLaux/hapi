@@ -133,7 +133,7 @@ export default {
   'sessions.activeSection': 'Активные сессии',
   'sessions.group.new': 'Новая сессия в этой папке',
   'sessions.machineFilter.label': 'Фильтр сессий по машине',
-  'sessions.machineFilter.all': 'Все',
+  'sessions.machineFilter.activityCount': 'В работе + активные',
   'codexSync.tooltip': 'Импортировать сессии из Codex в Hapi',
   'codexSync.newSessionAction': 'Импорт истории Codex',
   'codexSync.confirm.title': 'Импорт сессий Codex',
