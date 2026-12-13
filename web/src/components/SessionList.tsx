@@ -1357,7 +1357,7 @@ function SessionItem(props: {
                     inRunningSection={inRunningSection}
                     projectLabel={projectLabel}
                     projectPath={projectLabel ? getSessionProjectDirectory(s) : undefined}
-                    machineLabel={inRunningSection ? undefined : machineLabel}
+                    machineLabel={machineLabel}
                     branchLabel={gitBranch}
                     activityTimeBasis={activityTimeBasis}
                 />
@@ -1723,6 +1723,12 @@ export function SessionList(props: {
         && machineFilters.some(mg => (mg.machineId ?? UNKNOWN_MACHINE_ID) === machineFilter)
         ? machineFilter
         : null
+    const showSessionMachineLabels = activeMachineFilter === null
+        && machineFilters.filter(machine => machine.machineId !== null).length > 1
+    const getSessionMachineLabel = (session: SessionSummary): string | undefined => {
+        const machineId = session.metadata?.machineId
+        return showSessionMachineLabels && machineId ? resolveMachineLabel(machineId) : undefined
+    }
     const machineFilteredSessions = useMemo(
         () => activeMachineFilter === null
             ? visibleSessions
@@ -1969,7 +1975,7 @@ export function SessionList(props: {
             showDetailedStatus={showDetailedStatus}
             inRunningSection
             projectLabel={getProjectDisplayName(s)}
-            machineLabel={resolveMachineLabel(s.metadata?.machineId ?? null)}
+            machineLabel={getSessionMachineLabel(s)}
             activityTimeBasis={timeBasis}
             lastSeenVersion={lastSeenVersion}
         />
@@ -2804,7 +2810,7 @@ export function SessionList(props: {
                                             showDetailedStatus={showDetailedStatus}
                                             inRunningSection
                                             projectLabel={getProjectDisplayName(s)}
-                                            machineLabel={resolveMachineLabel(s.metadata?.machineId ?? null)}
+                                            machineLabel={getSessionMachineLabel(s)}
                                             activityTimeBasis="user"
                                             lastSeenVersion={lastSeenVersion}
                                         />
