@@ -42,8 +42,11 @@ it('keeps working rows stable through agent output, but promotes new user input'
     const { rerender } = render(list(sessions))
     const rowOrder = () => screen.getAllByRole('button', { name: /Order [ABC]/ })
         .map(row => row.textContent?.match(/Order [ABC]/)?.[0])
+    // Session rows now show machine names beside the project, so only the
+    // machine filter pills ("Machine Two(2)") define the asserted order.
     const machineOrder = () => screen.getAllByRole('button', { name: /Machine (One|Two)/ })
         .map(button => button.textContent)
+        .filter(text => /^Machine (One|Two)\(\d+\)$/.test(text ?? ''))
     expect(rowOrder()).toEqual(['Order C', 'Order B', 'Order A'])
     const machinesBefore = machineOrder()
     for (let index = 0; index < 6; index++) {
