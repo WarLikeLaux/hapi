@@ -29,11 +29,14 @@ test('history loads and late content sizing preserve the current reading positio
     await page.goto('/e2e-fixtures/history-load-fixture.html?conversation=1')
     const viewport = page.locator('.chat-scroll-y')
     await expect(viewport).toBeVisible()
-    await expect(page.getByText('Fixture message 801', { exact: true })).toHaveCount(1)
+    // Cold open no longer backfills older pages automatically; the oldest
+    // loaded prompt is 1001 and 801 arrives with the first upward gesture.
+    await expect(page.getByText('Fixture message 1001', { exact: true })).toHaveCount(1)
+    await expect(page.getByText('Fixture message 801', { exact: true })).toHaveCount(0)
     await expect(page.getByText('Fixture response 1200', { exact: false })).toBeVisible()
     await page.waitForTimeout(2000)
 
-    for (const olderPrompt of [601, 401]) {
+    for (const olderPrompt of [801, 601, 401]) {
         await page.evaluate(() => window.__probe.holdBefore())
         await viewport.dispatchEvent('pointerdown', { button: 0, pointerType: 'mouse' })
         await viewport.evaluate(element => {
@@ -128,8 +131,12 @@ test.describe('mobile response reading', () => {
             - element.closest('.chat-scroll-y')!.getBoundingClientRect().top
         ))
 
+        // Earlier records now load only on an upward gesture, not via cold
+        // backfill; start that held load explicitly, then release it.
+        await page.evaluate(() => { void window.__probe.loadMore() })
+        await expect.poll(() => page.evaluate(() => window.__probe.windowState().isLoadingMore)).toBe(true)
         await page.evaluate(() => window.__probe.releaseBefore())
-        await expect(page.getByText('Fixture message 401', { exact: true })).toHaveCount(1)
+        await expect(page.getByText('Fixture message 801', { exact: true })).toHaveCount(1)
         await expect.poll(() => response.evaluate((element, savedOffset) => Math.abs(
             element.getBoundingClientRect().top
             - element.closest('.chat-scroll-y')!.getBoundingClientRect().top

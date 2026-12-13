@@ -3,6 +3,14 @@ import { expect, test } from '@playwright/test'
 test('image gestures keep the viewer open without scrolling or loading chat history', async ({ page }) => {
     await page.goto('/e2e-fixtures/history-load-fixture.html?conversation=1&screenshot=1')
     const trigger = page.locator('[data-image-preview-trigger]')
+    // The screenshot sits in older history (seq 801), which the deferred cold
+    // open no longer backfills automatically; load older pages into the
+    // window first. The gesture assertions below start after this setup.
+    await expect.poll(async () => {
+        if (await trigger.count() > 0) return true
+        await page.evaluate(() => window.__probe.loadMore())
+        return false
+    }).toBe(true)
     await expect(trigger).toBeVisible()
     await page.waitForTimeout(2000)
     await trigger.click()
