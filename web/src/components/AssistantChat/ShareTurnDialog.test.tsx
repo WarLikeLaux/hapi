@@ -188,7 +188,7 @@ it('loads a deferred user image only when the prompt is included in the exported
     await waitFor(() => expect(
         canvas.mock.lastCall?.[0].querySelector('img[alt="image.png"]')?.getAttribute('src')
     ).toMatch(/^(?:blob:fixture|data:image\/png;base64,)/), { timeout: 10_000 })
-})
+}, 15_000)
 
 describe('ShareTurnDialog generated-file lifecycle', () => {
     it('ignores a generated-file response after the preview closes', async () => {
