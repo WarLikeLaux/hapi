@@ -336,7 +336,7 @@ export default {
   'sessions.project.deleting': '删除中…',
   'sessions.group.archiveAll': '全部归档',
   'sessions.machineFilter.label': '按机器筛选会话',
-  'sessions.machineFilter.all': '全部',
+  'sessions.machineFilter.activityCount': '运行中＋活跃',
   'sessions.context.tabsLabel': '按上下文筛选会话',
   'sessions.context.all': '全部',
   'sessions.context.work': '工作',

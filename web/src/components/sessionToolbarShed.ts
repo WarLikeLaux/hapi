@@ -4,8 +4,8 @@
  * Lower `keep` stays on the row longer. Higher `keep` moves into More first.
  * Rank is survival, not paint order. Search is not a slot: it never sheds.
  *
- * Paint order groups by purpose: list controls next to search (machine menu,
- * sort and filter), then New, then navigation (browse, settings). Mark all
+ * Paint order groups by purpose: list controls next to search (sort and
+ * filter), then New, then navigation (browse, settings). Mark all
  * read comes last because it only shows with unread sessions; at the end its
  * coming and going never shifts the controls before it.
  *
@@ -15,7 +15,7 @@
  *   6 Settings
  *   7 Mark all read (#1773 bulk hygiene — reachable, not a neighbor of New)
  *   8 Browse
- * Machine chips / the mobile machine menu stay outside this ladder.
+ * Machine chips sit below the toolbar.
  * Fork-only Kitchen, Overseer, and agent-import use the same `keep` scale
  * when a soup layer passes them as extras (3 / 9 / 10).
  */

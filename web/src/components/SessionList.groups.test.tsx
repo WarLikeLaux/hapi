@@ -48,19 +48,23 @@ function groupIn(section: string) {
 describe('group placement and agent icons', () => {
     it('can filter to a machine whose working session is in a group', () => {
         mount(
-            [chat('remote-worker', { metadata: { path: '/remote', machineId: 'remote' } })],
+            [
+                chat('remote-worker', { metadata: { path: '/remote', machineId: 'remote' } }),
+                chat('remote-active', { thinking: false, metadata: { path: '/remote', machineId: 'remote' } }),
+            ],
             [chat('Local worker', { metadata: { path: '/local', name: 'Local worker', machineId: 'main' } })],
         )
         const filter = within(screen.getByRole('group', { name: 'Filter sessions by machine' }))
-        expect(filter.getAllByRole('button').map(button => button.textContent)).toEqual([
-            'All(2)', 'Remote machine(1)', 'Main machine(1)',
-        ])
+        const remote = filter.getByRole('button', { name: 'Remote machine 1 Working + active' })
+        const main = filter.getByRole('button', { name: 'Main machine 1 Working + active' })
+        expect(filter.getAllByRole('button')).toEqual([remote, main])
         expect(screen.getByRole('button', { name: /Local worker/ })).toBeVisible()
         expect(screen.getByTestId('session-group-row')).toBeVisible()
-        fireEvent.click(filter.getByRole('button', { name: /Remote machine/ }))
+        fireEvent.click(remote)
         expect(screen.queryByRole('button', { name: /Local worker/ })).toBeNull()
         expect(screen.getByTestId('session-group-row')).toBeVisible()
-        fireEvent.click(filter.getByRole('button', { name: /Main machine/ }))
+        expect(screen.getByTitle('Active sessions')).toHaveTextContent('(1)')
+        fireEvent.click(main)
         expect(screen.getByRole('button', { name: /Local worker/ })).toBeVisible()
         expect(screen.queryByTestId('session-group-row')).toBeNull()
     })

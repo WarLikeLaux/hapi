@@ -127,7 +127,7 @@ export default {
   'sessions.group.new': 'このディレクトリで新規セッション',
   'sessions.group.archiveAll': 'すべてアーカイブ',
   'sessions.machineFilter.label': 'マシンでセッションを絞り込む',
-  'sessions.machineFilter.all': 'すべて',
+  'sessions.machineFilter.activityCount': '作業中＋アクティブ',
   'codexSync.tooltip': 'Codex のセッションを Hapi にインポート',
   'codexSync.newSessionAction': 'Codex の履歴をインポート',
   'codexSync.confirm.title': 'Codex セッションをインポート',

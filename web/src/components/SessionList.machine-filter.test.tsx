@@ -48,7 +48,7 @@ function renderWithProviders(children: ReactNode) {
         }
     })
 
-    return render(
+    return render(children, { wrapper: ({ children }) => (
         <QueryClientProvider client={queryClient}>
             <ToastProvider>
                 <I18nProvider>
@@ -56,7 +56,7 @@ function renderWithProviders(children: ReactNode) {
                 </I18nProvider>
             </ToastProvider>
         </QueryClientProvider>
-    )
+    ) })
 }
 
 function makeMachine(overrides: Partial<Machine> & { id: string }): Machine {
@@ -77,9 +77,9 @@ function makeMachine(overrides: Partial<Machine> & { id: string }): Machine {
 }
 
 function renderSessionList(sessions: SessionSummary[], machinesById?: Record<string, Machine>) {
-    return renderWithProviders(
+    const list = (rows: SessionSummary[]) => (
         <SessionList
-            sessions={sessions}
+            sessions={rows}
             selectedSessionId={null}
             onSelect={vi.fn()}
             onNewSession={vi.fn()}
@@ -91,6 +91,8 @@ function renderSessionList(sessions: SessionSummary[], machinesById?: Record<str
             machinesById={machinesById}
         />
     )
+    const view = renderWithProviders(list(sessions))
+    return (rows: SessionSummary[]) => view.rerender(list(rows))
 }
 
 const multiMachineSessions = [
@@ -130,10 +132,9 @@ describe('SessionList machine filter', () => {
     it('shows the filter bar and machine-suffixed group titles with multiple machines', () => {
         renderSessionList(multiMachineSessions)
 
-        expect(screen.getByRole('group', { name: 'Filter sessions by machine' })).toBeTruthy()
-        // Mobile (below md) counterpart: a compact filter icon button in the header
-        expect(screen.getByRole('button', { name: 'Filter sessions by machine' })).toBeTruthy()
-        expect(screen.getByRole('button', { name: /All \(2\)/ })).toBeTruthy()
+        const filter = within(screen.getByRole('group', { name: 'Filter sessions by machine' }))
+        expect(filter.getAllByRole('button', { pressed: false })).toHaveLength(2)
+        expect(filter.queryByRole('button', { name: /^All/ })).toBeNull()
         expect(screen.getByText('hapi · Mint')).toBeTruthy()
         expect(screen.getByText('docs · Teemo')).toBeTruthy()
     })
@@ -156,11 +157,11 @@ describe('SessionList machine filter', () => {
         expect(webRow.getByTestId('session-machine-label')).toHaveTextContent('Teemo')
         expect(webRow.getByTestId('session-project-label').nextElementSibling).toBe(webRow.getByTestId('session-machine-label'))
 
-        fireEvent.click(screen.getByRole('button', { name: /^Teemo \(1\)/ }))
+        fireEvent.click(screen.getByRole('button', { name: /^Teemo / }))
         expect(screen.queryByRole('button', { name: /API chat/ })).toBeNull()
         expect(webRow.queryByTestId('session-machine-label')).toBeNull()
 
-        fireEvent.click(screen.getByRole('button', { name: /^All \(2\)/ }))
+        fireEvent.click(screen.getByRole('button', { name: /^Teemo /, pressed: true }))
         expect(webRow.getByTestId('session-machine-label')).toHaveTextContent('Teemo')
     })
 
@@ -176,14 +177,14 @@ describe('SessionList machine filter', () => {
             })
         ])
 
-        expect(screen.getByRole('button', { name: /^All \(2\)/ })).toBeVisible()
+        expect(screen.getByRole('button', { name: /^Mint 1 / })).toBeVisible()
         expect(screen.queryByTestId('session-machine-label')).toBeNull()
     })
 
     it('filters directory groups when a machine chip is selected', () => {
         renderSessionList(multiMachineSessions)
 
-        fireEvent.click(screen.getByRole('button', { name: /^Teemo \(1\)/ }))
+        fireEvent.click(screen.getByRole('button', { name: /^Teemo / }))
 
         expect(screen.queryByTitle('/work/hapi')).toBeNull()
         const docsGroupTitle = screen.getByTitle('/work/docs')
@@ -193,13 +194,81 @@ describe('SessionList machine filter', () => {
         expect(window.localStorage.getItem('hapi-session-list-machine-filter')).toBe('machine-2')
     })
 
+    it('toggles both machines and switches directly between them', () => {
+        renderSessionList(multiMachineSessions)
+
+        const storageKey = 'hapi-session-list-machine-filter'
+        const mint = screen.getByRole('button', { name: /^Mint 0 / })
+        const teemo = screen.getByRole('button', { name: /^Teemo 0 / })
+        const visibleProjects = () => [
+            screen.queryByTitle('/work/hapi') !== null,
+            screen.queryByTitle('/work/docs') !== null,
+        ]
+
+        expect(visibleProjects()).toEqual([true, true])
+        fireEvent.click(mint)
+        expect(visibleProjects()).toEqual([true, false])
+        fireEvent.click(mint)
+        expect(visibleProjects()).toEqual([true, true])
+        expect(window.localStorage.getItem(storageKey)).toBeNull()
+        fireEvent.click(mint)
+        fireEvent.click(teemo)
+        expect(mint).toHaveAttribute('aria-pressed', 'false')
+        expect(teemo).toHaveAttribute('aria-pressed', 'true')
+        expect(visibleProjects()).toEqual([false, true])
+        expect(window.localStorage.getItem(storageKey)).toBe('machine-2')
+        fireEvent.click(teemo)
+        expect(visibleProjects()).toEqual([true, true])
+        expect(window.localStorage.getItem(storageKey)).toBeNull()
+    })
+
+    it('counts the Working and Active sections per machine as sessions change', () => {
+        const worker = makeSession({
+            id: 'worker', active: true, backgroundTaskCount: 1,
+            metadata: { name: 'Worker chat', path: '/work/hapi', machineId: 'machine-1' },
+        })
+        const active = makeSession({
+            id: 'active', active: true,
+            metadata: { name: 'Ready chat', path: '/work/hapi', machineId: 'machine-1' },
+        })
+        const parked = makeSession({
+            id: 'parked', active: true,
+            metadata: { name: 'Parked chat', path: '/work/hapi', machineId: 'machine-1', lifecycleState: 'parked' },
+        })
+        const pinned = makeSession({
+            id: 'pinned', active: true, globalPinned: true,
+            metadata: { name: 'Pinned chat', path: '/work/hapi', machineId: 'machine-1' },
+        })
+        const sessions = [...multiMachineSessions, worker, active, parked, pinned]
+        const update = renderSessionList(sessions)
+        const filter = within(screen.getByRole('group', { name: 'Filter sessions by machine' }))
+
+        expect(filter.getByRole('button', { name: /^Teemo 0 / })).toBeVisible()
+        fireEvent.click(filter.getByRole('button', { name: /^Mint 2 / }))
+        expect(screen.getByTitle('Working sessions')).toHaveTextContent('(1)')
+        expect(screen.getByTitle('Active sessions')).toHaveTextContent('(1)')
+
+        update(sessions.map(session => session.id === worker.id
+            ? { ...worker, active: false, backgroundTaskCount: 0 }
+            : session.id === active.id ? { ...active, thinking: true } : session))
+        expect(filter.getByRole('button', { name: /^Mint 1 /, pressed: true })).toBeVisible()
+        expect(screen.getByTitle('Working sessions')).toHaveTextContent('(1)')
+        expect(screen.queryByTitle('Active sessions')).toBeNull()
+
+        fireEvent.click(screen.getByRole('button', { name: SEARCH_LABEL }))
+        fireEvent.change(screen.getByPlaceholderText(SEARCH_PLACEHOLDER), { target: { value: 'parked' } })
+        expect(filter.getByRole('button', { name: /^Mint 0 /, pressed: true })).toBeVisible()
+        expect(screen.queryByTitle('Working sessions')).toBeNull()
+        expect(screen.getByRole('button', { name: /Parked chat/ })).toBeVisible()
+    })
+
     it('falls back to All when the persisted machine no longer has sessions', () => {
         window.localStorage.setItem('hapi-session-list-machine-filter', 'gone-machine')
         renderSessionList(multiMachineSessions)
 
         expect(screen.getByTitle('/work/hapi')).toBeTruthy()
         expect(screen.getByTitle('/work/docs')).toBeTruthy()
-        expect(screen.getByRole('button', { name: /All \(2\)/ }).getAttribute('aria-pressed')).toBe('true')
+        expect(within(screen.getByRole('group', { name: 'Filter sessions by machine' })).queryByRole('button', { pressed: true })).toBeNull()
     })
 
     it('shows an empty state when the search only matches sessions on another machine', () => {
@@ -218,7 +287,7 @@ describe('SessionList machine filter', () => {
 
         fireEvent.click(screen.getByRole('button', { name: SEARCH_LABEL }))
         fireEvent.change(screen.getByPlaceholderText(SEARCH_PLACEHOLDER), { target: { value: 'alpha' } })
-        fireEvent.click(screen.getByRole('button', { name: /^Teemo \(1\)/ }))
+        fireEvent.click(screen.getByRole('button', { name: /^Teemo / }))
 
         expect(screen.getByText('No sessions match your filters.')).toBeTruthy()
         expect(screen.queryByTitle('/work/hapi')).toBeNull()

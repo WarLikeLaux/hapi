@@ -1558,7 +1558,7 @@ describe('SessionList search toggle', () => {
         vi.stubGlobal('ResizeObserver', FakeResizeObserver)
     }
 
-    it('folds primary actions into More on a narrow empty-query header (tiann/hapi#2040)', () => {
+    it('keeps primary actions inline on a narrow empty-query header (tiann/hapi#2040)', () => {
         localStorage.setItem('hapi-font-scale', '1.3')
         stubHeaderWidth(320)
 
@@ -1599,12 +1599,11 @@ describe('SessionList search toggle', () => {
             />
         )
 
-        // Empty query + 320px still fits the daily controls. Do not collapse
-        // the row to [search][⋯]. Machine menu stays in the row (not shed).
+        // Empty query + 320px still fits the daily controls.
         const actions = screen.getByTestId('session-list-header-actions')
         expect(within(actions).getByRole('button', { name: 'New Session' })).toBeInTheDocument()
         expect(within(actions).getByRole('button', { name: 'Settings' })).toBeInTheDocument()
-        expect(within(actions).getByRole('button', { name: 'Filter sessions by machine' })).toBeInTheDocument()
+        expect(actions).not.toContainElement(screen.getByRole('group', { name: 'Filter sessions by machine' }))
         expect(screen.queryByTestId('session-list-header-overflow')).toBeNull()
 
         vi.unstubAllGlobals()
@@ -1613,18 +1612,14 @@ describe('SessionList search toggle', () => {
 
     it('lets a long query chip yield so More stays on-screen at 320px / 130% (tiann/hapi#2040)', () => {
         localStorage.setItem('hapi-font-scale', '1.3')
-        // Phone row 320px; actions leftover crushed to ~80px (the bug geometry).
-        // Search must cap itself so machine menu + More still fit in that row.
-        stubHeaderWidth({ row: 320, actions: 80 })
-        const machineMenuPx = 47
+        // Phone row 320px; actions leftover crushed to ~60px (the bug geometry).
+        // Search must cap itself so More still fits in that row.
+        stubHeaderWidth({ row: 320, actions: 60 })
         const morePx = 47
         const originalOffset = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')
         Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
             configurable: true,
             get() {
-                if ((this as HTMLElement).dataset?.testid === 'session-list-header-machine-menu') {
-                    return machineMenuPx
-                }
                 if ((this as HTMLElement).dataset?.measureId === '__more') {
                     return morePx
                 }
@@ -1678,16 +1673,15 @@ describe('SessionList search toggle', () => {
 
         const searchGroup = screen.getByTestId('session-list-search')
         const actions = screen.getByTestId('session-list-header-actions')
-        // Chip text may shrink; More (+ machine menu) must not be crushed offscreen.
+        // Chip text may shrink so More stays on-screen.
         expect(searchGroup).toHaveClass('min-w-0')
         expect(actions).toHaveClass('flex-1', 'min-w-0')
-        // row 320 - pad 16 - gap - machine - gap - More ≈ 201 at 130% metrics.
+        // row Leave room for More and the toolbar padding and gap.
         const maxWidth = Number.parseFloat(searchGroup.style.maxWidth)
         expect(maxWidth).toBeGreaterThan(0)
-        expect(maxWidth).toBeLessThanOrEqual(320 - machineMenuPx - morePx)
+        expect(maxWidth).toBeLessThanOrEqual(320 - morePx)
         expect(screen.getByTestId('session-list-header-overflow')).toBeInTheDocument()
         expect(within(actions).getByRole('button', { name: /more/i })).toBeInTheDocument()
-        expect(within(actions).getByTestId('session-list-header-machine-menu')).toBeInTheDocument()
 
         if (originalOffset) {
             Object.defineProperty(HTMLElement.prototype, 'offsetWidth', originalOffset)

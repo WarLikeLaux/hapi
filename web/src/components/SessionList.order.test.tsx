@@ -43,14 +43,12 @@ it('keeps working rows stable through agent output, but promotes new user input'
     const { rerender } = render(list(sessions))
     const rowOrder = () => screen.getAllByRole('button', { name: /Order [ABC]/ })
         .map(row => row.textContent?.match(/Order [ABC]/)?.[0])
-    // Session rows now show machine names beside the project, so scope the
-    // machine order query to the filter pills ("Machine Two(2)").
+    // Session rows also show machine names beside the project.
     const machineFilter = within(screen.getByRole('group', { name: 'Filter sessions by machine' }))
     const machineOrder = () => machineFilter.getAllByRole('button', { name: /Machine (One|Two)/ })
         .map(button => button.textContent)
-        .filter(text => /^Machine (One|Two)\(\d+\)$/.test(text ?? ''))
     expect(rowOrder()).toEqual(['Order C', 'Order B', 'Order A'])
-    const machinesBefore = ['Machine Two(2)', 'Machine One(1)']
+    const machinesBefore = ['Machine Two2 Working + active', 'Machine One1 Working + active']
     expect(machineOrder()).toEqual(machinesBefore)
     for (let index = 0; index < 6; index++) {
         rerender(list([...sessions].reverse().map(s => ({

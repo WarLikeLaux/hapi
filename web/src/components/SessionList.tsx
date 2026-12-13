@@ -132,7 +132,7 @@ import { getSessionProjectLabel, getSessionProjectPath } from '@/lib/sessionProj
 import { retargetSharePendingTransfer } from '@/lib/sharePendingState'
 import type { Machine } from '@/types/api'
 import { getMachinePlatform, presentMachineHealth } from '@/lib/machineHealth'
-import { MachineFilterBar, MachineFilterMenu } from '@/components/MachineFilterBar'
+import { MachineFilterBar } from '@/components/MachineFilterBar'
 import { useSessionListMachineFilter } from '@/hooks/useSessionListMachineFilter'
 import { sortMachinesByOrder } from '@/lib/machine-order'
 import { useTransientScrollbar } from '@/hooks/useTransientScrollbar'
@@ -296,7 +296,6 @@ type MachineGroup = {
     id: string
     machineId: string | null
     label: string
-    totalSessions: number
     latestUserMessageAt: number
 }
 
@@ -556,12 +555,10 @@ function groupByMachine(
                 id: key,
                 machineId,
                 label: resolveMachineLabel(machineId),
-                totalSessions: 0,
                 latestUserMessageAt: 0,
             }
             map.set(key, mg)
         }
-        mg.totalSessions += 1
         mg.latestUserMessageAt = Math.max(mg.latestUserMessageAt, getSessionUserActivityAt(session))
     }
     return [...map.values()].sort((a, b) => {
@@ -1470,11 +1467,10 @@ export function SessionList(props: {
     const headerRowRef = useRef<HTMLDivElement>(null)
     const headerActionsRef = useRef<HTMLDivElement>(null)
     const toolbarMeasureRef = useRef<HTMLDivElement>(null)
-    const machineMenuRef = useRef<HTMLDivElement>(null)
     const actionsObserverRef = useRef<ResizeObserver | null>(null)
     const [headerRowWidth, setHeaderRowWidth] = useState(0)
     const [toolbarSlotWidths, setToolbarSlotWidths] = useState<Record<string, number>>({})
-    const [toolbarChrome, setToolbarChrome] = useState({ morePx: TOOLBAR_MORE_PX, gapPx: TOOLBAR_GAP_PX, machinePx: 0 })
+    const [toolbarChrome, setToolbarChrome] = useState({ morePx: TOOLBAR_MORE_PX, gapPx: TOOLBAR_GAP_PX })
     const [searchChromePx, setSearchChromePx] = useState(0)
     const [searchMaxPx, setSearchMaxPx] = useState(0)
     // jsdom reports clientWidth 0; the row observer publishes the stubbed width.
@@ -1712,22 +1708,6 @@ export function SessionList(props: {
         const sessions = [...contextFilteredSessions, ...presentedChatGroups.flatMap(({ state }) => state.chats)]
         return sortMachinesByOrder(groupByMachine(sessions, resolveMachineLabel), props.machineOrder ?? [], machine => machine.id)
     }, [contextFilteredSessions, presentedChatGroups, props.machineOrder, machineLabelsById]) // eslint-disable-line react-hooks/exhaustive-deps
-    const machineFilterTotal = machineFilters.reduce((total, machine) => total + machine.totalSessions, 0)
-    const machineFilterItems = useMemo(
-        () => machineFilters.map((mg) => {
-            const machine = mg.machineId ? machinesById[mg.machineId] : undefined
-            return {
-                id: mg.id,
-                label: mg.label,
-                sessionCount: mg.totalSessions,
-                healthPresentation: presentMachineHealth(
-                    machine?.health,
-                    getMachinePlatform(machine)
-                )
-            }
-        }),
-        [machineFilters, machinesById]
-    )
     const showMachineFilterBar = machineFilters.length >= 2
     // A persisted filter whose machine no longer has sessions falls back to
     // "All"; with at most one machine the bar is hidden and never filters.
@@ -1741,13 +1721,12 @@ export function SessionList(props: {
         const machineId = session.metadata?.machineId
         return showSessionMachineLabels && machineId ? resolveMachineLabel(machineId) : undefined
     }
+    const matchesMachineFilter = useCallback((session: SessionSummary) => (
+        activeMachineFilter === null || (session.metadata?.machineId ?? UNKNOWN_MACHINE_ID) === activeMachineFilter
+    ), [activeMachineFilter])
     const machineFilteredSessions = useMemo(
-        () => activeMachineFilter === null
-            ? visibleSessions
-            : visibleSessions.filter(session =>
-                (session.metadata?.machineId ?? UNKNOWN_MACHINE_ID) === activeMachineFilter
-            ),
-        [visibleSessions, activeMachineFilter]
+        () => activeMachineFilter === null ? visibleSessions : visibleSessions.filter(matchesMachineFilter),
+        [visibleSessions, activeMachineFilter, matchesMachineFilter]
     )
     // Project launch points stay visible when inactive session rows are hidden.
     // Search/date/machine lenses still scope them consistently with the
@@ -1789,35 +1768,32 @@ export function SessionList(props: {
             ? sortSessionsBySearchRelevancePreservingForkOrder(pinned, searchScoreIndex)
             : pinned
     }, [hasTextQuery, machineFilteredSessions, searchScoreIndex])
-    const workingSessions = useMemo(() => {
-        if (!useActivitySections) {
-            return []
+    const sessionActivitySections = useMemo(() => {
+        const working: SessionSummary[] = []
+        const active: SessionSummary[] = []
+        if (useActivitySections) {
+            for (const session of visibleSessions) {
+                if (!session.active || session.globalPinned || isParkedSession(session)) continue
+                const section = isWorkingSession(session) ? working : active
+                section.push(session)
+            }
         }
+        return { working, active }
+    }, [useActivitySections, visibleSessions])
+    const workingSessions = useMemo(() => {
         const working = sortSessionsByNewestUserActivity(
-            machineFilteredSessions.filter((session) => (
-                !session.globalPinned && !isParkedSession(session) && isWorkingSession(session)
-            ))
+            sessionActivitySections.working.filter(matchesMachineFilter)
         )
         return hasTextQuery && searchScoreIndex
             ? sortSessionsBySearchRelevancePreservingForkOrder(working, searchScoreIndex)
             : working
-    }, [hasTextQuery, machineFilteredSessions, useActivitySections, searchScoreIndex])
+    }, [hasTextQuery, matchesMachineFilter, sessionActivitySections, searchScoreIndex])
     const activeSessions = useMemo(() => {
-        if (!useActivitySections) {
-            return []
-        }
-        const active = sortActiveSessions(
-            machineFilteredSessions.filter((session) => (
-                session.active
-                && !session.globalPinned
-                && !isParkedSession(session)
-                && !isWorkingSession(session)
-            ))
-        )
+        const active = sortActiveSessions(sessionActivitySections.active.filter(matchesMachineFilter))
         return hasTextQuery && searchScoreIndex
             ? sortSessionsBySearchRelevancePreservingForkOrder(active, searchScoreIndex)
             : active
-    }, [hasTextQuery, machineFilteredSessions, useActivitySections, searchScoreIndex])
+    }, [hasTextQuery, matchesMachineFilter, sessionActivitySections, searchScoreIndex])
     // Keep new empty sessions on top, then interleave fresh chats by recency;
     // null keeps the section on its pure-session rendering path.
     const activeRows = useMemo(
@@ -1856,18 +1832,45 @@ export function SessionList(props: {
             ? rankSessionGroupsBySearchRelevancePreservingForkOrder(grouped, searchScoreIndex)
             : grouped
     }, [allDirectoryGroups, hasTextQuery, useActivitySections, searchScoreIndex])
+    const matchedChatGroups = useMemo(() => presentedChatGroups.filter(({ group, state }) => {
+        const matches = group.name.toLocaleLowerCase().includes(normalizedQuery)
+            || state.chats.some(session => sessionMatchesQuery(session, normalizedQuery, resolveMachineLabel(session.metadata?.machineId ?? null)))
+        if (normalizedQuery && matches === excluding) return false
+        return !timeRange || state.chats.some(session => sessionMatchesTimeRange(session, timeRange))
+    }), [presentedChatGroups, excluding, normalizedQuery, timeRange?.start, timeRange?.end, machineLabelsById])
     const chatGroupSections = useMemo(() => {
         const sections: Record<GroupSection | 'pinned', ChatGroup[]> = { pinned: [], active: [], working: [], idle: [], recent: [] }
-        for (const { group, state } of presentedChatGroups) {
-            const matches = group.name.toLocaleLowerCase().includes(normalizedQuery)
-                || state.chats.some(session => sessionMatchesQuery(session, normalizedQuery, resolveMachineLabel(session.metadata?.machineId ?? null)))
-            if (normalizedQuery && matches === excluding) continue
-            if (timeRange && !state.chats.some(session => sessionMatchesTimeRange(session, timeRange))) continue
-            if (activeMachineFilter !== null && !state.chats.some(session => (session.metadata?.machineId ?? UNKNOWN_MACHINE_ID) === activeMachineFilter)) continue
+        for (const { group, state } of matchedChatGroups) {
+            if (activeMachineFilter !== null && !state.chats.some(matchesMachineFilter)) continue
             sections[group.pinned ? 'pinned' : state.section].push(group)
         }
         return sections
-    }, [presentedChatGroups, excluding, normalizedQuery, timeRange?.start, timeRange?.end, activeMachineFilter, machineLabelsById])
+    }, [matchedChatGroups, activeMachineFilter, matchesMachineFilter])
+    const showActivityChatGroups = useActivitySections && !isFiltering
+    const machineFilterItems = useMemo(() => {
+        const activityCounts = new Map<string, number>()
+        const increment = (id: string) => activityCounts.set(id, (activityCounts.get(id) ?? 0) + 1)
+        for (const session of [...sessionActivitySections.working, ...sessionActivitySections.active]) {
+            increment(session.metadata?.machineId ?? UNKNOWN_MACHINE_ID)
+        }
+        if (showActivityChatGroups) {
+            for (const { group, state } of matchedChatGroups) {
+                if (group.pinned || (state.section !== 'working' && state.section !== 'active')) continue
+                // A group occupies one row in the section of each machine it matches.
+                const machineIds = new Set(state.chats.map(session => session.metadata?.machineId ?? UNKNOWN_MACHINE_ID))
+                for (const id of machineIds) increment(id)
+            }
+        }
+        return machineFilters.map(({ id, machineId, label }) => {
+            const machine = machineId ? machinesById[machineId] : undefined
+            return {
+                id,
+                label,
+                activityCount: activityCounts.get(id) ?? 0,
+                healthPresentation: presentMachineHealth(machine?.health, getMachinePlatform(machine))
+            }
+        })
+    }, [machineFilters, machinesById, matchedChatGroups, sessionActivitySections, showActivityChatGroups])
     const matchingChatGroupCount = Object.values(chatGroupSections).reduce((count, groups) => count + groups.length, 0)
     const chatsHaveNoMatches = normalizedQuery.length >= 2 && searchScoreIndex?.matchedIds.size === 0 && matchingChatGroupCount === 0
     const searchResultTabOrder: ('chats' | 'messages')[] = chatsHaveNoMatches
@@ -2393,23 +2396,20 @@ export function SessionList(props: {
         const parsedGap = Number.parseFloat(getComputedStyle(root).columnGap)
         const morePx = moreNode && moreNode.offsetWidth > 0 ? moreNode.offsetWidth : TOOLBAR_MORE_PX
         const gapPx = Number.isFinite(parsedGap) && parsedGap > 0 ? parsedGap : TOOLBAR_GAP_PX
-        const machinePx = machineMenuRef.current?.offsetWidth ?? 0
         setToolbarChrome((previous) => (
-            previous.morePx === morePx && previous.gapPx === gapPx && previous.machinePx === machinePx
+            previous.morePx === morePx && previous.gapPx === gapPx
                 ? previous
-                : { morePx, gapPx, machinePx }
+                : { morePx, gapPx }
         ))
-        // Search may use a 9rem chip. Reserve padding + gap + visible machine
-        // menu + More so that chip cannot eat the trailing controls (#2040).
+        // Search may use a 9rem chip. Reserve padding, gap and More so the
+        // chip cannot eat the trailing controls (#2040).
         const row = headerRowRef.current
         const rowBox = row && row.clientWidth > 0 ? row.clientWidth : toolbarRowBoxPx
         const rowStyle = row ? getComputedStyle(row) : null
         const rowPad = rowStyle
             ? (Number.parseFloat(rowStyle.paddingLeft) || 0) + (Number.parseFloat(rowStyle.paddingRight) || 0)
             : 0
-        const trailing = gapPx
-            + (machinePx > 0 ? machinePx + gapPx : 0)
-            + morePx
+        const trailing = gapPx + morePx
         const nextSearchMax = rowBox > 0 ? Math.max(0, rowBox - rowPad - trailing) : 0
         setSearchMaxPx((previous) => previous === nextSearchMax ? previous : nextSearchMax)
     })
@@ -2559,9 +2559,6 @@ export function SessionList(props: {
                                 // Shed one control at a time, highest keep first.
                                 // Keep actions at the right edge without folding the
                                 // whole row at a single width gate (#2039).
-                                const machineAndGap = toolbarChrome.machinePx > 0
-                                    ? toolbarChrome.machinePx + toolbarChrome.gapPx
-                                    : 0
                                 // Prefer the flex allocation. It tracks the row, not the
                                 // icons already on it. If they all fit, More is empty.
                                 const allocated = headerActionsRef.current?.clientWidth ?? 0
@@ -2571,7 +2568,7 @@ export function SessionList(props: {
                                         ? headerRowWidth
                                         : 0
                                 const budget = gutter > 0
-                                    ? Math.max(0, gutter - machineAndGap)
+                                    ? gutter
                                     : toolbarActionBudget(0, searchQuery.length > 0)
                                 const slotWidth = (id: string, fallback: number) => {
                                     const measured = toolbarSlotWidths[id] ?? 0
@@ -2651,20 +2648,6 @@ export function SessionList(props: {
                                             ))}
                                             <span data-measure-id="__more" className="inline-flex h-9 w-9 shrink-0" />
                                         </div>
-                                        {showMachineFilterBar ? (
-                                            <div
-                                                ref={machineMenuRef}
-                                                data-testid="session-list-header-machine-menu"
-                                                className="inline-flex shrink-0"
-                                            >
-                                                <MachineFilterMenu
-                                                    machines={machineFilterItems}
-                                                    totalCount={machineFilterTotal}
-                                                    value={activeMachineFilter}
-                                                    onChange={setMachineFilter}
-                                                />
-                                            </div>
-                                        ) : null}
                                         {visible.map((slot) => (
                                             <span key={slot.id} data-testid={`session-toolbar-slot-${slot.id}`} className="contents">
                                                 {slot.node}
@@ -2690,7 +2673,6 @@ export function SessionList(props: {
             {showMachineFilterBar ? (
                 <MachineFilterBar
                     machines={machineFilterItems}
-                    totalCount={machineFilterTotal}
                     value={activeMachineFilter}
                     onChange={setMachineFilter}
                 />
@@ -2842,12 +2824,12 @@ export function SessionList(props: {
                 {showSessionSections ? renderSessionSection({
                     sectionKey: 'working-section', titleKey: 'sessions.runningSection', collapsed: false,
                     sessions: workingSessions, activityTimeBasis: 'user', collapsible: false,
-                    chatGroups: useActivitySections && !isFiltering ? chatGroupSections.working : [],
+                    chatGroups: showActivityChatGroups ? chatGroupSections.working : [],
                 }) : null}
                 {showSessionSections ? renderSessionSection({
                     sectionKey: 'active-section', titleKey: 'sessions.activeSection', collapsed: false,
                     sessions: activeSessions, activityTimeBasis: 'agent', collapsible: false, mergedRows: activeRows,
-                    chatGroups: useActivitySections && !isFiltering ? chatGroupSections.active : [],
+                    chatGroups: showActivityChatGroups ? chatGroupSections.active : [],
                 }) : null}
                 {showSessionSections ? renderSessionSection({
                     sectionKey: 'idle-section', titleKey: 'session.item.idle', collapsed: parkedSectionCollapsed,
