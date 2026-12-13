@@ -26,6 +26,7 @@ import { createPermissionsRoutes } from './routes/permissions'
 import { createMachinesRoutes } from './routes/machines'
 import { createModelPreferenceRoutes } from './routes/modelPreferences'
 import { createProjectPreferenceRoutes } from './routes/projectPreferences'
+import { createMachineOrderRoutes } from './routes/machineOrder'
 import { createBrowserTitleRoutes } from './routes/browserTitles'
 import { createQuotasRoutes } from './routes/quotas'
 import { createStorageRoutes } from './routes/storage'
@@ -412,6 +413,9 @@ export function createWebApp(options: {
     app.route('/api', createMessagesRoutes(options.getSyncEngine))
     app.route('/api', createPermissionsRoutes(options.getSyncEngine))
     app.route('/api', createMachinesRoutes(options.getSyncEngine, { dataDir: configuration.dataDir }))
+    app.route('/api', createMachineOrderRoutes(options.store.machines, namespace => {
+        options.getSyncEngine()?.publishMachineOrderChanged(namespace)
+    }))
     app.route('/api', createModelPreferenceRoutes(options.store))
     app.route('/api', createProjectPreferenceRoutes(options.store))
     app.route('/api', createBrowserTitleRoutes(options.store))

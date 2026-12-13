@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { Store } from './index'
+import { SCHEMA_VERSION, Store } from './index'
 
 describe('schema migration v36 to v37', () => {
     it('adds reply quote snapshot columns', () => {
@@ -27,7 +27,7 @@ describe('schema migration v36 to v37', () => {
             const version = internalDb.prepare('PRAGMA user_version').get() as { user_version: number }
             const messages = internalDb.prepare('PRAGMA table_info(external_messages)').all() as Array<{ name: string }>
 
-            expect(version.user_version).toBe(53)
+            expect(version.user_version).toBe(SCHEMA_VERSION)
             expect(messages.some((column) => column.name === 'reply_to_provider_message_id')).toBe(true)
             expect(messages.some((column) => column.name === 'reply_to_sender_name')).toBe(true)
             expect(messages.some((column) => column.name === 'reply_to_text')).toBe(true)

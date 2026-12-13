@@ -148,6 +148,7 @@ export function NewSession(props: {
     groupDefaultsUnavailable?: boolean
     api: ApiClient
     machines: Machine[]
+    defaultMachineId?: string
     isLoading?: boolean
     onSuccess: (sessionId: string, alreadyPlaced?: boolean) => void
     onCancel: () => void
@@ -408,6 +409,7 @@ export function NewSession(props: {
         if (!props.machines.length) return
         const selected = props.machines.find(m => m.id === machineId)
             ?? props.machines.find(m => m.id === getLastUsedMachineId())
+            ?? props.machines.find(m => m.id === props.defaultMachineId)
             ?? props.machines[0]
         if (machineId !== selected.id) setMachineId(selected.id)
         if (defaultApplied.current || projectPreferences.loading || sessionsLoading) return
@@ -416,7 +418,7 @@ export function NewSession(props: {
                 ?? resolveDefaultMachineDirectory(selected, getRecentProjectPaths(sessions, selected.id), projectPreferences.projects.filter(p => p.machineId === selected.id && p.hidden).map(p => p.path)))
         }
         defaultApplied.current = true
-    }, [props.machines, machineId, getLastUsedMachineId, sessions, props.initialDirectory, projectPreferences.loading, projectPreferences.projects, sessionsLoading])
+    }, [props.machines, props.defaultMachineId, machineId, getLastUsedMachineId, sessions, props.initialDirectory, projectPreferences.loading, projectPreferences.projects, sessionsLoading])
 
     const selectedMachine = useMemo(
         () => (machineId ? props.machines.find((machine) => machine.id === machineId) ?? null : null),

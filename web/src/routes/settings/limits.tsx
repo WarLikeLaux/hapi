@@ -8,6 +8,7 @@ import { useAppContext } from '@/lib/app-context'
 import { queryKeys } from '@/lib/query-keys'
 import { useMachines } from '@/hooks/queries/useMachines'
 import { useQuotas } from '@/hooks/queries/useQuotas'
+import { sortMachinesByOrder } from '@/lib/machine-order'
 import { useTranslation } from '@/lib/use-translation'
 
 const STALE_AFTER_MS = 15 * 60_000
@@ -218,7 +219,7 @@ export default function SettingsLimitsPage() {
     const { api } = useAppContext()
     const { t } = useTranslation()
     const query = useQuotas({ api })
-    const { machines, isLoading: machinesLoading } = useMachines(api, true)
+    const { machines, machineOrder, isLoading: machinesLoading } = useMachines(api, true)
     const candidates = machines.filter(machine =>
         machine.active && machine.metadata?.capabilities?.includes(MACHINE_CAPABILITIES.AgentQuotas)
             && machine.metadata.capabilities.includes(MACHINE_CAPABILITIES.AgentAvailability)
@@ -240,13 +241,14 @@ export default function SettingsLimitsPage() {
         label: snapshots.get(id)?.displayName ?? machineNames.get(id) ?? id,
         snapshot: snapshots.get(id),
     })).sort((a, b) => a.label.localeCompare(b.label))
+    const orderedSections = sortMachinesByOrder(sections, machineOrder, section => section.id)
     const isLoading = query.isLoading || (sections.length === 0 && (machinesLoading || availability.some(result => result.isPending)))
 
     return (
         <SettingsPageContent description={t('settings.limits.description')}>
             {isLoading ? <SettingsSection><div className="px-3 py-4 text-sm text-[var(--app-hint)]">{t('settings.limits.loading')}</div></SettingsSection> : null}
             {query.error ? <SettingsSection><div className="px-3 py-4 text-sm text-[var(--app-hint)]">{t('settings.limits.error')}</div></SettingsSection> : null}
-            {sections.map(({ id, label, snapshot }) => (
+            {orderedSections.map(({ id, label, snapshot }) => (
                 <MachineQuotaSection key={id} label={label} snapshot={snapshot}>
                     {api && claudeMachines.has(id) ? <ClaudeQuotaRows api={api} machineId={id} /> : null}
                 </MachineQuotaSection>

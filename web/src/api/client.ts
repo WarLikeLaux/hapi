@@ -1652,6 +1652,17 @@ export class ApiClient {
         return await this.request<MachinesResponse>('/api/machines')
     }
 
+    async getMachineOrder(signal?: AbortSignal): Promise<{ machineIds: string[] }> {
+        return await this.request('/api/machine-order', { signal })
+    }
+
+    async saveMachineOrder(machineIds: string[]): Promise<void> {
+        await this.requestResponse('/api/machine-order', {
+            method: 'PUT',
+            body: JSON.stringify({ machineIds })
+        })
+    }
+
     async getProjectPreferences(): Promise<{ projects: ProjectPreference[] }> {
         return await this.request('/api/project-preferences')
     }

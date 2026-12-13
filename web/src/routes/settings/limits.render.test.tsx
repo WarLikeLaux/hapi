@@ -37,6 +37,7 @@ it('shows manually refreshed Claude quotas inside only the machine that can run 
     }))
     const api = {
         getMachines: async () => ({ machines }),
+        getMachineOrder: async () => ({ machineIds: ['without-claude', 'with-claude'] }),
         getQuotas: async () => ({ quotas: machines.map(({ id }) => ({
             machineId: id, displayName: id, online: true, receivedAt: now, unavailable: [],
             quotas: [{ source: 'codex:weekly', usedPercent: 12, resetsAt: null, measuredAt: now / 1000 }],
@@ -54,6 +55,8 @@ it('shows manually refreshed Claude quotas inside only the machine that can run 
     render(<QueryClientProvider client={client}><I18nProvider><SettingsLimitsPage /></I18nProvider></QueryClientProvider>)
 
     const refresh = await screen.findByRole('button', { name: 'Refresh quotas' })
+    expect(screen.getAllByRole('heading', { name: /^with(?:out)?-claude$/ }).map(heading => heading.textContent))
+        .toEqual(['without-claude', 'with-claude'])
     const supportedSection = screen.getByRole('heading', { name: 'with-claude' }).closest('section')!
     expect(within(supportedSection).getByText('Codex · week')).toBeInTheDocument()
     expect(supportedSection).toContainElement(refresh)

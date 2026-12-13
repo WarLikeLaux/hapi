@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { Store } from './index'
+import { SCHEMA_VERSION, Store } from './index'
 
 describe('schema migration v27 to v28', () => {
     it('adds namespace-isolated messenger conversation and message tables', () => {
@@ -31,7 +31,7 @@ describe('schema migration v27 to v28', () => {
                 WHERE type = 'table' AND name IN ('external_conversations', 'external_messages')
                 ORDER BY name
             `).all() as Array<{ name: string }>
-            expect(version.user_version).toBe(53)
+            expect(version.user_version).toBe(SCHEMA_VERSION)
             expect(tables.map((row) => row.name)).toEqual(['external_conversations', 'external_messages'])
 
             store.messengers.upsertConversation('one', {

@@ -134,6 +134,7 @@ import type { Machine } from '@/types/api'
 import { getMachinePlatform, presentMachineHealth } from '@/lib/machineHealth'
 import { MachineFilterBar, MachineFilterMenu } from '@/components/MachineFilterBar'
 import { useSessionListMachineFilter } from '@/hooks/useSessionListMachineFilter'
+import { sortMachinesByOrder } from '@/lib/machine-order'
 import { useTransientScrollbar } from '@/hooks/useTransientScrollbar'
 import { SessionRowSummary, type SessionActivityTimeBasis } from '@/components/SessionRowSummary'
 import { Spinner } from '@/components/Spinner'
@@ -292,6 +293,7 @@ function SessionsEmptyState(props: {
 }
 
 type MachineGroup = {
+    id: string
     machineId: string | null
     label: string
     totalSessions: number
@@ -551,6 +553,7 @@ function groupByMachine(
         let mg = map.get(key)
         if (!mg) {
             mg = {
+                id: key,
                 machineId,
                 label: resolveMachineLabel(machineId),
                 totalSessions: 0,
@@ -1427,6 +1430,7 @@ export function SessionList(props: {
     titleSuggestionAvailable?: boolean
     machineLabelsById?: Record<string, string>
     machinesById?: Record<string, Machine>
+    machineOrder?: readonly string[]
     selectedSessionId?: string | null
 }) {
     const { t } = useTranslation()
@@ -1697,15 +1701,23 @@ export function SessionList(props: {
         () => showProjectGroups ? groupSessionsByDirectory(contextFilteredSessions, projectDisplayNames) : [],
         [showProjectGroups, projectDisplayNames, contextFilteredSessions]
     )
-    const machineFilters = useMemo(
-        () => groupByMachine(contextFilteredSessions, resolveMachineLabel),
-        [contextFilteredSessions, machineLabelsById] // eslint-disable-line react-hooks/exhaustive-deps
-    )
+    const presentedChatGroups = useMemo(() => {
+        const byId = new Map((props.groupedSessions ?? []).map(session => [session.id, session]))
+        return (props.sessionGroups ?? []).map(group => ({
+            group,
+            state: presentSessionGroup(group, byId, getSessionLastSeenAt, getSessionManualUnreadAt),
+        })).sort((a, b) => b.state.activityAt - a.state.activityAt)
+    }, [props.sessionGroups, props.groupedSessions, lastSeenVersion])
+    const machineFilters = useMemo(() => {
+        const sessions = [...contextFilteredSessions, ...presentedChatGroups.flatMap(({ state }) => state.chats)]
+        return sortMachinesByOrder(groupByMachine(sessions, resolveMachineLabel), props.machineOrder ?? [], machine => machine.id)
+    }, [contextFilteredSessions, presentedChatGroups, props.machineOrder, machineLabelsById]) // eslint-disable-line react-hooks/exhaustive-deps
+    const machineFilterTotal = machineFilters.reduce((total, machine) => total + machine.totalSessions, 0)
     const machineFilterItems = useMemo(
         () => machineFilters.map((mg) => {
             const machine = mg.machineId ? machinesById[mg.machineId] : undefined
             return {
-                id: mg.machineId ?? UNKNOWN_MACHINE_ID,
+                id: mg.id,
                 label: mg.label,
                 sessionCount: mg.totalSessions,
                 healthPresentation: presentMachineHealth(
@@ -1720,7 +1732,7 @@ export function SessionList(props: {
     // A persisted filter whose machine no longer has sessions falls back to
     // "All"; with at most one machine the bar is hidden and never filters.
     const activeMachineFilter = showMachineFilterBar && machineFilter !== null
-        && machineFilters.some(mg => (mg.machineId ?? UNKNOWN_MACHINE_ID) === machineFilter)
+        && machineFilters.some(mg => mg.id === machineFilter)
         ? machineFilter
         : null
     const showSessionMachineLabels = activeMachineFilter === null
@@ -1846,19 +1858,16 @@ export function SessionList(props: {
     }, [allDirectoryGroups, hasTextQuery, useActivitySections, searchScoreIndex])
     const chatGroupSections = useMemo(() => {
         const sections: Record<GroupSection | 'pinned', ChatGroup[]> = { pinned: [], active: [], working: [], idle: [], recent: [] }
-        const byId = new Map((props.groupedSessions ?? []).map(session => [session.id, session]))
-        const presented = (props.sessionGroups ?? []).map(group => ({ group, state: presentSessionGroup(group, byId, getSessionLastSeenAt, getSessionManualUnreadAt) }))
-            .sort((a, b) => b.state.activityAt - a.state.activityAt)
-        for (const { group, state } of presented) {
+        for (const { group, state } of presentedChatGroups) {
             const matches = group.name.toLocaleLowerCase().includes(normalizedQuery)
                 || state.chats.some(session => sessionMatchesQuery(session, normalizedQuery, resolveMachineLabel(session.metadata?.machineId ?? null)))
             if (normalizedQuery && matches === excluding) continue
             if (timeRange && !state.chats.some(session => sessionMatchesTimeRange(session, timeRange))) continue
-            if (activeMachineFilter !== null && !state.chats.some(session => session.metadata?.machineId === activeMachineFilter)) continue
+            if (activeMachineFilter !== null && !state.chats.some(session => (session.metadata?.machineId ?? UNKNOWN_MACHINE_ID) === activeMachineFilter)) continue
             sections[group.pinned ? 'pinned' : state.section].push(group)
         }
         return sections
-    }, [props.sessionGroups, props.groupedSessions, lastSeenVersion, excluding, normalizedQuery, timeRange?.start, timeRange?.end, activeMachineFilter, machineLabelsById])
+    }, [presentedChatGroups, excluding, normalizedQuery, timeRange?.start, timeRange?.end, activeMachineFilter, machineLabelsById])
     const matchingChatGroupCount = Object.values(chatGroupSections).reduce((count, groups) => count + groups.length, 0)
     const chatsHaveNoMatches = normalizedQuery.length >= 2 && searchScoreIndex?.matchedIds.size === 0 && matchingChatGroupCount === 0
     const searchResultTabOrder: ('chats' | 'messages')[] = chatsHaveNoMatches
@@ -2650,7 +2659,7 @@ export function SessionList(props: {
                                             >
                                                 <MachineFilterMenu
                                                     machines={machineFilterItems}
-                                                    totalCount={contextFilteredSessions.length}
+                                                    totalCount={machineFilterTotal}
                                                     value={activeMachineFilter}
                                                     onChange={setMachineFilter}
                                                 />
@@ -2681,7 +2690,7 @@ export function SessionList(props: {
             {showMachineFilterBar ? (
                 <MachineFilterBar
                     machines={machineFilterItems}
-                    totalCount={contextFilteredSessions.length}
+                    totalCount={machineFilterTotal}
                     value={activeMachineFilter}
                     onChange={setMachineFilter}
                 />
