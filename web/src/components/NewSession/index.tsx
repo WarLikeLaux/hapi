@@ -1857,7 +1857,7 @@ export function NewSession(props: {
         setDirectory(machine
             ? projectPreferences.projects.find(p => p.isDefault && p.machineId === newMachineId)?.path ?? resolveDefaultMachineDirectory(machine, getRecentProjectPaths(sessions, newMachineId), projectPreferences.projects.filter(p => p.machineId === newMachineId && p.hidden).map(p => p.path))
             : '')
-    }, [sessions, props.machines, projectPreferences.projects])
+    }, [agent, sessions, props.machines, projectPreferences.projects])
 
     const handleChooseFolderClick = useCallback(() => {
         if (!props.onChooseFolder) {
@@ -2380,9 +2380,7 @@ export function NewSession(props: {
                 </>}
                 {props.groupDefaultsUnavailable || (props.initialAgent && !agentAvailability.isLoading && !agentAvailability.error && !availableAgents.includes(props.initialAgent)) ? <p role="status" className="mt-2 text-xs text-[var(--app-hint)]">{t('groups.defaultsUnavailable')}</p> : null}
             </div> : null}
-            {/* Fork: a single-machine setup needs no picker; it would only be
-                one more thing to scroll past on the phone. */}
-            {!props.editor && !modelManagerOpen && props.machines.length > 1 ? (
+            {!props.editor && !modelManagerOpen ? (
                 <MachineSelector
                     machines={props.machines}
                     machineId={machineId}

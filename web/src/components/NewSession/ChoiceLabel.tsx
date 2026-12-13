@@ -1,10 +1,14 @@
 import { useTranslation } from '@/lib/use-translation'
 
-export function ChoiceLabel({ kind }: { kind: 'agent' | 'model' | 'effort' | 'speed' }) {
+export function ChoiceLabel({ kind }: { kind: 'machine' | 'agent' | 'model' | 'effort' | 'speed' }) {
     const { t } = useTranslation()
-    return <span aria-hidden="true" className="flex w-[72px] shrink-0 items-center gap-1.5 self-stretch border-r border-[var(--app-divider)] pr-2 text-xs font-medium text-[var(--app-hint)]">
+    const widthClass = kind === 'machine' ? 'w-max min-w-[72px]' : 'w-[72px]'
+    return <span aria-hidden="true" className={`flex shrink-0 items-center gap-1.5 self-stretch border-r border-[var(--app-divider)] pr-2 text-xs font-medium text-[var(--app-hint)] ${widthClass}`}>
         <svg aria-hidden="true" className="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-            {kind === 'agent' ? <>
+            {kind === 'machine' ? <>
+                <rect x="2" y="3" width="20" height="14" rx="2" />
+                <path d="M12 17v4M8 21h8" />
+            </> : kind === 'agent' ? <>
                 <rect x="4" y="7" width="16" height="13" rx="3" />
                 <path d="M12 3v4M1 12v4m22-4v4M9 16h6" />
                 <circle cx="8.5" cy="11.5" r=".5" /><circle cx="15.5" cy="11.5" r=".5" />
@@ -16,6 +20,6 @@ export function ChoiceLabel({ kind }: { kind: 'agent' | 'model' | 'effort' | 'sp
                 <circle cx="12" cy="13" r="1.5" />
             </>}
         </svg>
-        <span className="shrink-0">{t(kind === 'agent' ? 'newSession.agent' : kind === 'model' ? 'newSession.model' : kind === 'effort' ? 'newSession.effort' : 'newSession.speed')}</span>
+        <span className="shrink-0">{t(`newSession.${kind}`)}</span>
     </span>
 }

@@ -343,11 +343,11 @@ function BatchComposer(props: Props & {
                             groupRequestId: randomId() }))} /></label>
                 <p className="text-xs text-[var(--app-hint)]">{t('batch.groupHint')}</p>
             </div>
-            {props.machines.length > 1 ? <MachineSelector machines={props.machines} machineId={composition.machineId} isLoading={props.isLoading}
+            <MachineSelector machines={props.machines} machineId={composition.machineId} isLoading={props.isLoading}
                 isDisabled={disabled} onChange={machineId => {
                     const machine = props.machines.find(m => m.id === machineId)!
                     setComposition(c => ({ ...c, machineId, directory: projectPreferences.projects.find(p => p.isDefault && p.machineId === machineId)?.path ?? resolveDefaultMachineDirectory(machine, getRecentProjectPaths(sessions, machineId), projectPreferences.projects.filter(p => p.machineId === machineId && p.hidden).map(p => p.path)) }))
-                }} /> : null}
+                }} />
             {directoryPicker(composition.directory, directory => { setComposition(c => ({ ...c, directory })); setMissingDirectories([]) }, 'common')}
             <div className="space-y-1.5 px-3 py-3">
                 <label className="flex flex-col gap-1.5 text-xs font-medium text-[var(--app-hint)]">
