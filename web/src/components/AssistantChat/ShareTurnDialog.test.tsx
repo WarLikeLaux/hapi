@@ -156,7 +156,11 @@ it('loads a deferred user image only when the prompt is included in the exported
     vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(1)
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:fixture')
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(new Blob(['image'], { type: 'image/png' }))))
+    // Return the blob directly instead of wrapping it in a Response: some
+    // Node/undici versions drop the blob type through Response.blob(), which
+    // would inline the image as a text/plain data URL instead of image/png.
+    const imageBlob = new Blob(['image'], { type: 'image/png' })
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, blob: async () => imageBlob })))
 
     render(
         <I18nProvider>
