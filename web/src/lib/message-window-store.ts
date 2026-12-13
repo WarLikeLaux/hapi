@@ -61,20 +61,7 @@ export type MessageWindowState = {
  */
 export const TAIL_UNIT_BUDGET = 120
 export const HISTORY_UNIT_BUDGET = 240
-/**
- * First paint of a cold window: the last two user prompts and the two agent
- * responses around them. Older history loads only on explicit upward swipes.
- */
-const INITIAL_USER_UNITS = 2
-const INITIAL_AGENT_UNITS = 2
-/**
- * Upper bound for the cold-window backfill in page iterations. The loop exits
- * early as soon as `hasInitialConversationCoverage` is met (or history is
- * exhausted), so this only caps sessions where coverage can never be reached
- * — e.g. a session with a single user prompt. Set generously so cold-window
- * covers any plausible transcript; per-page work is bounded by PAGE_SIZE.
- */
-const INITIAL_COVERAGE_MAX_PAGES = 256
+const INITIAL_PAGE_SIZE = 50
 const OLDER_LOAD_MAX_PAGES = 256
 const AGENT_RUN_WINDOW_SIZE = 800
 const PAGE_SIZE = 200
@@ -709,40 +696,6 @@ function findConversationAnchorIds(messages: DecryptedMessage[]): Set<string> {
     return anchors
 }
 
-/**
- * Count conversation units in a window, scanning from the end. A user prompt
- * is one unit; a consecutive run of agent messages is one unit regardless of
- * how many rounds (stream records) it spans.
- */
-function countUnitsFromEnd(messages: DecryptedMessage[]): { userUnits: number; agentUnits: number } {
-    let userUnits = 0
-    let agentUnits = 0
-    let insideAgentRun = false
-    for (let index = messages.length - 1; index >= 0; index--) {
-        const normalized = normalizeConversationUnitMessage(messages[index])
-        if (!normalized) continue
-        if (normalized.role === 'user') {
-            userUnits += 1
-            insideAgentRun = false
-            continue
-        }
-        if (normalized.role === 'event') {
-            insideAgentRun = false
-            continue
-        }
-        if (!insideAgentRun) {
-            agentUnits += 1
-            insideAgentRun = true
-        }
-    }
-    return { userUnits, agentUnits }
-}
-
-function hasInitialConversationCoverage(messages: DecryptedMessage[]): boolean {
-    const { userUnits, agentUnits } = countUnitsFromEnd(messages)
-    return userUnits >= INITIAL_USER_UNITS && agentUnits >= INITIAL_AGENT_UNITS
-}
-
 function countConversationUnits(messages: DecryptedMessage[]): number {
     let units = 0
     let inAgentRun = false
@@ -1201,10 +1154,8 @@ async function runTailSync(api: ApiClient, sessionId: string): Promise<void> {
 
         if (!canIncrement) {
             const requestBaseline = new Map(getState(sessionId).messages.map((message) => [message.id, message]))
-            // Cold windows and structural resets replace the window with the
-            // newest usable page, then extend backwards until it shows the
-            // initial conversation coverage (see `extendToInitialCoverage`).
-            const response = await api.getMessages(sessionId, { limit: PAGE_SIZE })
+            // Older pages are fetched when the reader scrolls into history.
+            const response = await api.getMessages(sessionId, { limit: INITIAL_PAGE_SIZE })
             if (!isCurrentTailSync(sessionId, generation)) return
             updateState(sessionId, (previous) => {
                 if (previous.syncGeneration !== generation) return previous
@@ -1215,8 +1166,6 @@ async function runTailSync(api: ApiClient, sessionId: string): Promise<void> {
                     requestBaseline
                 })
             })
-            await extendToInitialCoverage(api, sessionId, generation)
-            await restoreLatestAfterCoverage(api, sessionId, generation)
             finishTailSync(sessionId, generation, null)
             return
         }
@@ -1291,8 +1240,7 @@ async function runTailSync(api: ApiClient, sessionId: string): Promise<void> {
             after = nextAfter
         }
 
-        await extendToInitialCoverage(api, sessionId, generation)
-        await restoreLatestAfterCoverage(api, sessionId, generation)
+        await restoreLatestAfterTailSync(api, sessionId, generation)
         finishTailSync(sessionId, generation, null)
     } catch (error) {
         if (!isCurrentTailSync(sessionId, generation)) return
@@ -1310,63 +1258,13 @@ async function runTailSync(api: ApiClient, sessionId: string): Promise<void> {
     }
 }
 
-/**
- * Prepend older pages until the window ends with the initial conversation
- * coverage (the last user/agent exchanges). This is the cold-window first
- * paint path: without it a record-dense session would open showing only the
- * tail of the newest agent turn. Explicit swipes remain the only way to load
- * history beyond this target.
- */
-async function extendToInitialCoverage(api: ApiClient, sessionId: string, generation: number): Promise<void> {
-    for (let page = 0; page < INITIAL_COVERAGE_MAX_PAGES; page++) {
-        const state = getState(sessionId)
-        if (!isCurrentTailSync(sessionId, generation)) return
-        if (state.resourceBudgetReached || hasInitialConversationCoverage(state.messages)) return
-        const before = readPosition(state.oldestPositionAt, state.oldestPositionSeq)
-        if (!before || !state.hasMore) return
-        const response = await api.getMessages(sessionId, {
-            beforeAt: before.at,
-            beforeSeq: before.seq,
-            limit: PAGE_SIZE
-        })
-        if (!isCurrentTailSync(sessionId, generation)) return
-        updateState(sessionId, (previous) => {
-            if (previous.syncGeneration !== generation || previous.resourceBudgetReached) return previous
-            const merged = mergeIntoWindow(previous, response.messages, {
-                mode: 'prepend',
-                budgetUnits: HISTORY_UNIT_BUDGET,
-                keepLatestOnOverflow: true
-            })
-            return buildState(merged, {
-                hasMore: merged.resourceBudgetReached || response.page.hasMore,
-                epoch: response.page.epoch,
-                oldestPositionAt: merged.resourceBudgetReached ? merged.oldestPositionAt : response.page.nextBeforeAt,
-                oldestPositionSeq: merged.resourceBudgetReached ? merged.oldestPositionSeq : response.page.nextBeforeSeq
-            })
-        }, true)
-    }
-}
-
-/**
- * The coverage extension prepends older pages with the history budget, so a
- * tail without reachable coverage (e.g. pages of user rows with no agent
- * finals) can evict the newest rows and flag `requiresLatestReset`. Close the
- * sync with a fresh latest fetch so the window never rests on stale
- * mid-history content.
- */
-async function restoreLatestAfterCoverage(api: ApiClient, sessionId: string, generation: number): Promise<void> {
+async function restoreLatestAfterTailSync(api: ApiClient, sessionId: string, generation: number): Promise<void> {
     const state = getState(sessionId)
     if (!isCurrentTailSync(sessionId, generation) || !state.requiresLatestReset) return
-    // The cold-window backfill trims newer rows to fit the history budget and
-    // sets `requiresLatestReset` so a fresh latest fetch refreshes the tail.
-    // That refresh is destructive — it replaces the window. If the user has
-    // already scrolled into the loaded history, the latest page they asked for
-    // is no longer on screen, and a replace would yank them back to a single
-    // page of the latest 120 messages. Skip the refresh; the next time the
-    // user scrolls to the bottom, `activateMessageWindow` will refill the tail.
+    // A replacement while the reader is in history would yank the scroll position.
     if (state.viewMode !== 'tail') return
     const requestBaseline = new Map(state.messages.map((message) => [message.id, message]))
-    const response = await api.getMessages(sessionId, { limit: PAGE_SIZE })
+    const response = await api.getMessages(sessionId, { limit: INITIAL_PAGE_SIZE })
     if (!isCurrentTailSync(sessionId, generation)) return
     updateState(sessionId, (previous) => {
         if (previous.syncGeneration !== generation) return previous
@@ -1377,19 +1275,7 @@ async function restoreLatestAfterCoverage(api: ApiClient, sessionId: string, gen
     })
 }
 
-/**
- * After a user-initiated older-page load (`fetchOlderMessages`) the prepend
- * may have trimmed the newest side to fit the history budget, flagging the
- * window with `requiresLatestReset`. Unlike the cold-window tail sync, no
- * outer caller runs `restoreLatestAfterCoverage` — so we refill the latest
- * here ourselves. We merge with `replaceServerRows: false` and use a
- * `prepend` trim so the rows the user just loaded stay visible (a plain
- * `append` trim would drop them as soon as the latest page arrived and the
- * user would be stuck on the same top-of-window after every click). The
- * latest side falls out of the budget and is reloaded when the user
- * scrolls back to the bottom (which flips the view back to `tail` via
- * `activateMessageWindow`).
- */
+/** Refill the latest page after a history prepend evicts it, preserving the reader's view. */
 async function refillLatestAfterUserHistoryLoad(
     api: ApiClient,
     sessionId: string,
@@ -1398,7 +1284,7 @@ async function refillLatestAfterUserHistoryLoad(
     const state = getState(sessionId)
     if (state.olderGeneration !== olderGeneration || !state.requiresLatestReset) return
     const requestBaseline = new Map(state.messages.map((message) => [message.id, message]))
-    const response = await api.getMessages(sessionId, { limit: PAGE_SIZE })
+    const response = await api.getMessages(sessionId, { limit: INITIAL_PAGE_SIZE })
     if (getState(sessionId).olderGeneration !== olderGeneration) return
     updateState(sessionId, (previous) => {
         if (previous.olderGeneration !== olderGeneration) return previous
@@ -1632,13 +1518,8 @@ export async function fetchOlderMessages(
             return { kind: 'stopped', reason: 'invalidated' }
         }
 
-        // The prepend's HISTORY_UNIT_BUDGET trim drops newer rows when the
-        // window overflows, which leaves `requiresLatestReset` set. Unlike the
-        // cold-window backfill (which closes the tail sync with
-        // `restoreLatestAfterCoverage`), user-initiated older-page loads have
-        // no caller for that step — so the dangling flag would let the next
-        // tail sync wipe every message the user just loaded. Refill the latest
-        // page here, preserving the loaded history.
+        // A budget trim can drop the newest rows. Preserve the history just
+        // loaded while repairing the tail for when the reader returns to it.
         const finalState = getState(sessionId)
         if (
             finalState.olderGeneration === generation

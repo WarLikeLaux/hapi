@@ -148,6 +148,48 @@ describe('ShareTurnDialog answer-only mode', () => {
     })
 })
 
+it('loads a deferred user image only when the prompt is included in the exported turn', async () => {
+    const reference = 'hapi-message-image:message-1:0'
+    const getMessageImageBlob = vi.fn(async () => new Blob(['image'], { type: 'image/png' }))
+    const canvas = vi.mocked(html2canvas)
+    vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true)
+    vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(1)
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:fixture')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new Blob(['image'], { type: 'image/png' }))))
+
+    render(
+        <I18nProvider>
+            <ShareTurnDialog
+                isOpen
+                title="Deferred image"
+                metadataItems={[]}
+                sourceSnapshots={[
+                    {
+                        html: `<div data-hapi-message-role="user">Question <button disabled aria-label="image.png" data-hapi-message-image="${reference}">image.png</button></div>`,
+                        text: 'Question',
+                    },
+                    { html: '<div data-hapi-message-role="assistant">Answer</div>', text: 'Answer' },
+                ]}
+                getMessageImageBlob={getMessageImageBlob}
+                onClose={vi.fn()}
+            />
+        </I18nProvider>
+    )
+
+    const download = await screen.findByRole('button', { name: 'Download' })
+    await waitFor(() => expect(download).toBeEnabled())
+    expect(getMessageImageBlob).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Only agent response' }))
+    expect(await screen.findByAltText('image.png')).toHaveAttribute('src', 'blob:fixture')
+    expect(getMessageImageBlob).toHaveBeenCalledWith(reference, expect.any(AbortSignal))
+    await waitFor(() => expect(download).toBeEnabled())
+    await waitFor(() => expect(
+        canvas.mock.lastCall?.[0].querySelector('img[alt="image.png"]')?.getAttribute('src')
+    ).toMatch(/^(?:blob:fixture|data:image\/png;base64,)/))
+})
+
 describe('ShareTurnDialog generated-file lifecycle', () => {
     it('ignores a generated-file response after the preview closes', async () => {
         let resolveBlob: ((blob: Blob) => void) | undefined

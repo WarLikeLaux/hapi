@@ -2856,6 +2856,36 @@ describe('sessions routes', () => {
         expect(full.sessions.map(session => session.id)).toContain('archived')
     })
 
+    it('defers read history on multiple machines and keeps a history-only machine selectable', async () => {
+        const main = { path: '/work', host: 'main', machineId: 'main' }
+        const remote = { path: '/work', host: 'remote', machineId: 'remote', lifecycleState: 'archived' as const }
+        const sessions = [
+            createSession({ id: 'working', active: true, thinking: true, metadata: main }),
+            createSession({ id: 'active', active: true, metadata: main }),
+            createSession({ id: 'main-history', active: false, hasConversationContent: true, metadata: main }),
+            createSession({ id: 'remote-new', active: false, updatedAt: 20, lastUserMessageAt: 20, hasConversationContent: true, metadata: remote }),
+            createSession({ id: 'remote-old', active: false, updatedAt: 10, lastUserMessageAt: 10, hasConversationContent: true, metadata: remote }),
+        ]
+        const engine = {
+            groups: { list: () => [] },
+            getSessionsByNamespace: () => sessions,
+            getFutureScheduledMessageCounts: () => new Map(),
+            getNextScheduledAtBySessionIds: () => new Map(),
+            getPrimaryAttachedJobsBySessionIds: () => new Map(),
+            allocateAttachedJobVersion: () => 1,
+        } as unknown as SyncEngine
+        const app = new Hono<WebAppEnv>()
+        app.use('*', async (c, next) => { c.set('namespace', 'default'); await next() })
+        app.route('/api', createSessionsRoutes(() => engine))
+
+        const initial = await (await app.request('/api/sessions?view=initial')).json() as { sessions: Session[]; historyDeferred?: boolean }
+        expect(initial.historyDeferred).toBe(true)
+        expect(initial.sessions.map(session => session.id).sort()).toEqual(['active', 'remote-new', 'working'])
+        const full = await (await app.request('/api/sessions')).json() as typeof initial
+        expect(full.historyDeferred).toBeUndefined()
+        expect(full.sessions).toHaveLength(5)
+    })
+
     it('allocates attachedJob watermark before reading jobs (SSE race)', async () => {
         const session = createSession({ id: 'session-watermark' })
         const callOrder: string[] = []

@@ -28,6 +28,7 @@ function createApp(opts: {
     getMessagesPage?: GetMessagesPage
     searchMessages?: (query: string, options?: Record<string, unknown>) => unknown
     getMessageContext?: GetMessageContext
+    getMessageContent?: SyncEngine['getMessageContent']
     getQueuedState?: (sessionId: string, localIds: string[]) => {
         queuedLocalIds: string[]
         indeterminateLocalIds: string[]
@@ -89,6 +90,7 @@ function createApp(opts: {
         getMessagesPage,
         searchMessages: opts.searchMessages ?? (() => ({ total: 0, hits: [], sessions: [], hasMore: false })),
         getMessageContext,
+        getMessageContent: opts.getMessageContent,
     } as unknown as SyncEngine
 
     const app = new Hono<WebAppEnv>()
@@ -180,6 +182,35 @@ describe('GET /api/sessions/:id/messages', () => {
                 hasMore: true
             }
         })
+    })
+
+    it('references stored preview bytes on request and serves them only from the scoped message', async () => {
+        const inline = 'data:image/png;base64,AAECAw=='
+        const content = { role: 'user', content: { type: 'text', text: 'Image', attachments: [{ previewUrl: inline }] } }
+        const { app } = createApp({
+            getMessageContent: (sid, mid) => sid === 'session-1' && mid === 'image-message' ? content : undefined,
+            getMessagesPage: () => ({
+                messages: [{ id: 'image-message', seq: 1, localId: null, createdAt: 1, content }],
+                page: {
+                    direction: 'latest', limit: 50, epoch: 0, reset: false,
+                    nextBeforeSeq: 1, nextBeforeAt: 1,
+                    nextAfterSeq: null, nextAfterAt: null,
+                    snapshotHeadSeq: 1, snapshotHeadAt: 1, hasMore: false
+                }
+            })
+        })
+        const path = '/api/sessions/session-1/messages'
+        const ordinary = await (await app.request(path)).text()
+        expect(ordinary).toContain(inline)
+        const compact = await (await app.request(path + '?imageRefs=1')).text()
+        expect(compact).toContain('hapi-message-image:image-message:0')
+        expect(compact).not.toContain(inline)
+        expect(content.content.attachments[0].previewUrl).toBe(inline)
+        const image = await app.request(path + '/image-message/images/0')
+        expect(image.headers.get('Content-Type')).toBe('image/png')
+        expect(new Uint8Array(await image.arrayBuffer())).toEqual(new Uint8Array([0, 1, 2, 3]))
+        expect((await app.request(path + '/image-message/images/1')).status).toBe(404)
+        expect((await app.request(path + '/another-message/images/0')).status).toBe(404)
     })
 
     it('forwards after, snapshot-head, epoch, and limit query parameters', async () => {

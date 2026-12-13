@@ -1,3 +1,4 @@
+import { parseMessageImageReference } from '@hapi/protocol'
 import type { CodexServiceTier } from '@hapi/protocol/schemas'
 import { HubClock } from '@/lib/hubClock'
 import type { AttachedJob, LaunchSessionRequest, LaunchSessionResult, SessionGroup, SessionGroupLifecycleResult, UpdateSessionGroup } from '@hapi/protocol'
@@ -991,7 +992,7 @@ export class ApiClient {
             limit?: number
         }
     ): Promise<MessagesResponse> {
-        const params = new URLSearchParams()
+        const params = new URLSearchParams({ imageRefs: '1' })
         if (options.beforeAt !== undefined && options.beforeAt !== null) {
             params.set('beforeAt', `${options.beforeAt}`)
         }
@@ -1042,8 +1043,18 @@ export class ApiClient {
 
     async getMessageContext(sessionId: string, messageId: string): Promise<MessageContextResponse | null> {
         return await this.request<MessageContextResponse | null>(
-            `/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/context`
+            `/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/context?imageRefs=1`
         )
+    }
+
+    async getMessageImageBlob(sessionId: string, reference: string, signal?: AbortSignal): Promise<Blob> {
+        const image = parseMessageImageReference(reference)
+        if (!image) throw new Error('Invalid message image reference')
+        const response = await this.requestResponse(
+            `/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(image.messageId)}/images/${image.index}`,
+            { signal }
+        )
+        return await response.blob()
     }
 
     async searchMessages(

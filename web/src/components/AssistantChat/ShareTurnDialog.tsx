@@ -18,6 +18,7 @@ type ShareTurnDialogProps = {
         role?: 'user' | 'assistant'
     }>
     sourceContentWidth?: number | null
+    getMessageImageBlob?: (reference: string, signal: AbortSignal) => Promise<Blob>
     getGeneratedMediaBlob?: (imageId: string) => Promise<Blob>
     onClose: () => void
 }
@@ -742,9 +743,38 @@ export function ShareTurnDialog(props: ShareTurnDialogProps) {
         const visibleNodes = hideUserPrompt && canHide ? nodes.filter(({ role }) => role === 'assistant') : nodes
         body.replaceChildren(...visibleNodes.map(({ element }) => element))
         setCanHideUserPrompt(canHide)
-        setReady(true)
-        return undefined
-    }, [props.isOpen, props.sourceSnapshots, restoreTick, hideUserPrompt])
+        const loadImage = props.getMessageImageBlob
+        const placeholders = Array.from(body.querySelectorAll<HTMLButtonElement>('button[data-hapi-message-image]'))
+        if (!loadImage || placeholders.length === 0) {
+            setReady(true)
+            return undefined
+        }
+
+        const abort = new AbortController()
+        void Promise.all(placeholders.map(async (button) => {
+            const reference = button.dataset.hapiMessageImage
+            if (!reference) return
+            try {
+                const blob = await loadImage(reference, abort.signal)
+                if (abort.signal.aborted) return
+                const image = document.createElement('img')
+                const url = URL.createObjectURL(blob)
+                previewMediaUrlsRef.current.add(url)
+                image.src = url
+                image.alt = button.getAttribute('aria-label') ?? ''
+                image.className = 'max-h-48 max-w-full object-contain'
+                button.disabled = false
+                button.className = 'relative overflow-hidden rounded-lg text-left cursor-zoom-in'
+                button.replaceChildren(image)
+            } catch {
+                // Leave the attachment label visible if the image is unavailable.
+                if (!abort.signal.aborted) button.textContent = button.getAttribute('aria-label')
+            }
+        })).then(() => {
+            if (!abort.signal.aborted) setReady(true)
+        })
+        return () => abort.abort()
+    }, [props.isOpen, props.sourceSnapshots, props.getMessageImageBlob, restoreTick, hideUserPrompt])
 
     useLayoutEffect(() => {
         const viewport = previewViewportRef.current

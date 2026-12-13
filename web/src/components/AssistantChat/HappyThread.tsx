@@ -611,6 +611,10 @@ export function HappyThread(props: {
         (imageId: string) => props.api.getGeneratedImageBlob(props.sessionId, imageId),
         [props.api, props.sessionId]
     )
+    const getMessageImageBlob = useCallback(
+        (reference: string, signal: AbortSignal) => props.api.getMessageImageBlob(props.sessionId, reference, signal),
+        [props.api, props.sessionId]
+    )
     const shareTitle = shareTurn ? getSessionTitle(props.session) : ''
     const shareRelativeTimeTick = useMinuteTick(headerMetadata.lastActive && shareDialogOpen)
     const shareModelLabel = useSessionModelLabel({ session: props.session, api: props.api, codexModelOption: props.codexModelOption })
@@ -2223,6 +2227,7 @@ export function HappyThread(props: {
                     sourceSnapshots={shareTurn?.snapshots ?? []}
                     sourceContentWidth={shareTurn?.sourceContentWidth ?? null}
                     getGeneratedMediaBlob={getGeneratedMediaBlob}
+                    getMessageImageBlob={getMessageImageBlob}
                     onClose={() => setShareTurn(null)}
                 />
             </ThreadPrimitive.Root>
