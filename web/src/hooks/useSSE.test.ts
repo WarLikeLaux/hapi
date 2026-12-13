@@ -64,9 +64,11 @@ class FakeEventSource {
 }
 
 function renderUseSSE(options?: {
+    onConnect?: (info: { resumed: boolean }) => void
     onDisconnect?: (reason: string) => void
     scope?: SSEScope
     queryClient?: QueryClient
+    sessionId?: string
 }) {
     const queryClient = options?.queryClient ?? new QueryClient()
     const wrapper = ({ children }: { children: ReactNode }) =>
@@ -75,9 +77,10 @@ function renderUseSSE(options?: {
         enabled: true,
         token: 'test-token',
         baseUrl: 'http://hub.test',
-        subscription: { all: true },
+        subscription: options?.sessionId ? { sessionId: options.sessionId } : { all: true },
         scope: options?.scope,
         onEvent: () => {},
+        onConnect: options?.onConnect,
         onDisconnect: options?.onDisconnect
     }), { wrapper })
     return { ...hook, queryClient }
@@ -93,6 +96,44 @@ describe('useSSE connection liveness (mobile suspend/resume)', () => {
     afterEach(() => {
         vi.unstubAllGlobals()
         vi.useRealTimers()
+    })
+
+    it('reconciles namespace queries through the global stream only', () => {
+        const queryClient = new QueryClient()
+        const invalidateQueries = vi.spyOn(queryClient, 'invalidateQueries')
+        const onConnect = vi.fn()
+        const global = renderUseSSE({ scope: 'global', queryClient })
+        const session = renderUseSSE({ queryClient, sessionId: 'session-a', onConnect })
+        const gap = { type: 'connection-changed', data: { subscriptionId: 'new', resume: 'gap' } }
+        const groups = { type: 'groups-updated', namespace: 'default' }
+        const order = { type: 'machine-order-updated', namespace: 'default' }
+
+        act(() => {
+            FakeEventSource.instances[1]?.simulateMessage(gap)
+            FakeEventSource.instances[1]?.simulateMessage(groups)
+            FakeEventSource.instances[1]?.simulateMessage(order)
+        })
+        expect(onConnect).toHaveBeenCalledWith({ resumed: false })
+        expect(session.result.current.subscriptionId).toBe('new')
+        expect(invalidateQueries).not.toHaveBeenCalled()
+
+        act(() => { FakeEventSource.instances[0]?.simulateMessage(gap) })
+        expect(invalidateQueries.mock.calls).toEqual([
+            [{ queryKey: ['session-groups'] }],
+            [{ queryKey: queryKeys.machineOrder }],
+        ])
+        invalidateQueries.mockClear()
+
+        act(() => {
+            FakeEventSource.instances[0]?.simulateMessage(groups)
+            FakeEventSource.instances[0]?.simulateMessage(order)
+        })
+        expect(invalidateQueries.mock.calls).toEqual([
+            [{ queryKey: ['session-groups'] }],
+            [{ queryKey: queryKeys.machineOrder }],
+        ])
+        session.unmount()
+        global.unmount()
     })
 
     it('reloads groups after a failed request when the event stream resumes', async () => {
