@@ -375,6 +375,9 @@ export function useSSE(options: {
             sessionId: subscription.sessionId ?? undefined
         }, getVisibilityState(), resumeCursor)
         const eventSource = new EventSource(url)
+        // The global stream receives namespace changes and repairs those queries
+        // on reconnect. Session switches start a stream for the selected chat.
+        const handlesNamespaceQueries = subscription.all || !subscription.sessionId
         let disconnectNotified = false
         let reconnectRequested = false
         eventSourceRef.current = eventSource
@@ -743,14 +746,18 @@ export function useSSE(options: {
             lastActivityAtRef.current = Date.now()
 
             if (event.type === 'machine-order-updated') {
-                void queryClient.invalidateQueries({ queryKey: queryKeys.machineOrder })
+                if (handlesNamespaceQueries) {
+                    void queryClient.invalidateQueries({ queryKey: queryKeys.machineOrder })
+                }
                 return
             }
 
             if (event.type === 'groups-updated') {
-                void queryClient.invalidateQueries({ queryKey: ['session-groups'] })
-                if (queryClient.getQueryData<SessionsResponse>(queryKeys.sessions)?.historyDeferred) {
-                    queueSessionListInvalidation()
+                if (handlesNamespaceQueries) {
+                    void queryClient.invalidateQueries({ queryKey: ['session-groups'] })
+                    if (queryClient.getQueryData<SessionsResponse>(queryKeys.sessions)?.historyDeferred) {
+                        queueSessionListInvalidation()
+                    }
                 }
                 return
             }
@@ -776,11 +783,13 @@ export function useSSE(options: {
                     && (data as { resume?: unknown }).resume === 'ok'
                 // A REST request may have failed during the disconnect even when
                 // the event stream can resume without a full resync.
-                if (!resumed || queryClient.getQueryState(['session-groups'])?.status === 'error') {
-                    void queryClient.invalidateQueries({ queryKey: ['session-groups'] })
-                }
-                if (!resumed || queryClient.getQueryState(queryKeys.machineOrder)?.status === 'error') {
-                    void queryClient.invalidateQueries({ queryKey: queryKeys.machineOrder })
+                if (handlesNamespaceQueries) {
+                    if (!resumed || queryClient.getQueryState(['session-groups'])?.status === 'error') {
+                        void queryClient.invalidateQueries({ queryKey: ['session-groups'] })
+                    }
+                    if (!resumed || queryClient.getQueryState(queryKeys.machineOrder)?.status === 'error') {
+                        void queryClient.invalidateQueries({ queryKey: queryKeys.machineOrder })
+                    }
                 }
                 onConnectRef.current?.({ resumed: Boolean(resumed) })
             }
