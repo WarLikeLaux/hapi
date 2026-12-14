@@ -137,6 +137,8 @@ export default defineConfig({
             // would bypass the indicator.
             registerType: 'prompt',
             injectRegister: false,
+            // Same-origin auth gateways need the browser's session to serve the manifest.
+            useCredentials: true,
             includeAssets: ['favicon.ico', 'apple-touch-icon-180x180.png', 'mask-icon.svg', 'icon.png', 'notification-badge.png'],
             strategies: 'injectManifest',
             srcDir: 'src',
