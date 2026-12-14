@@ -18,6 +18,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { SessionGroup, UpdateSessionGroup } from '@hapi/protocol'
 import type { SessionSummary } from '@/types/api'
 import { getSessionTitle } from '@/lib/sessionTitle'
+import { formatSessionHeaderTimestamp } from '@/lib/sessionHeaderTimestamp'
 import { getSessionLastSeenAt, getSessionManualUnreadAt, useSessionLastSeenVersion } from '@/lib/sessionLastSeen'
 import { classifySessionAttention, getSessionAttentionLabelKey } from '@/lib/sessionAttention'
 import { useTranslation } from '@/lib/use-translation'
@@ -25,6 +26,11 @@ import { cn } from '@/lib/utils'
 
 const control = 'min-h-9 rounded-md px-2 text-sm hover:bg-[var(--app-subtle-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)] disabled:opacity-40'
 const field = 'min-h-10 min-w-0 rounded-md border border-[var(--app-border)] bg-[var(--app-bg)] px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)]'
+const groupManagementTabs = [
+    { id: 'group-manage-chats', label: 'groups.manageChats' },
+    { id: 'group-manage-add', label: 'groups.add' },
+    { id: 'group-manage-closed', label: 'groups.closedChats' },
+] as const
 
 export function GroupIcon({ pin = false, className }: { pin?: boolean; className?: string }) {
     return <svg className={cn('h-4 w-4 shrink-0', className)} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -198,8 +204,9 @@ export function SessionGroupWorkspace(props: {
     onSelect: (id: string) => void; onBack: () => void; onNew: () => void
     onUpdate: (group: SessionGroup, patch: UpdateSessionGroup) => Promise<boolean>; pending: boolean; error?: string
 }) {
-    const { t } = useTranslation()
+    const { t, locale } = useTranslation()
     const [manage, setManage] = useState(false)
+    const [managementTab, setManagementTab] = useState<(typeof groupManagementTabs)[number]['id']>('group-manage-chats')
     const managerRef = useRef<HTMLDivElement>(null)
     const manageButtonRef = useRef<HTMLButtonElement>(null)
     const [search, setSearch] = useState('')
@@ -216,10 +223,13 @@ export function SessionGroupWorkspace(props: {
     const selectedTab = useRef<HTMLButtonElement | null>(null)
     const tabList = useRef<HTMLDivElement | null>(null)
     useEffect(() => { setName(props.group.name) }, [props.group.id, props.group.name])
-    const members = props.group.members.flatMap(member => {
+    const closedChats = props.group.closedChats ?? []
+    const closedChatIds = new Set(closedChats.map(chat => chat.sessionId))
+    const groupMembers = props.group.members.flatMap(member => {
         const session = props.sessions.find(s => s.id === member.sessionId)
-        return session && (props.group.closed || session.metadata?.lifecycleState !== 'archived') ? [{ ...member, session }] : []
+        return session ? [{ ...member, session }] : []
     })
+    const members = groupMembers.filter(member => member.session.metadata?.lifecycleState !== 'archived' && !closedChatIds.has(member.sessionId))
     const tabMembers = getSessionGroupMembers(props.group, props.sessions)
     const tabOrder = tabMembers.map(member => member.sessionId).join('\0')
     useEffect(() => {
@@ -262,7 +272,8 @@ export function SessionGroupWorkspace(props: {
         <ChatStatus session={member.session} selected={props.selectedSessionId === member.sessionId} />
     </button>}
     </SessionItemActions>
-    const candidates = props.sessions.filter(s => s.metadata?.lifecycleState !== 'archived' && !members.some(m => m.sessionId === s.id) && getSessionTitle(s).toLocaleLowerCase().includes(search.toLocaleLowerCase()))
+    const candidates = props.sessions.filter(s => s.metadata?.lifecycleState !== 'archived' && !closedChatIds.has(s.id)
+        && !members.some(m => m.sessionId === s.id) && getSessionTitle(s).toLocaleLowerCase().includes(search.toLocaleLowerCase()))
     return <section aria-label={t('groups.workspace')} className="shrink-0 border-b border-[var(--app-border)] bg-[var(--app-bg)] pt-[env(safe-area-inset-top)]">
         <div className="flex min-h-11 items-center gap-2 px-2">
             <button type="button" onClick={props.onBack} className={cn(control, 'split:hidden')} aria-label={t('groups.back')}><svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m15 18-6-6 6-6" /></svg></button>
@@ -280,12 +291,12 @@ export function SessionGroupWorkspace(props: {
                     <svg className="h-5 w-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.5" /><circle cx="12" cy="12" r="1.5" /><circle cx="12" cy="19" r="1.5" /></svg>
                 </button>}
             </SessionGroupActions>
-            {members.length ? <div className="relative flex h-9 w-9 shrink-0 items-center justify-center">
+            {tabMembers.length ? <div className="relative flex h-9 w-9 shrink-0 items-center justify-center">
                 <GroupChatSwitcher members={tabMembers} selectedSessionId={props.selectedSessionId} onSelect={props.onSelect} />
             </div> : null}
         </div>
         {props.group.closed ? <div className="flex items-center gap-3 border-t border-[var(--app-border)] px-3 py-2">
-            <p className="min-w-0 flex-1 text-xs text-[var(--app-hint)]">{t(members.some(member => member.session.active || member.session.metadata?.lifecycleState !== 'archived') ? 'groups.closeIncompleteHint' : 'groups.closedHint')}</p>
+            <p className="min-w-0 flex-1 text-xs text-[var(--app-hint)]">{t(groupMembers.some(member => member.session.active || member.session.metadata?.lifecycleState !== 'archived') ? 'groups.closeIncompleteHint' : 'groups.closedHint')}</p>
             <SessionGroupActions group={props.group} sessions={props.sessions} api={props.api ?? null}
                 onOpen={props.onOpenGroup ?? (group => { if (group.members[0]) props.onSelect(group.members[0].sessionId) })}>
                 {(_handlers, _openMenu, openGroup, pending) => <button type="button" disabled={pending} onClick={openGroup} className={cn(control, 'shrink-0 text-[var(--app-link)]')}>{t('groups.reopen')}</button>}
@@ -299,7 +310,7 @@ export function SessionGroupWorkspace(props: {
                     className={cn(control, 'shrink-0 text-[var(--app-link)]')}>{t('groups.restore')}</button>}
             </SessionGroupActions>
         </div> : null}
-        {members.length ? <div ref={tabList} className="grid w-full grid-cols-3 sm:flex sm:min-w-0" role="tablist" aria-label={t('groups.tabs')} onKeyDown={event => {
+        {tabMembers.length ? <div ref={tabList} className="grid w-full grid-cols-3 sm:flex sm:min-w-0" role="tablist" aria-label={t('groups.tabs')} onKeyDown={event => {
             if (!(event.target instanceof HTMLElement) || event.target.getAttribute('role') !== 'tab') return
             const current = tabMembers.findIndex(m => m.sessionId === props.selectedSessionId)
             const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabMembers.length - 1 : event.key === 'ArrowRight' ? (current + 1) % tabMembers.length : event.key === 'ArrowLeft' ? (current < 0 ? tabMembers.length - 1 : (current + tabMembers.length - 1) % tabMembers.length) : -1
@@ -307,33 +318,97 @@ export function SessionGroupWorkspace(props: {
         }}>
             {tabMembers.some(m => m.pinned) ? <div className="contents sm:flex sm:max-w-[48%] sm:shrink-0 sm:overflow-x-auto sm:border-r sm:border-[var(--app-border)]" aria-label={t('groups.pinned')}>{tabMembers.filter(m => m.pinned).map(tab)}</div> : null}
             <div className="contents sm:flex sm:min-w-0 sm:flex-1 sm:overflow-x-auto">{tabMembers.filter(m => !m.pinned).map(tab)}</div>
-        </div> : <p className="px-4 pb-3 text-sm text-[var(--app-hint)]">{t('groups.empty')} <button type="button" onClick={() => setManage(true)} className="text-[var(--app-link)] underline">{t('groups.addChats')}</button></p>}
-        {manage ? <div ref={managerRef} id="group-manager" className="max-h-[50dvh] overflow-y-auto border-t border-[var(--app-border)] px-3 py-3" data-testid="group-manager">
-            <form className="mb-3 flex items-end gap-2" onSubmit={e => { e.preventDefault(); void props.onUpdate(props.group, { ...props.group, name: name.trim() }) }}>
-                <label className="flex min-w-0 flex-1 flex-col gap-1 text-xs text-[var(--app-hint)]">{t('groups.name')}<input className={field} value={name} maxLength={120} onChange={e => setName(e.target.value)} /></label>
-                <button disabled={props.pending || !name.trim() || name.trim() === props.group.name} className={cn(control, 'min-h-10 shrink-0 border border-[var(--app-border)] px-4 font-medium text-[var(--app-fg)] disabled:cursor-not-allowed')}>{t('groups.saveName')}</button>
-            </form>
-            <p className="mb-2 text-xs text-[var(--app-hint)]">{t('groups.orderHint')}</p>
-            {members.map((member, index) => <div key={member.sessionId} className="flex flex-wrap items-center gap-1 border-b border-[var(--app-border)] py-1" data-testid="group-member">
-                <button type="button" onClick={() => props.onSelect(member.sessionId)} className="min-w-0 flex-1 truncate px-1 text-left text-sm" title={getSessionTitle(member.session)}>{getSessionTitle(member.session)}<span className="ml-2 text-xs text-[var(--app-hint)]">{member.session.metadata?.flavor}</span></button>
-                <ChatStatus session={member.session} selected={props.selectedSessionId === member.sessionId} />
-                <button type="button" aria-label={t(member.pinned ? 'groups.unpin' : 'groups.pin')} title={t(member.pinned ? 'groups.unpin' : 'groups.pin')} aria-pressed={member.pinned} disabled={props.pending}
-                    className={cn(control, member.pinned && 'text-[var(--app-link)] bg-[var(--app-secondary-bg)]')} onClick={() => void update(props.group.members.map(m => m.sessionId === member.sessionId ? { ...m, pinned: !m.pinned } : m))}><GroupIcon pin /></button>
-                <button type="button" className={control} aria-label={t('groups.moveLeft')} disabled={props.pending || index === 0 || members[index - 1]?.pinned !== member.pinned} onClick={() => move(index, -1)}><svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m15 18-6-6 6-6" /></svg></button>
-                <button type="button" className={control} aria-label={t('groups.moveRight')} disabled={props.pending || index === members.length - 1 || members[index + 1]?.pinned !== member.pinned} onClick={() => move(index, 1)}><svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m9 18 6-6-6-6" /></svg></button>
-                <select aria-label={t('groups.moveChat', { name: getSessionTitle(member.session) })} value={props.group.id} disabled={props.pending} className={cn(field, 'w-28 px-1')} onChange={e => {
-                    const target = props.groups.find(g => g.id === e.target.value)
-                    if (target) void props.onUpdate(target, { ...target, members: [...target.members, { sessionId: member.sessionId, pinned: false }] })
-                    else void update(props.group.members.filter(m => m.sessionId !== member.sessionId))
-                }}><option value="">{t('groups.standalone')}</option>{props.groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select>
-            </div>)}
-            <label className="mt-4 flex flex-col gap-1 text-sm">{t('groups.addChats')}<input className={field} placeholder={t('groups.findChat')} value={search} onChange={e => setSearch(e.target.value)} /></label>
-            <div className="mt-2 max-h-40 overflow-y-auto">
-                {candidates.map(session => { const previous = props.groups.find(g => g.members.some(m => m.sessionId === session.id)); return <div key={session.id} className="flex items-center gap-2 py-1">
-                    <span className="min-w-0 flex-1 truncate text-sm">{getSessionTitle(session)}<span className="ml-2 text-xs text-[var(--app-hint)]">{previous?.name ?? session.metadata?.flavor}</span></span>
-                    <button type="button" disabled={props.pending} className={cn(control, 'text-[var(--app-link)]')} onClick={() => void update([...props.group.members, { sessionId: session.id, pinned: false }])}>{t(previous ? 'groups.moveHere' : 'groups.add')}</button>
-                </div> })}
+        </div> : closedChats.length === 0 ? <p className="px-4 pb-3 text-sm text-[var(--app-hint)]">
+            {t('groups.empty')}{' '}
+            <button type="button" onClick={() => { setManagementTab('group-manage-add'); setManage(true) }}
+                className="text-[var(--app-link)] underline">{t('groups.addChats')}</button>
+        </p> : null}
+        {manage ? <div ref={managerRef} id="group-manager" className="flex max-h-[50dvh] flex-col border-t border-[var(--app-border)]" data-testid="group-manager">
+            <div role="tablist" aria-label={t('groups.manage')}
+                className="flex shrink-0 gap-1 border-b border-[var(--app-border)] px-3 sm:gap-2"
+                onKeyDown={event => {
+                    const current = groupManagementTabs.findIndex(tab => tab.id === managementTab)
+                    const last = groupManagementTabs.length - 1
+                    const next = event.key === 'Home' ? 0 : event.key === 'End' ? last
+                        : event.key === 'ArrowRight' ? (current + 1) % groupManagementTabs.length
+                            : event.key === 'ArrowLeft' ? (current + last) % groupManagementTabs.length : -1
+                    if (next < 0) return
+                    event.preventDefault()
+                    const { id } = groupManagementTabs[next]
+                    setManagementTab(id)
+                    event.currentTarget.querySelector<HTMLButtonElement>(`#${id}`)?.focus()
+                }}>
+                {groupManagementTabs.map(({ id, label }) => {
+                    const selected = id === managementTab
+                    return <button key={id} id={id} type="button" role="tab" aria-selected={selected}
+                        aria-controls={`${id}-panel`} tabIndex={selected ? 0 : -1}
+                        onClick={() => setManagementTab(id)}
+                        className={cn('min-h-11 border-b-2 px-2 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--app-link)]',
+                            selected ? 'border-[var(--app-link)] text-[var(--app-link)]' : 'border-transparent text-[var(--app-hint)] hover:text-[var(--app-fg)]')}>
+                        {t(label)}
+                        {id === 'group-manage-closed' && closedChats.length > 0
+                            ? <span className="ml-1.5 text-xs text-[var(--app-hint)]">{closedChats.length}</span>
+                            : null}
+                    </button>
+                })}
+            </div>
+            <div id="group-manage-chats-panel" role="tabpanel" aria-labelledby="group-manage-chats"
+                hidden={managementTab !== 'group-manage-chats'} className="overflow-y-auto px-3 py-3">
+                <form className="mb-3 flex items-end gap-2" onSubmit={e => { e.preventDefault(); void props.onUpdate(props.group, { ...props.group, name: name.trim() }) }}>
+                    <label className="flex min-w-0 flex-1 flex-col gap-1 text-xs text-[var(--app-hint)]">{t('groups.name')}<input className={field} value={name} maxLength={120} onChange={e => setName(e.target.value)} /></label>
+                    <button disabled={props.pending || !name.trim() || name.trim() === props.group.name} className={cn(control, 'min-h-10 shrink-0 border border-[var(--app-border)] px-4 font-medium text-[var(--app-fg)] disabled:cursor-not-allowed')}>{t('groups.saveName')}</button>
+                </form>
+                <p className="mb-2 text-xs text-[var(--app-hint)]">{t('groups.orderHint')}</p>
+                {members.map((member, index) => <div key={member.sessionId} className="flex flex-wrap items-center gap-1 border-b border-[var(--app-border)] py-1" data-testid="group-member">
+                    <button type="button" onClick={() => props.onSelect(member.sessionId)} className="min-w-0 flex-1 break-words px-1 text-left text-sm leading-tight" title={getSessionTitle(member.session)}>
+                        {getSessionTitle(member.session)}<span className="block text-xs text-[var(--app-hint)] sm:ml-2 sm:inline">{member.session.metadata?.flavor}</span>
+                    </button>
+                    <ChatStatus session={member.session} selected={props.selectedSessionId === member.sessionId} />
+                    <button type="button" aria-label={t(member.pinned ? 'groups.unpin' : 'groups.pin')} title={t(member.pinned ? 'groups.unpin' : 'groups.pin')} aria-pressed={member.pinned} disabled={props.pending}
+                        className={cn(control, member.pinned && 'text-[var(--app-link)] bg-[var(--app-secondary-bg)]')} onClick={() => void update(props.group.members.map(m => m.sessionId === member.sessionId ? { ...m, pinned: !m.pinned } : m))}><GroupIcon pin /></button>
+                    <button type="button" className={control} aria-label={t('groups.moveLeft')} disabled={props.pending || index === 0 || members[index - 1]?.pinned !== member.pinned} onClick={() => move(index, -1)}><svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m15 18-6-6 6-6" /></svg></button>
+                    <button type="button" className={control} aria-label={t('groups.moveRight')} disabled={props.pending || index === members.length - 1 || members[index + 1]?.pinned !== member.pinned} onClick={() => move(index, 1)}><svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m9 18 6-6-6-6" /></svg></button>
+                    <select aria-label={t('groups.moveChat', { name: getSessionTitle(member.session) })} value={props.group.id} disabled={props.pending} className={cn(field, 'w-28 truncate pl-2 pr-5 sm:w-40')} onChange={e => {
+                        const target = props.groups.find(g => g.id === e.target.value)
+                        if (target) void props.onUpdate(target, { ...target, members: [...target.members, { sessionId: member.sessionId, pinned: false }] })
+                        else void update(props.group.members.filter(m => m.sessionId !== member.sessionId))
+                    }}><option value="">{t('groups.standalone')}</option>{props.groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select>
+                </div>)}
+            </div>
+            <div id="group-manage-add-panel" role="tabpanel" aria-labelledby="group-manage-add"
+                hidden={managementTab !== 'group-manage-add'} className="overflow-y-auto px-3 py-3">
+                <input className={cn(field, 'w-full')} aria-label={t('groups.findChat')} placeholder={t('groups.findChat')}
+                    value={search} onChange={event => setSearch(event.target.value)} />
+                <ul className="mt-2">
+                    {candidates.map(session => { const previous = props.groups.find(g => g.members.some(m => m.sessionId === session.id)); return <li key={session.id} className="flex items-center gap-2 py-1">
+                        <span className="min-w-0 flex-1 break-words text-sm leading-tight">
+                            {getSessionTitle(session)}<span className="block text-xs text-[var(--app-hint)] sm:ml-2 sm:inline">{previous?.name ?? session.metadata?.flavor}</span>
+                        </span>
+                        <button type="button" disabled={props.pending} className={cn(control, 'shrink-0 text-[var(--app-link)]')} onClick={() => void update([...props.group.members, { sessionId: session.id, pinned: false }])}>{t(previous ? 'groups.moveHere' : 'groups.add')}</button>
+                    </li> })}
+                </ul>
                 {!candidates.length ? <p className="py-2 text-sm text-[var(--app-hint)]">{t('groups.noChats')}</p> : null}
+            </div>
+            <div id="group-manage-closed-panel" role="tabpanel" aria-labelledby="group-manage-closed"
+                hidden={managementTab !== 'group-manage-closed'} tabIndex={closedChats.length === 0 ? 0 : undefined}
+                className="overflow-y-auto p-2">
+                {closedChats.length > 0 ? <ul>
+                    {closedChats.map(chat => <li key={chat.sessionId}>
+                        <button type="button" aria-current={props.selectedSessionId === chat.sessionId ? 'page' : undefined}
+                            onClick={() => {
+                                setManage(false)
+                                props.onSelect(chat.sessionId)
+                                manageButtonRef.current?.focus()
+                            }} title={chat.title}
+                            className={cn(control, 'flex min-h-11 w-full flex-col items-start gap-y-0.5 py-1.5 text-left sm:flex-row sm:items-baseline sm:justify-between sm:gap-x-4',
+                                props.selectedSessionId === chat.sessionId && 'bg-[var(--app-secondary-bg)] text-[var(--app-link)]')}>
+                            <span className="max-w-full truncate sm:min-w-0 sm:flex-1">{chat.title}</span>
+                            {chat.closedAt !== null ? <time className="shrink-0 text-xs text-[var(--app-hint)]" dateTime={new Date(chat.closedAt).toISOString()}>
+                                {formatSessionHeaderTimestamp(chat.closedAt, locale)}
+                            </time> : <span className="text-xs text-[var(--app-hint)]">{t('groups.closeTimeUnknown')}</span>}
+                        </button>
+                    </li>)}
+                </ul> : <p className="px-2 py-2 text-sm text-[var(--app-hint)]">{t('groups.noClosedChats')}</p>}
             </div>
         </div> : null}
         {props.error ? <p role="alert" className="px-3 py-2 text-sm text-red-600">{props.error}</p> : null}

@@ -920,6 +920,10 @@ export class SyncEngine {
             if (patchApplied) {
                 this.eventPublisher.emit(event)
                 const after = this.sessionCache.getCachedSession(event.sessionId)
+                if (beforeMetadata?.lifecycleState === 'archived' && after && after.metadata?.lifecycleState !== 'archived'
+                    && this.groups.forSession(after.namespace, after.id)) {
+                    this.publishGroupsChanged(after.namespace)
+                }
                 this.reconcileSteerDeliveryOwner(beforeMetadata, after)
                 this.observeWatchedState(event.sessionId, beforeWatched, after)
                 this.reconcilePendingClaudeRewind(after)
@@ -4720,6 +4724,11 @@ export class SyncEngine {
         await this.sessionCache.setSessionMuted(sessionId, muted)
     }
 
+    setSessionAgentCloseProtected(sessionId: string, protectedFromAgent: boolean): void {
+        if (this.archiveRequests.has(sessionId)) throw new Error('Session is closing concurrently. Try again when it finishes.')
+        this.sessionCache.setSessionAgentCloseProtected(sessionId, protectedFromAgent)
+    }
+
     async unlockSessionTitle(sessionId: string, expectedName: string, expectedLock: 'user' | 'agent'): Promise<void> {
         await this.sessionCache.unlockSessionTitle(sessionId, expectedName, expectedLock)
     }
@@ -5205,6 +5214,7 @@ export class SyncEngine {
         delete replacementMetadata.lifecycleStateSince
         delete replacementMetadata.archivedBy
         delete replacementMetadata.archiveReason
+        delete replacementMetadata.agentCloseProtected
         replacementMetadata.startedFromRunner = true
         replacementMetadata.startedBy = 'runner'
         this.getOrCreateSession(`opencode-clear-replacement:${operation.replacementSessionId}`, replacementMetadata, null, namespace,
@@ -5367,6 +5377,7 @@ export class SyncEngine {
         delete replacementMetadata.lifecycleStateSince
         delete replacementMetadata.archivedBy
         delete replacementMetadata.archiveReason
+        delete replacementMetadata.agentCloseProtected
         replacementMetadata.startedFromRunner = true
         replacementMetadata.startedBy = 'runner'
 

@@ -1834,6 +1834,7 @@ export function SessionList(props: {
     }, [allDirectoryGroups, hasTextQuery, useActivitySections, searchScoreIndex])
     const matchedChatGroups = useMemo(() => presentedChatGroups.filter(({ group, state }) => {
         const matches = group.name.toLocaleLowerCase().includes(normalizedQuery)
+            || group.closedChats?.some(chat => chat.title.toLocaleLowerCase().includes(normalizedQuery))
             || state.chats.some(session => sessionMatchesQuery(session, normalizedQuery, resolveMachineLabel(session.metadata?.machineId ?? null)))
         if (normalizedQuery && matches === excluding) return false
         return !timeRange || state.chats.some(session => sessionMatchesTimeRange(session, timeRange))

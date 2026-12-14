@@ -13,6 +13,11 @@ export const SessionGroupSchema = z.object({
     parked: z.boolean(),
     closed: z.boolean(),
     members: z.array(SessionGroupMemberSchema),
+    closedChats: z.array(z.object({
+        sessionId: z.string(),
+        title: z.string(),
+        closedAt: z.number().nullable(),
+    })).optional(),
 })
 export const CreateSessionGroupSchema = z.object({ name: z.string().trim().min(1).max(120) })
 export const UpdateSessionGroupSchema = CreateSessionGroupSchema.extend({

@@ -63,6 +63,17 @@ describe('SessionActionMenu - mute', () => {
     })
 })
 
+describe('SessionActionMenu - agent close protection', () => {
+    it.each([false, true])('shows and toggles the persisted protection (%s)', protectedFromAgent => {
+        const onSetAgentCloseProtected = vi.fn()
+        renderMenu({ agentCloseProtected: protectedFromAgent, onSetAgentCloseProtected, sessionActive: true })
+        const setting = screen.getByRole('menuitemcheckbox', { name: 'Block agent from closing', checked: protectedFromAgent })
+        expect(screen.getByRole('menuitem', { name: /Stop session/ })).toBeVisible()
+        fireEvent.click(setting)
+        expect(onSetAgentCloseProtected).toHaveBeenCalledWith(!protectedFromAgent)
+    })
+})
+
 describe('SessionActionMenu - Pin action', () => {
     it.each([false, true])('offers group pin independently of global pin (%s)', pinned => {
         const toggle = vi.fn()

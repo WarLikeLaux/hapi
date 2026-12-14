@@ -1358,14 +1358,19 @@ if (isReconnect) {
         void this.materialize()
     }
 
-    /** Arm self-archive without interrupting the tool call or final answer. */
-    async requestCloseAfterTurn(): Promise<void> {
-        if (this.selfCloseRequest) return
+    async checkAgentCloseAllowed(): Promise<Awaited<ReturnType<typeof connectPeerHub>>> {
         if (this.state !== 'active' || this.hubArchived) {
             throw new Error('Only an active HAPI session can close itself')
         }
-        const revision = this.selfCloseRevision
         const hub = await connectPeerHub({ accessToken: this.token })
+        await hub.get(`/sessions/${encodeURIComponent(this.sessionId)}/agent-close`)
+        return hub
+    }
+
+    /** Arm self-archive without interrupting the tool call or final answer. */
+    async requestCloseAfterTurn(): Promise<void> {
+        const revision = this.selfCloseRevision
+        const hub = await this.checkAgentCloseAllowed()
         if (revision !== this.selfCloseRevision) throw new Error('New user input canceled session close')
         if (this.state !== 'active' || this.hubArchived) {
             throw new Error('HAPI session is no longer active')
@@ -1397,7 +1402,7 @@ if (isReconnect) {
                 if (this.selfCloseRequest !== request || this.currentThinking || this.state !== 'active') return
                 if (!flushed) throw new Error('Final messages could not be confirmed by the hub')
                 this.selfCloseRequest = null
-                const result = await request.hub.post<{ ok?: boolean }>(`/sessions/${encodeURIComponent(this.sessionId)}/archive`, { markRead: true })
+                const result = await request.hub.post<{ ok?: boolean }>(`/sessions/${encodeURIComponent(this.sessionId)}/archive`, { markRead: true, source: 'agent' })
                 if (result.ok !== true) throw new Error('Hub did not confirm session archive')
             } catch (error) {
                 if (this.selfCloseRequest === request) this.selfCloseRequest = null

@@ -379,7 +379,7 @@ export function SessionHeader(props: {
         }
     }, [githubPrAwarenessEnabled, primaryPrRef, prChipDisplay, prClockTick, t])
 
-    const { archiveSession, parkSession, reopenSession, restartSession, renameSession, upsertExternalRef, removePrimaryExternalRef, suggestSessionTitle, updateSessionSummary, setMuted, setPinMode, deleteSession, isPending: isActionPending } = useSessionActions(
+    const { archiveSession, parkSession, reopenSession, restartSession, renameSession, upsertExternalRef, removePrimaryExternalRef, suggestSessionTitle, updateSessionSummary, setMuted, setAgentCloseProtected, setPinMode, deleteSession, isPending: isActionPending } = useSessionActions(
         api,
         session.id,
         session.metadata?.flavor ?? null
@@ -394,6 +394,13 @@ export function SessionHeader(props: {
             await setMuted(muted)
         } catch (error) {
             addToast({ title: t('session.action.muteFailed'), body: error instanceof Error ? error.message : t('dialog.error.default'), sessionId: session.id, url: `/sessions/${session.id}` })
+        }
+    }
+    const handleSetAgentCloseProtected = async (protectedFromAgent: boolean) => {
+        try {
+            await setAgentCloseProtected(protectedFromAgent)
+        } catch (error) {
+            addToast({ title: t('session.action.agentCloseProtectionFailed'), body: error instanceof Error ? error.message : t('dialog.error.default'), sessionId: session.id, url: `/sessions/${session.id}` })
         }
     }
 
@@ -779,6 +786,8 @@ export function SessionHeader(props: {
                 sessionLifecycleState={session.metadata?.lifecycleState}
                 sessionMuted={Boolean(session.metadata?.muted)}
                 onSetMuted={api ? (muted) => void handleSetMuted(muted) : undefined}
+                agentCloseProtected={Boolean(session.metadata?.agentCloseProtected)}
+                onSetAgentCloseProtected={api && !isActionPending ? value => void handleSetAgentCloseProtected(value) : undefined}
                 sessionPinned={Boolean(session.pinned)}
                 sessionGroupPinned={groupPin.pinned}
                 onToggleGroupPin={groupPin.toggle}

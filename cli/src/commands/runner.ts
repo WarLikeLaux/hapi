@@ -13,6 +13,7 @@ import { getLatestRunnerLog } from '@/ui/logger'
 import { spawnHappyCLI } from '@/utils/spawnHappyCLI'
 import { runDoctorCommand } from '@/ui/doctor'
 import { initializeToken } from '@/ui/tokenInit'
+import { connectPeerHub } from '@/modules/pingPeer/pingPeer'
 import type { CommandDefinition } from './types'
 
 /**
@@ -110,6 +111,21 @@ export const runnerCommand: CommandDefinition = {
             if (!sessionId) {
                 console.error('Session ID required')
                 process.exit(1)
+            }
+
+            if (process.env.HAPI_SESSION_ID) {
+                try {
+                    const hub = await connectPeerHub()
+                    const result = await hub.post<{ ok: boolean }>(
+                        `/sessions/${encodeURIComponent(sessionId)}/archive`, { source: 'agent' }
+                    )
+                    if (!result.ok) throw new Error('Hub did not confirm session archive')
+                    console.log('Session stopped')
+                } catch (error) {
+                    console.error(error instanceof Error ? error.message : String(error))
+                    process.exitCode = 1
+                }
+                return
             }
 
             try {

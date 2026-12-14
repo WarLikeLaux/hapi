@@ -15,9 +15,11 @@ function priority(session: SessionSummary): number {
 /** Pins, requests, completed turns, then other chats; manual order breaks ties. Never persist the derived order. */
 export function getSessionGroupMembers(group: SessionGroup, sessions: readonly SessionSummary[]) {
     const byId = new Map(sessions.map(session => [session.id, session]))
+    const closedIds = new Set(group.closedChats?.map(chat => chat.sessionId))
     return group.members.flatMap(member => {
         const session = byId.get(member.sessionId)
-        return session && (group.closed || session.metadata?.lifecycleState !== 'archived') ? [{ ...member, session }] : []
+        return session && session.metadata?.lifecycleState !== 'archived'
+            && !closedIds.has(member.sessionId) ? [{ ...member, session }] : []
     }).sort((a, b) => Number(b.pinned) - Number(a.pinned)
         || (a.pinned ? 0 : priority(a.session) - priority(b.session)))
 }

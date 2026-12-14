@@ -27,6 +27,7 @@ import {
     SetSessionPinnedRequestSchema,
     ResumeSessionRequestSchema,
     RewindConversationRequestSchema,
+    SESSION_AGENT_CLOSE_PROTECTED,
     SCRATCHLIST_MAX_ENTRIES,
     ScratchlistEntryCreateRequestSchema,
     ScratchlistEntryUpdateRequestSchema,
@@ -980,6 +981,16 @@ export function createSessionsRoutes(
         return c.json({ success: true as const })
     })
 
+    app.get('/sessions/:id/agent-close', c => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+        const access = requireSessionFromParam(c, engine)
+        if (access instanceof Response) return access
+        return access.session.metadata?.agentCloseProtected
+            ? c.json(SESSION_AGENT_CLOSE_PROTECTED, 403)
+            : c.json({ ok: true })
+    })
+
     app.post('/sessions/:id/archive', async (c) => {
         // tiann/hapi#916: relax the blanket `requireActive: true` guard so
         // the endpoint is idempotent for already-archived rows AND can clean
@@ -992,12 +1003,8 @@ export function createSessionsRoutes(
             return engine
         }
 
-        const sessionResult = requireSessionFromParam(c, engine)
-        if (sessionResult instanceof Response) {
-            return sessionResult
-        }
-
         const body = await c.req.text()
+        let userRequested = false
         if (body) {
             let payload: unknown
             try {
@@ -1005,8 +1012,18 @@ export function createSessionsRoutes(
             } catch {
                 return c.json({ error: 'Invalid archive request' }, 400)
             }
-            const parsed = z.object({ markRead: z.boolean().optional() }).safeParse(payload)
+            const parsed = z.object({
+                markRead: z.boolean().optional(),
+                source: z.enum(['agent', 'user']).optional(),
+            }).safeParse(payload)
             if (!parsed.success) return c.json({ error: 'Invalid archive request' }, 400)
+            // Legacy automation also sends unmarked archive requests.
+            userRequested = parsed.data.source === 'user' && parsed.data.markRead !== true
+        }
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) return sessionResult
+        if (!userRequested && sessionResult.session.metadata?.agentCloseProtected) {
+            return c.json(SESSION_AGENT_CLOSE_PROTECTED, 403)
         }
 
         const lifecycleState = sessionResult.session.metadata?.lifecycleState
@@ -1649,6 +1666,22 @@ export function createSessionsRoutes(
             return c.json({ ok: true })
         } catch (error) {
             const message = error instanceof Error ? error.message : 'Failed to update mute'
+            return c.json({ error: message }, message.includes('concurrently') ? 409 : 500)
+        }
+    })
+
+    app.put('/sessions/:id/agent-close-protection', async c => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+        const session = requireSessionFromParam(c, engine)
+        if (session instanceof Response) return session
+        const parsed = z.object({ protected: z.boolean() }).safeParse(await c.req.json().catch(() => null))
+        if (!parsed.success) return c.json({ error: 'Invalid body' }, 400)
+        try {
+            engine.setSessionAgentCloseProtected(session.sessionId, parsed.data.protected)
+            return c.json({ ok: true })
+        } catch (error) {
+            const message = error instanceof Error ? error.message : 'Failed to update agent close protection'
             return c.json({ error: message }, message.includes('concurrently') ? 409 : 500)
         }
     })

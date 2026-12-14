@@ -1,4 +1,4 @@
-import { detachSessionFromGroup } from './sessionGroupStore'
+import { updateGroupSessionArchive } from './sessionGroupStore'
 import type { Database } from 'bun:sqlite'
 import { prepareCached } from './statementCache'
 import { bumpSessionDeletionEpoch } from './sessionInvalidation'
@@ -637,6 +637,19 @@ export function updateSessionMetadata(
                 }
             }
 
+            const wasArchived = isArchivedSessionMetadata(prior)
+            const archived = isArchivedSessionMetadata(merged)
+            if (archived && isPlainObject(merged)) {
+                // Later titles, settings and CLI retries must keep the original close time.
+                if (wasArchived && isPlainObject(prior)) {
+                    if (prior.lifecycleStateSince === undefined) delete merged.lifecycleStateSince
+                    else merged.lifecycleStateSince = prior.lifecycleStateSince
+                } else if (typeof merged.lifecycleStateSince !== 'number'
+                    || (isPlainObject(prior) && prior.lifecycleStateSince === merged.lifecycleStateSince)) {
+                    merged.lifecycleStateSince = now
+                }
+            }
+
             const result = updateVersionedField({
                 db,
                 table: 'sessions',
@@ -661,8 +674,8 @@ export function updateSessionMetadata(
                 }
             })
 
-            if (result.result === 'success' && isArchivedSessionMetadata(merged)) {
-                detachSessionFromGroup(db, id, namespace)
+            if (result.result === 'success' && wasArchived !== archived) {
+                updateGroupSessionArchive(db, id, namespace, archived)
             }
 
             // Reopen flavors (--existing-session-id) never call adopt; they only

@@ -4,7 +4,8 @@ import { Database } from 'bun:sqlite'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { SessionGroup, SessionGroupLifecycleResult, SyncEvent } from '@hapi/protocol'
+import { SessionGroupSchema, type SessionGroup, type SessionGroupLifecycleResult, type SyncEvent } from '@hapi/protocol'
+import { SessionSchema } from '@hapi/protocol/schemas'
 import { Store } from '../../store'
 import { SyncEngine } from '../../sync/syncEngine'
 import type { RpcGateway } from '../../sync/rpcGateway'
@@ -78,6 +79,28 @@ describe('user-owned groups through hub API', () => {
             const response = await f.send(`/groups/${group.id}`, 'PUT', { ...group, parked: true })
             expect(response.status).toBe(409)
             expect(f.store.groups.get('team', group.id)).toEqual(group)
+        } finally { f.close(); rmSync(dir, { recursive: true, force: true }) }
+    })
+
+    it('migrates surviving archived membership without fabricating a closing time', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'hapi-group-history-'))
+        const path = join(dir, 'hub.db')
+        let f = fixture(path)
+        try {
+            const group = await f.create('Workspace')
+            f.store.groups.add('team', group.id, f.a.id)
+            const archivedId = f.a.id
+            f.store.groups.add('team', group.id, f.b.id)
+            f.close()
+            const legacy = new Database(path)
+            legacy.exec('ALTER TABLE session_group_members DROP COLUMN closed_individually; PRAGMA user_version = 54')
+            legacy.query("UPDATE sessions SET metadata = json_set(metadata, '$.lifecycleState', 'archived') WHERE id = ?").run(archivedId)
+            legacy.close()
+            f = fixture(path)
+            expect(f.store.groups.get('team', group.id)).toMatchObject({
+                members: [{ sessionId: f.b.id, pinned: false }],
+                closedChats: [{ sessionId: archivedId, title: 'Coordinator', closedAt: null }],
+            })
         } finally { f.close(); rmSync(dir, { recursive: true, force: true }) }
     })
 
@@ -318,7 +341,7 @@ describe('user-owned groups through hub API', () => {
         } finally { f.close() }
     })
 
-    it('removes closed chats durably without deleting history or reattaching them on reopen', async () => {
+    it('keeps individual archives in group history across group edits and lifecycle actions', async () => {
         const f = fixture()
         try {
             const group = await f.create('HAPI')
@@ -330,19 +353,74 @@ describe('user-owned groups through hub API', () => {
             rpc.killSession = async () => ({})
             await f.engine.archiveSession(f.a.id)
             expect(f.store.groups.get('team', group.id)?.members.map(m => m.sessionId)).toEqual([f.b.id])
-            expect(f.store.groups.forSession('team', f.a.id)).toBeNull()
+            const afterClose = f.store.groups.get('team', group.id)!
+            const closedAt = f.engine.getSession(f.a.id)?.metadata?.lifecycleStateSince ?? 0
+            expect(closedAt).toBeGreaterThan(0)
+            expect(SessionGroupSchema.parse(afterClose).closedChats).toEqual([
+                { sessionId: f.a.id, title: 'Coordinator', closedAt },
+            ])
+            expect(f.store.groups.forSession('team', f.a.id)?.id).toBe(group.id)
             expect(f.store.messages.getMessages(f.a.id)).toHaveLength(1)
             expect((await f.send(`/groups/${group.id}`, 'PUT', beforeClose)).status).toBe(409)
             expect((await f.send(`/groups/${group.id}/members`, 'POST', { sessionId: f.a.id })).status).toBe(400)
             // Native self-close uses the same metadata owner as hub archive.
             const worker = f.store.sessions.getSession(f.b.id)!
-            expect(f.store.sessions.updateSessionMetadata(f.b.id, { ...worker.metadata as object, lifecycleState: 'archived' }, worker.metadataVersion, 'team').result).toBe('success')
+            expect(f.store.sessions.updateSessionMetadata(f.b.id, { ...worker.metadata as object, lifecycleState: 'archived', lifecycleStateSince: closedAt + 1 }, worker.metadataVersion, 'team').result).toBe('success')
             expect(f.store.groups.get('team', group.id)?.members).toEqual([])
+            const closed = f.store.groups.get('team', group.id)!
+            expect(closed.closedChats?.map(chat => chat.sessionId)).toEqual([f.b.id, f.a.id])
+            const renamed = f.store.groups.update('team', group.id, { ...closed, name: 'Renamed' })
+            expect(renamed.closedChats).toEqual(closed.closedChats)
+            const stopped = await (await f.send(`/groups/${group.id}/close`, 'POST', { version: renamed.version })).json() as SessionGroupLifecycleResult
+            const reopened = await (await f.send(`/groups/${group.id}/reopen`, 'POST', { version: stopped.group.version })).json() as SessionGroupLifecycleResult
+            expect(reopened).toMatchObject({ group: { closed: false, members: [], closedChats: closed.closedChats }, failures: [] })
+            await f.engine.renameSession(f.a.id, 'Renamed archived chat')
+            expect(f.store.groups.get('team', group.id)?.closedChats?.[1]).toEqual({
+                sessionId: f.a.id, title: 'Renamed archived chat', closedAt,
+            })
             const archived = f.store.sessions.getSession(f.a.id)!
             expect(f.store.sessions.updateSessionMetadata(f.a.id, { ...archived.metadata as object, lifecycleState: 'running' }, archived.metadataVersion, 'team', { allowUnarchive: true }).result).toBe('success')
-            expect(f.store.groups.forSession('team', f.a.id)).toBeNull()
+            expect(f.store.groups.forSession('team', f.a.id)?.members).toEqual([{ sessionId: f.a.id, pinned: false }])
             expect(f.events.some(e => e.type === 'groups-updated' && e.namespace === 'team')).toBe(true)
         } finally { f.close() }
+    })
+
+    it('persists user protection and rejects agent archive before any stop, read or group change', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'hapi-close-protection-'))
+        const path = join(dir, 'hub.db')
+        let f = fixture(path)
+        try {
+            const group = await f.create('Protected workspace')
+            f.store.groups.add('team', group.id, f.a.id)
+            const session = `/sessions/${f.a.id}`
+            expect((await f.send(`${session}/agent-close`)).status).toBe(200)
+            expect((await f.send(`${session}/agent-close-protection`, 'PUT', { protected: true }, 'other')).status).toBe(403)
+            expect((await f.send(`${session}/agent-close-protection`, 'PUT', { protected: true })).status).toBe(200)
+            f.close()
+            f = fixture(path)
+            Object.assign(f.engine.getSession(f.a.id)!, { active: true })
+            const detail = await (await f.send(session)).json() as { session: unknown }
+            expect(SessionSchema.parse(detail.session).metadata?.agentCloseProtected).toBe(true)
+            const before = f.store.sessions.getSession(f.a.id)
+            const beforeGroup = f.store.groups.get('team', group.id)
+            let kills = 0
+            const rpc = (f.engine as unknown as { rpcGateway: { killSession: () => Promise<object> } }).rpcGateway
+            rpc.killSession = async () => { kills++; return {} }
+            for (const body of [undefined, {}, { markRead: true }, { source: 'agent' }]) {
+                const denied = body ? await f.send(`${session}/archive`, 'POST', body) : await f.send(`${session}/agent-close`)
+                expect(denied.status).toBe(403)
+                expect(await denied.json()).toMatchObject({ code: 'session_agent_close_protected' })
+            }
+            expect(kills).toBe(0)
+            expect(f.store.sessions.getSession(f.a.id)).toEqual(before)
+            expect(f.store.groups.get('team', group.id)).toEqual(beforeGroup)
+            expect(f.engine.getSession(f.a.id)?.active).toBe(true)
+            expect((await f.send(`${session}/archive`, 'POST', { source: 'user' })).status).toBe(200)
+            expect(kills).toBe(1)
+            expect(f.store.groups.get('team', group.id)?.closedChats?.[0]?.sessionId).toBe(f.a.id)
+            expect((await f.send(`${session}/agent-close-protection`, 'PUT', { protected: false })).status).toBe(200)
+            expect((await f.send(`${session}/agent-close`)).status).toBe(200)
+        } finally { f.close(); rmSync(dir, { recursive: true, force: true }) }
     })
 
     it('rejects foreign groups and chats without partial membership changes', async () => {

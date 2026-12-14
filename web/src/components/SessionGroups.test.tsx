@@ -86,6 +86,58 @@ describe('group tab attention', () => {
 describe('group chat switcher', () => {
     afterEach(() => vi.restoreAllMocks())
 
+    it('opens archived history from the Manage tabs without an active tab or a session summary', () => {
+        const closedAt = Date.UTC(2026, 11, 14, 14, 35)
+        const closedChats = [{ sessionId: 'archived', title: 'Archived review', closedAt }]
+        const onSelect = vi.fn()
+        const workspaceGroup = { ...group, closedChats }
+        const ui = (currentGroup: SessionGroup) => <I18nProvider>
+            <SessionGroupWorkspace group={currentGroup} groups={[currentGroup]} sessions={chats(false)}
+                selectedSessionId="first" onSelect={onSelect} onBack={vi.fn()} onNew={vi.fn()} onUpdate={vi.fn()} pending={false} />
+        </I18nProvider>
+        const view = render(ui(workspaceGroup))
+        const groupTabs = screen.getByRole('tablist', { name: 'Group chats' })
+        expect(within(groupTabs).getAllByRole('tab').map(tab => tab.textContent)).toEqual(['first', 'worker'])
+        expect(screen.queryByRole('tab', { name: /Closed chats/ })).toBeNull()
+        const manage = screen.getByRole('button', { name: 'Manage' })
+        fireEvent.click(manage)
+        const manageTabs = screen.getByRole('tablist', { name: 'Manage' })
+        const chatsTab = within(manageTabs).getByRole('tab', { name: 'Chats', selected: true })
+        fireEvent.keyDown(chatsTab, { key: 'ArrowRight' })
+        const addTab = within(manageTabs).getByRole('tab', { name: 'Add', selected: true })
+        expect(addTab).toHaveFocus()
+        fireEvent.keyDown(addTab, { key: 'ArrowRight' })
+        const closedTab = within(manageTabs).getByRole('tab', { name: /Closed chats/, selected: true })
+        expect(closedTab).toHaveFocus()
+        const section = screen.getByRole('tabpanel', { name: /Closed chats/ })
+        const archivedChat = within(section).getByRole('button', { name: /Archived review/ })
+        expect(archivedChat.querySelector('time')).toHaveAttribute('datetime', new Date(closedAt).toISOString())
+        fireEvent.click(archivedChat)
+        expect(onSelect).toHaveBeenCalledWith('archived')
+        expect(manage).toHaveAttribute('aria-expanded', 'false')
+        expect(manage).toHaveFocus()
+        view.rerender(ui(group))
+        fireEvent.click(manage)
+        expect(screen.getByRole('tab', { name: 'Closed chats', selected: true })).toBeVisible()
+        expect(screen.getByText('No closed chats yet.')).toBeVisible()
+    })
+
+    it('opens the Add tab from an empty group and filters its existing chats', () => {
+        const emptyGroup = { ...group, members: [] }
+        const onUpdate = vi.fn().mockResolvedValue(true)
+        render(<I18nProvider><SessionGroupWorkspace group={emptyGroup} groups={[emptyGroup]} sessions={chats(false)}
+            selectedSessionId={null} onSelect={vi.fn()} onBack={vi.fn()} onNew={vi.fn()} onUpdate={onUpdate} pending={false} /></I18nProvider>)
+        fireEvent.click(screen.getByRole('button', { name: 'Add existing chats' }))
+        const panel = screen.getByRole('tabpanel', { name: 'Add' })
+        expect(screen.getByRole('tab', { name: 'Add', selected: true })).toBeVisible()
+        expect(screen.queryByRole('textbox', { name: 'Group name' })).toBeNull()
+        fireEvent.change(within(panel).getByRole('textbox', { name: 'Find a chat by title' }), { target: { value: 'worker' } })
+        const result = within(panel).getByRole('listitem')
+        expect(result).toHaveTextContent('worker')
+        fireEvent.click(within(result).getByRole('button', { name: 'Add' }))
+        expect(onUpdate).toHaveBeenCalledWith(emptyGroup, expect.objectContaining({ members: [{ sessionId: 'worker', pinned: false }] }))
+    })
+
     it('opens management directly and dismisses it outside without saving a draft', () => {
         const onUpdate = vi.fn()
         render(<I18nProvider><SessionGroupWorkspace group={group} groups={[group]} sessions={chats(false)} selectedSessionId="first"

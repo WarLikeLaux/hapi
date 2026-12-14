@@ -1442,8 +1442,15 @@ describe('IncomingMessageFilter (HAPI Bot R3 finding #1)', () => {
 
 
 describe('ApiSessionClient self close', () => {
-    async function fixture() {
+    async function fixture(agentCloseProtected = false) {
         socketHarness.sockets.length = 0
+        axiosHarness.get.mockReset()
+        axiosHarness.get.mockImplementation(async (url: string) => {
+            if (url.endsWith('/agent-close') && agentCloseProtected) {
+                return { status: 403, data: { error: 'The user has disabled agent closing for this session.' } }
+            }
+            return { status: 200, data: { ok: true, messages: [] } }
+        })
         axiosHarness.post.mockReset()
         axiosHarness.post.mockImplementation(async (url: string) => ({
             status: 200,
@@ -1452,7 +1459,7 @@ describe('ApiSessionClient self close', () => {
         const client = new ApiSessionClient('session-token:namespace', createSession({ namespace: 'default' }))
         const socket = socketHarness.sockets[0]!
         client.keepAlive(true, 'remote')
-        await client.requestCloseAfterTurn()
+        if (!agentCloseProtected) await client.requestCloseAfterTurn()
         return { client, socket, archiveCalls: () => axiosHarness.post.mock.calls.filter(([url]) => url.endsWith('/archive')) }
     }
 
@@ -1477,7 +1484,7 @@ describe('ApiSessionClient self close', () => {
             flushed.resolve({})
             await vi.advanceTimersByTimeAsync(0)
             expect(archiveCalls()).toEqual([[
-                expect.stringContaining(`/api/sessions/${client.sessionId}/archive`), { markRead: true },
+                expect.stringContaining(`/api/sessions/${client.sessionId}/archive`), { markRead: true, source: 'agent' },
                 expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer session-jwt' }) })
             ]])
             expect(axiosHarness.post).toHaveBeenCalledWith(expect.stringContaining('/api/auth'),
@@ -1485,6 +1492,20 @@ describe('ApiSessionClient self close', () => {
             client.keepAlive(false, 'remote')
             await vi.advanceTimersByTimeAsync(5_000)
             expect(archiveCalls()).toHaveLength(1)
+        } finally {
+            client.close()
+            vi.useRealTimers()
+        }
+    })
+
+    it('reports the user restriction before arming any close', async () => {
+        vi.useFakeTimers()
+        const { client, archiveCalls } = await fixture(true)
+        try {
+            await expect(client.requestCloseAfterTurn()).rejects.toThrow('The user has disabled agent closing')
+            client.keepAlive(false, 'remote')
+            await vi.advanceTimersByTimeAsync(5_000)
+            expect(archiveCalls()).toHaveLength(0)
         } finally {
             client.close()
             vi.useRealTimers()
