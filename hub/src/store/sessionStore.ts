@@ -20,6 +20,7 @@ import {
     setSessionPinMode,
     type SessionPinMode,
     type SessionMetadataUpdateOptions,
+    type SessionStopMode,
     setSessionTeamState,
     setSessionTodos,
     replaceSessionTodos,
@@ -32,7 +33,7 @@ import {
 
 export class SessionStore {
     private readonly db: Database
-    private readonly stopArchiveModes = new Map<string, { upgradeParkReason?: string }>()
+    private readonly stopModes = new Map<string, SessionStopMode>()
 
     constructor(db: Database) {
         this.db = db
@@ -70,12 +71,12 @@ export class SessionStore {
         )
     }
 
-    async whileStoppingSession<T>(id: string, stop: () => Promise<T>, upgradeParkReason?: string): Promise<T> {
-        this.stopArchiveModes.set(id, { upgradeParkReason })
+    async whileStoppingSession<T>(id: string, mode: SessionStopMode, stop: () => Promise<T>): Promise<T> {
+        this.stopModes.set(id, mode)
         try {
             return await stop()
         } finally {
-            this.stopArchiveModes.delete(id)
+            this.stopModes.delete(id)
         }
     }
 
@@ -86,7 +87,7 @@ export class SessionStore {
         namespace: string,
         options?: SessionMetadataUpdateOptions
     ): VersionedUpdateResult<unknown | null> {
-        return updateSessionMetadata(this.db, id, metadata, expectedVersion, namespace, options, this.stopArchiveModes.get(id))
+        return updateSessionMetadata(this.db, id, metadata, expectedVersion, namespace, options, this.stopModes.get(id))
     }
 
     updateSessionAgentState(

@@ -11,7 +11,13 @@ import { createSessionsRoutes } from '../web/routes/sessions'
 import { SyncEngine } from './syncEngine'
 
 describe('upgrading session processes', () => {
-    it.each([true, false])('keeps the group when an idle chat upgrades (old CLI flushes archive metadata: %s)', async flushArchive => {
+    it.each([
+        [true, 'success'],
+        [false, 'success'],
+        [true, 'spawn failed'],
+        [false, 'spawn failed'],
+        [true, 'cleanup unconfirmed'],
+    ] as const)('keeps the group and restart intent during a CLI upgrade (archive flush: %s, result: %s)', async (flushArchive, outcome) => {
         const store = new Store(':memory:')
         const registry = new RpcRegistry()
         const rpcCalls: Array<{ method: string; params: unknown }> = []
@@ -22,7 +28,7 @@ describe('upgrading session processes', () => {
         const sockets = new Map<string, unknown>()
         const engine = new SyncEngine(
             store, { of: () => ({ sockets, to: () => ({ emit() {} }) }) } as never, registry, { broadcast() {} } as never,
-            { autoRestoreSessions: true, autoRestoreDelayMs: 0 }
+            { autoRestoreSessions: true, autoRestoreDelayMs: 60_000 }
         )
         const addSession = (tag: string, pid: number, thinking: boolean) => {
             const session = engine.getOrCreateSession(tag, {
@@ -35,6 +41,7 @@ describe('upgrading session processes', () => {
                 codexSessionId: `${tag}-thread`,
                 startedBy: 'runner',
                 lifecycleState: 'running',
+                restoreOnRestart: true,
             }, { startingMode: 'remote' }, namespace, 'gpt-6.2-sol', undefined, 'medium')
             engine.handleSessionAlive({ sid: session.id, time: Date.now(), thinking, serviceTier: 'fast' })
             return session
@@ -67,8 +74,8 @@ describe('upgrading session processes', () => {
             }
 
             let workspaceBeforeSpawn: Awaited<ReturnType<typeof readWorkspace>> | undefined
-            let resolveResume!: () => void
-            const resumed = new Promise<void>(resolve => { resolveResume = resolve })
+            let resolveUpgradeAttempt!: () => void
+            const upgradeAttempted = new Promise<void>(resolve => { resolveUpgradeAttempt = resolve })
             const handlers = new Map<string, (data: unknown, ack: (result: unknown) => void) => void>()
             const updateCliMetadata = (lifecycleState: 'archived' | 'running') => {
                 const row = store.sessions.getSession(stale.id)!
@@ -104,13 +111,22 @@ describe('upgrading session processes', () => {
                         if (flushArchive) updateCliMetadata('archived')
                         return { success: true }
                     }
-                    if (request.method.endsWith(':' + RPC_METHODS.StopSession)) return { success: true, status: 'stopped' }
+                    if (request.method.endsWith(':' + RPC_METHODS.StopSession)) {
+                        if (outcome === 'cleanup unconfirmed') {
+                            resolveUpgradeAttempt()
+                            return { success: true, status: 'still_alive' }
+                        }
+                        return { success: true, status: 'stopped' }
+                    }
                     if (request.method.endsWith(':' + RPC_METHODS.SpawnHappySession)) {
                         workspaceBeforeSpawn = await readWorkspace()
+                        resolveUpgradeAttempt()
+                        if (outcome === 'spawn failed') {
+                            return { type: 'error', errorMessage: 'Previous session process did not finish before restart', childStarted: false }
+                        }
                         updateCliMetadata('running')
                         engine.handleSessionAlive({ sid: params.existingSessionId, time: Date.now(), thinking: false })
                         engine.handleSessionReady({ sid: params.existingSessionId, time: Date.now() })
-                        resolveResume()
                         return { type: 'success', sessionId: params.existingSessionId }
                     }
                     throw new Error(`Unexpected RPC: ${request.method}`)
@@ -138,10 +154,23 @@ describe('upgrading session processes', () => {
 
             engine.handleSessionIdle(stale.id, Date.now())
             engine.handleMachineAlive({ machineId, time: Date.now() })
-            await Promise.race([resumed, Bun.sleep(1_000).then(() => { throw new Error('Expected session to resume') })])
+            await Promise.race([upgradeAttempted, Bun.sleep(1_000).then(() => { throw new Error('Expected a CLI upgrade attempt') })])
+            await Bun.sleep(0)
             expect(rpcCalls.filter(call => call.method.endsWith(':' + RPC_METHODS.KillSession))).toEqual([
                 { method: `${stale.id}:${RPC_METHODS.KillSession}`, params: { requireAcknowledgement: true } },
             ])
+            expect(engine.getSession(current.id)?.active).toBe(true)
+            expect((await readWorkspace()).group).toEqual(group)
+            expect(store.sessions.getSession(stale.id)?.metadata).toMatchObject({
+                lifecycleState: 'running',
+                restoreOnRestart: true,
+            })
+            if (outcome === 'cleanup unconfirmed') {
+                expect(engine.getSession(stale.id)?.active).toBe(true)
+                expect(rpcCalls.some(call => call.method.endsWith(':' + RPC_METHODS.SpawnHappySession))).toBe(false)
+                return
+            }
+
             expect(rpcCalls.at(-1)).toMatchObject({
                 method: `${machineId}:${RPC_METHODS.SpawnHappySession}`,
                 params: {
@@ -153,15 +182,13 @@ describe('upgrading session processes', () => {
                     freshGeneration: true,
                 },
             })
-            await Bun.sleep(0)
-            expect(engine.getSession(stale.id)?.active).toBe(true)
-            expect(engine.getSession(current.id)?.active).toBe(true)
+            expect(engine.getSession(stale.id)?.active).toBe(outcome === 'success')
             expect(workspaceBeforeSpawn?.group).toEqual(group)
             const sessionBeforeSpawn = workspaceBeforeSpawn?.sessions.find(session => session.id === stale.id)
             expect(sessionBeforeSpawn?.active).toBe(false)
-            expect(sessionBeforeSpawn?.metadata?.lifecycleState).not.toBe('archived')
-            expect((await readWorkspace()).group).toEqual(group)
+            expect(sessionBeforeSpawn?.metadata?.lifecycleState).toBe('running')
 
+            if (outcome === 'spawn failed') return
             const archived = await app.request(`/sessions/${stale.id}/archive`, { method: 'POST' })
             expect(archived.status).toBe(200)
             expect(engine.getSession(stale.id)?.metadata?.lifecycleState).toBe('archived')

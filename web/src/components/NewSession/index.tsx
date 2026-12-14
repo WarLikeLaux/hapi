@@ -6,7 +6,7 @@ import type { LocalSessionImportApi, LocalSessionListItem } from '@/lib/localSes
 import { apiErrorMessage } from '@/api/client'
 import { useProjectPreferences } from '@/hooks/useProjectPreferences'
 import { ProjectManager } from './ProjectManager'
-import { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { ApiClient } from '@/api/client'
 import type { CodexDuplicateSessionGroup, CodexLocalSessionSummary, Machine, OpencodeLocalSessionSummary, PiLocalSessionSummary, Session } from '@/types/api'
 import { MUSE_SPARK_MODEL_ID, getClaudeModelChoices, getClaudeEffortLevelsForModel, resolveClaudeEffortForModel, getDefaultOpencodeReasoningEffort, isKnownFlavor, isRemovedAgyModel, resolveHapiYoloPermissionMode, type CodexCollaborationMode, type GrokPermissionMode, type PermissionMode, type CopilotAgentMode } from '@hapi/protocol'
@@ -74,8 +74,8 @@ import { OpencodeImportActions } from './OpencodeImportActions'
 import { OpencodeSessionImportDialog } from '@/components/OpencodeSessionImportDialog'
 import { PiImportActions } from './PiImportActions'
 import { clearBatchImportedCodexSelection, resolveCodexImportRedirectSessionId } from './codexImportMerge'
-import { DirectorySection, DirectoryStatus, MachineProjectShortcuts } from './DirectorySection'
-import { getPathDisplayName } from '@/utils/path'
+import { DirectorySection, MachineProjectShortcuts } from './DirectorySection'
+import { findContainingDirectoryRoot, normalizeDirectoryPath } from '@/utils/path'
 import { CopilotAgentModeSelector } from './CopilotAgentModeSelector'
 import { FastModeSelector } from './FastModeSelector'
 import { MuteControl } from './MuteControl'
@@ -153,6 +153,7 @@ export function NewSession(props: {
     onChooseFolder?: (args: { machineId: string | null; directory: string }) => void
     initialDirectory?: string
     initialMachineId?: string
+    returnedFromFolderBrowser?: boolean
     continueFromSession?: Session
 }) {
     const { haptic, isTouch } = usePlatform()
@@ -162,8 +163,6 @@ export function NewSession(props: {
     const { sessions, isLoading: sessionsLoading, refetch: refetchSessions } = useSessions(props.api)
     const projectPreferences = useProjectPreferences(props.api)
     const [projectManagerOpen, setProjectManagerOpen] = useState(false)
-    const [directoryOptionsOpen, setDirectoryOptionsOpen] = useState(false)
-    const directoryOptionsId = useId()
     const defaultApplied = useRef(false)
     const modelPreferences = useModelPreferences(props.api)
     const [modelManagerOpen, setModelManagerOpen] = useState(false)
@@ -360,7 +359,8 @@ export function NewSession(props: {
             return
         }
         const targetMachineId = props.initialMachineId ?? machineId
-        if (!newSessionDraftMatchesMachine(draft, targetMachineId)) {
+        const sameMachine = newSessionDraftMatchesMachine(draft, targetMachineId)
+        if (!sameMachine && !props.returnedFromFolderBrowser) {
             clearNewSessionFormDraft()
             return
         }
@@ -369,11 +369,14 @@ export function NewSession(props: {
             groupRequestRef.current = draft.groupCreation
         }
         restoredFromBrowseRef.current = true
-        initialChoicePending.current = false
-        preserveRestoredDraftRef.current = true
         setMuted(draft.muted ?? false)
         setInitialPrompt(draft.initialPrompt ?? '')
         setInitialImages(draft.initialImages ?? [])
+        clearNewSessionFormDraft()
+        if (!sameMachine) return
+
+        initialChoicePending.current = false
+        preserveRestoredDraftRef.current = true
         setAgent(draft.agent)
         setAgentFilter(draft.agentFilter ?? 'all')
         setModel(draft.agent === 'codex' ? codexCreateModelOrDefault(draft.model) : draft.model)
@@ -397,12 +400,12 @@ export function NewSession(props: {
         // must not resurrect a worktree launch behind the hidden control.
         setSessionType('simple')
         setWorktreeName('')
-        clearNewSessionFormDraft()
     }, [
         continueFrom,
         props.initialDirectory,
         props.initialMachineId,
-        machineId
+        machineId,
+        props.returnedFromFolderBrowser
     ])
 
     useEffect(() => {
@@ -1927,7 +1930,6 @@ export function NewSession(props: {
     const handleMachineProjectClick = (projectMachineId: string, path: string) => {
         clearSuggestions()
         setSuppressSuggestions(true)
-        setDirectoryOptionsOpen(false)
         if (projectMachineId === machineId) {
             handlePathClick(path)
         } else {
@@ -1948,8 +1950,26 @@ export function NewSession(props: {
     const handleDirectoryChange = useCallback((value: string) => {
         defaultApplied.current = true
         setSuppressSuggestions(false)
+        if (!projectManagerOpen) {
+            const matches = props.machines.map(machine => {
+                const projects = projectGroups.find(group => group.id === machine.id)
+                const root = findContainingDirectoryRoot(value.trim(), [
+                    ...(machine.metadata?.workspaceRoots ?? []),
+                    machine.metadata?.homeDir ?? '',
+                    ...(projects?.workPaths ?? []),
+                    ...(projects?.recentPaths ?? []),
+                ])
+                return { id: machine.id, depth: root ? normalizeDirectoryPath(root).length : 0 }
+            })
+            const best = Math.max(0, ...matches.map(match => match.depth))
+            const bestMatches = matches.filter(match => match.depth === best)
+            if (best > 0 && bestMatches.length === 1 && bestMatches[0].id !== machineId) {
+                handleMachineChange(bestMatches[0].id, value)
+                return
+            }
+        }
         setDirectory(value)
-    }, [])
+    }, [handleMachineChange, machineId, projectGroups, projectManagerOpen, props.machines])
 
     const handleDirectoryFocus = useCallback(() => {
         setSuppressSuggestions(false)
@@ -2356,34 +2376,32 @@ export function NewSession(props: {
                     {t('newSession.continue.description', { title: getSessionTitle(continueFrom) })}
                 </div>
             ) : null}
-            {!props.editor && !modelManagerOpen && hasProjectShortcuts ? <div className="flex flex-col gap-3 px-3 py-3">
-                <MachineProjectShortcuts groups={onlineProjectGroups} machineId={machineId} directory={trimmedDirectory}
-                    isDisabled={isFormDisabled} onSelect={handleMachineProjectClick} />
-                <button type="button" aria-expanded={directoryOptionsOpen} aria-controls={directoryOptionsOpen ? directoryOptionsId : undefined}
-                    aria-label={t('newSession.projects.otherFolder')} aria-describedby={selectedProjects ? `${directoryOptionsId}-current` : undefined}
-                    onClick={() => setDirectoryOptionsOpen(open => !open)}
-                    className="flex min-w-0 items-center gap-2 self-start rounded-md border border-[var(--app-border)] px-2 py-1.5 text-xs text-[var(--app-fg)] hover:bg-[var(--app-subtle-bg)]">
-                    <span className="shrink-0">{t('newSession.projects.otherFolder')}</span>
-                    {selectedProjects ? <span id={`${directoryOptionsId}-current`} title={trimmedDirectory}
-                        className="truncate text-[var(--app-hint)]">
-                        {selectedProjects.title}{trimmedDirectory ? ` · ${getPathDisplayName(trimmedDirectory)}` : null}
-                    </span> : null}
-                    <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"
-                        className={`ml-auto size-3.5 shrink-0 text-[var(--app-hint)] ${directoryOptionsOpen ? 'rotate-180' : ''}`}>
-                        <path d="m4 6 4 4 4-4" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
-                </button>
-                {!directoryOptionsOpen && <DirectoryStatus message={directoryStatusMessage} tone={directoryStatusTone} />}
+            {!props.editor && !projectManagerOpen && !modelManagerOpen ? <div className="px-3 py-3 text-sm">
+                {props.groupId || createdGroup ? <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-[var(--app-hint)]">{t('groups.newChatIn', { name: props.groupName ?? createdGroup?.name ?? '' })}</p>{muteControl}</div> : <>
+                    <div className="flex flex-col gap-1.5 text-xs text-[var(--app-hint)]">
+                        <div className="flex flex-wrap items-center justify-between gap-2"><label htmlFor="new-group-name" title={t('batch.groupHint')}>{t('groups.name')} <span className="font-normal">({t('newSession.model.optional')})</span></label>{muteControl}</div>
+                        <input id="new-group-name" aria-describedby="new-group-description" value={groupName} maxLength={120} disabled={isFormDisabled} onChange={event => setGroupName(event.target.value)} placeholder={t('groups.namePlaceholder')}
+                            className="min-h-10 rounded-md border border-[var(--app-border)] bg-[var(--app-bg)] px-3 text-sm text-[var(--app-fg)]" />
+                        <p id="new-group-description" className="sr-only">{t('batch.groupHint')}</p>
+                    </div>
+                </>}
+                {props.groupDefaultsUnavailable || (props.initialAgent && !agentAvailability.isLoading && !agentAvailability.error && !availableAgents.includes(props.initialAgent)) ? <p role="status" className="mt-2 text-xs text-[var(--app-hint)]">{t('groups.defaultsUnavailable')}</p> : null}
             </div> : null}
-            {!props.editor && !modelManagerOpen && (!hasProjectShortcuts || directoryOptionsOpen) ? <div id={directoryOptionsId}>
-                <MachineSelector
+            {!props.editor && !modelManagerOpen ? <div>
+                {projectManagerOpen ? <MachineSelector
                     machines={props.machines}
                     machineId={machineId}
                     isLoading={props.isLoading}
                     isDisabled={isFormDisabled}
                     onChange={handleMachineChange}
-                />
+                /> : hasProjectShortcuts ? <div className="px-3 pt-3">
+                    <MachineProjectShortcuts groups={onlineProjectGroups} machineId={machineId} directory={trimmedDirectory}
+                        isDisabled={isFormDisabled} onSelect={handleMachineProjectClick} />
+                </div> : props.machines.length === 0 ? <p role="status" className="px-3 pt-3 text-xs text-[var(--app-hint)]">
+                    {t(props.isLoading ? 'loading.machines' : 'misc.noMachines')}
+                </p> : null}
                 <DirectorySection
+                    machineLabel={!projectManagerOpen && props.machines.length > 1 ? selectedProjects?.title : undefined}
                     directory={directory}
                     aliases={selectedProjects?.aliases}
                     suggestions={suggestions}
@@ -2402,17 +2420,6 @@ export function NewSession(props: {
                     onPathClick={handlePathClick}
                     onChooseFolder={props.onChooseFolder ? handleChooseFolderClick : undefined}
                 />
-            </div> : null}
-            {!props.editor && !projectManagerOpen && !modelManagerOpen ? <div className="px-3 py-3 text-sm">
-                {props.groupId || createdGroup ? <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-[var(--app-hint)]">{t('groups.newChatIn', { name: props.groupName ?? createdGroup?.name ?? '' })}</p>{muteControl}</div> : <>
-                    <div className="flex flex-col gap-1.5 text-xs text-[var(--app-hint)]">
-                        <div className="flex flex-wrap items-center justify-between gap-2"><label htmlFor="new-group-name" title={t('batch.groupHint')}>{t('groups.name')} <span className="font-normal">({t('newSession.model.optional')})</span></label>{muteControl}</div>
-                        <input id="new-group-name" aria-describedby="new-group-description" value={groupName} maxLength={120} disabled={isFormDisabled} onChange={event => setGroupName(event.target.value)} placeholder={t('groups.namePlaceholder')}
-                            className="min-h-10 rounded-md border border-[var(--app-border)] bg-[var(--app-bg)] px-3 text-sm text-[var(--app-fg)]" />
-                        <p id="new-group-description" className="sr-only">{t('batch.groupHint')}</p>
-                    </div>
-                </>}
-                {props.groupDefaultsUnavailable || (props.initialAgent && !agentAvailability.isLoading && !agentAvailability.error && !availableAgents.includes(props.initialAgent)) ? <p role="status" className="mt-2 text-xs text-[var(--app-hint)]">{t('groups.defaultsUnavailable')}</p> : null}
             </div> : null}
             {runnerSpawnError ? (
                 <div className="px-3 py-2 text-xs text-red-600">

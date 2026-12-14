@@ -237,6 +237,7 @@ export function DirectoryStatus({ message, tone }: {
 
 export function DirectorySection(props: {
     label?: string
+    machineLabel?: string
     directory: string
     suggestions: readonly Suggestion[]
     selectedIndex: number
@@ -268,6 +269,8 @@ export function DirectorySection(props: {
                 <label htmlFor={inputId} className="text-xs font-medium text-[var(--app-hint)]">
                     {props.label ?? t('newSession.directory')}
                 </label>
+                {props.machineLabel ? <span id={`${inputId}-machine`} title={props.machineLabel}
+                    className="min-w-0 truncate text-xs text-[var(--app-hint)]">{props.machineLabel}</span> : null}
             </div>
             <div className="flex items-start gap-2">
                 <div className="relative flex-1 min-w-0">
@@ -275,7 +278,10 @@ export function DirectorySection(props: {
                         id={inputId}
                         type="text"
                         aria-label={t('newSession.directory')}
-                        aria-describedby={showShortcutHint ? `${inputId}-hint` : undefined}
+                        aria-describedby={[
+                            props.machineLabel ? `${inputId}-machine` : '',
+                            showShortcutHint ? `${inputId}-hint` : '',
+                        ].filter(Boolean).join(' ') || undefined}
                         placeholder={t('newSession.placeholder')}
                         value={props.directory}
                         onChange={(event) => props.onDirectoryChange(event.target.value)}
@@ -302,11 +308,12 @@ export function DirectorySection(props: {
                         type="button"
                         onClick={props.onChooseFolder}
                         disabled={props.isDisabled}
-                        className="self-stretch shrink-0 flex items-center gap-1 rounded-md border border-[var(--app-border)] bg-[var(--app-subtle-bg)] px-2 py-2 text-xs text-[var(--app-fg)] hover:bg-[var(--app-secondary-bg)] transition-colors disabled:opacity-50"
+                        aria-label={t('newSession.browse')}
+                        className="self-stretch shrink-0 flex min-w-10 items-center justify-center gap-1 rounded-md border border-[var(--app-border)] bg-[var(--app-subtle-bg)] px-2 py-2 text-xs text-[var(--app-fg)] hover:bg-[var(--app-secondary-bg)] transition-colors disabled:opacity-50"
                         title={t('newSession.browse')}
                     >
                         <FolderIcon className="h-3.5 w-3.5" />
-                        {t('newSession.browse')}
+                        <span className="hidden sm:inline">{t('newSession.browse')}</span>
                     </button>
                 )}
 
