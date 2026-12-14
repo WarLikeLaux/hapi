@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 
 export type SessionHeaderMetadataKey =
     | 'showLabels'
@@ -24,7 +24,7 @@ export const DEFAULT_SESSION_HEADER_METADATA: SessionHeaderMetadataPreferences =
     reasoning: true,
     fastMode: true,
     branch: true,
-    machine: false,
+    machine: true,
     lastActive: true,
     createdAt: false,
     updatedAt: false,
@@ -37,71 +37,67 @@ function isBrowser(): boolean {
     return typeof window !== 'undefined' && typeof document !== 'undefined'
 }
 
-export function parseSessionHeaderMetadata(raw: string | null): SessionHeaderMetadataPreferences {
-    if (!raw) return DEFAULT_SESSION_HEADER_METADATA
+function parseOverrides(raw: string | null): Partial<SessionHeaderMetadataPreferences> {
+    if (!raw) return {}
 
     try {
         const parsed: unknown = JSON.parse(raw)
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-            return DEFAULT_SESSION_HEADER_METADATA
+            return {}
         }
 
         const record = parsed as Record<string, unknown>
-        const isPreBranchPreference = typeof record.branch !== 'boolean'
+        // Before the branch setting existed, a saved true could be the old machine default.
+        if (typeof record.branch !== 'boolean' && record.machine === true) delete record.machine
         return Object.fromEntries(
-            Object.entries(DEFAULT_SESSION_HEADER_METADATA).map(([key, fallback]) => [
-                key,
-                key === 'machine' && isPreBranchPreference
-                    ? false
-                    : typeof record[key] === 'boolean' ? record[key] : fallback,
-            ])
-        ) as SessionHeaderMetadataPreferences
+            Object.keys(DEFAULT_SESSION_HEADER_METADATA)
+                .filter(key => typeof record[key] === 'boolean')
+                .map(key => [key, record[key]])
+        )
     } catch {
-        return DEFAULT_SESSION_HEADER_METADATA
+        return {}
     }
 }
 
-function readPreferences(): SessionHeaderMetadataPreferences {
-    if (!isBrowser()) return DEFAULT_SESSION_HEADER_METADATA
+export function parseSessionHeaderMetadata(raw: string | null, forSharing = false): SessionHeaderMetadataPreferences {
+    return { ...DEFAULT_SESSION_HEADER_METADATA, machine: !forSharing, ...parseOverrides(raw) }
+}
+
+function readPreferences(): string | null {
+    if (!isBrowser()) return null
     try {
-        return parseSessionHeaderMetadata(localStorage.getItem(STORAGE_KEY))
+        return localStorage.getItem(STORAGE_KEY)
     } catch {
-        return DEFAULT_SESSION_HEADER_METADATA
+        return null
     }
 }
 
-function writePreferences(preferences: SessionHeaderMetadataPreferences): void {
-    if (!isBrowser()) return
-    try {
-        if (Object.entries(DEFAULT_SESSION_HEADER_METADATA).every(([key, value]) => preferences[key as SessionHeaderMetadataKey] === value)) {
-            localStorage.removeItem(STORAGE_KEY)
-        } else {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(preferences))
-        }
-    } catch {
-        // Ignore storage errors.
-    }
-}
-
-export function useSessionHeaderMetadata(): {
+export function useSessionHeaderMetadata({ forSharing = false } = {}): {
     preferences: SessionHeaderMetadataPreferences
     setPreference: (key: SessionHeaderMetadataKey, value: boolean) => void
 } {
-    const [preferences, setPreferences] = useState<SessionHeaderMetadataPreferences>(readPreferences)
+    const [stored, setStored] = useState(readPreferences)
+    const preferences = useMemo(() => parseSessionHeaderMetadata(stored, forSharing), [stored, forSharing])
 
     useEffect(() => {
         if (!isBrowser()) return
         const onStorage = (event: StorageEvent) => {
-            if (event.key === STORAGE_KEY) setPreferences(parseSessionHeaderMetadata(event.newValue))
+            if (event.key === STORAGE_KEY) setStored(event.newValue)
         }
         window.addEventListener('storage', onStorage)
         return () => window.removeEventListener('storage', onStorage)
     }, [])
 
     const setPreference = useCallback((key: SessionHeaderMetadataKey, value: boolean) => {
-        setPreferences((current) => {
-            const next = { ...current, [key]: value }
-            writePreferences(next)
+        setStored(current => {
+            const overrides = parseOverrides(current)
+            if (key === 'machine') overrides.branch ??= DEFAULT_SESSION_HEADER_METADATA.branch
+            const next = JSON.stringify({ ...overrides, [key]: value })
+            try {
+                localStorage.setItem(STORAGE_KEY, next)
+            } catch {
+                // Keep the preference for this tab if storage is unavailable.
+            }
             return next
         })
     }, [])

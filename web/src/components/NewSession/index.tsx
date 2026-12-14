@@ -29,12 +29,8 @@ import { useDshModelsForMachine } from '@/hooks/queries/useDshModels'
 import { usePiModelsForMachine } from '@/hooks/queries/usePiModelsForMachine'
 import { useAgentAvailability } from '@/hooks/queries/useAgentAvailability'
 import { useSessions } from '@/hooks/queries/useSessions'
-import { useActiveSuggestions, type Suggestion } from '@/hooks/useActiveSuggestions'
-import {
-    getMatchingDirectoryPaths,
-    resolveDirectorySearchTarget,
-    useDirectorySuggestions
-} from '@/hooks/useDirectorySuggestions'
+import { useActiveSuggestions } from '@/hooks/useActiveSuggestions'
+import { useDirectoryAutocomplete, useDirectorySuggestions } from '@/hooks/useDirectorySuggestions'
 import { useLastUsedMachine } from '@/hooks/useLastUsedMachine'
 import { getRecentProjectPaths } from '@/hooks/useRecentProjectPaths'
 import { useProjectPaths } from '@/hooks/useProjectPaths'
@@ -617,18 +613,11 @@ export function NewSession(props: {
     const trimmedDirectory = directory.trim()
     const deferredDirectory = useDeferredValue(trimmedDirectory)
     const suggestedPaths = useDirectorySuggestions(machineId, sessions, recentPaths)
-    const allPaths = useMemo(() => suggestedPaths.filter(path => !projectPreferences.projects.some(p => p.machineId === machineId && p.path === path && p.hidden)), [suggestedPaths, projectPreferences.projects, machineId])
-    const workspaceRoots = useMemo(
-        () => selectedMachine?.metadata?.workspaceRoots ?? [],
-        [selectedMachine?.metadata?.workspaceRoots]
+    const hiddenPaths = useMemo(
+        () => new Set(projectPreferences.projects.filter(project => project.machineId === machineId && project.hidden).map(project => project.path)),
+        [projectPreferences.projects, machineId]
     )
-    const directoryListingCacheRef = useRef(
-        new Map<string, Awaited<ReturnType<ApiClient['listMachineDirectory']>>>()
-    )
-
-    useEffect(() => {
-        directoryListingCacheRef.current.clear()
-    }, [machineId])
+    const allPaths = useMemo(() => suggestedPaths.filter(path => !hiddenPaths.has(path)), [suggestedPaths, hiddenPaths])
 
     const pathsToCheck = useMemo(
         () => Array.from(new Set([
@@ -1096,39 +1085,7 @@ export function NewSession(props: {
         setDirectoryCreationConfirmed(false)
     }, [machineId, sessionType, trimmedDirectory])
 
-    const getSuggestions = useCallback(async (query: string): Promise<Suggestion[]> => {
-        const lowered = query.toLowerCase()
-        const knownPaths = verifiedPaths
-            .filter((path) => path.toLowerCase().includes(lowered))
-        const searchTarget = resolveDirectorySearchTarget(query, workspaceRoots)
-        let filesystemPaths: string[] = []
-
-        if (machineId && searchTarget) {
-            const cacheKey = `${machineId}\u0000${searchTarget.directory}`
-            let listing = directoryListingCacheRef.current.get(cacheKey)
-            if (!listing) {
-                try {
-                    listing = await props.api.listMachineDirectory(machineId, searchTarget.directory)
-                    if (listing.success) {
-                        directoryListingCacheRef.current.set(cacheKey, listing)
-                    }
-                } catch {
-                    listing = undefined
-                }
-            }
-            if (listing?.success && listing.entries) {
-                filesystemPaths = getMatchingDirectoryPaths(searchTarget, listing.entries)
-            }
-        }
-
-        return [...new Set([...filesystemPaths, ...knownPaths])]
-            .slice(0, 8)
-            .map((path) => ({
-                key: path,
-                text: path,
-                label: path
-            }))
-    }, [machineId, props.api, verifiedPaths, workspaceRoots])
+    const getSuggestions = useDirectoryAutocomplete(props.api, selectedMachine, verifiedPaths, hiddenPaths)
 
     const activeQuery = (!isDirectoryFocused || suppressSuggestions) ? null : directory
 
@@ -2404,7 +2361,8 @@ export function NewSession(props: {
                 isDisabled={isFormDisabled}
                 workPaths={workPaths}
                 recentPaths={filteredRecentPaths}
-                statusMessage={directoryStatusMessage}
+                showShortcutHint={Boolean(selectedMachine?.metadata?.workspaceRoots?.length) && !sessionsLoading && !projectPreferences.loading}
+                statusMessage={suggestions.length > 0 ? null : directoryStatusMessage}
                 statusTone={directoryStatusTone}
                 onDirectoryChange={handleDirectoryChange}
                 onDirectoryFocus={handleDirectoryFocus}

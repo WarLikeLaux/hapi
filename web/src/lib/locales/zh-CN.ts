@@ -828,6 +828,7 @@ export default {
   'newSession.directory': '目录',
   'newSession.placeholder': '/path/to/project',
   'newSession.browse': '浏览',
+  'newSession.noProjectShortcuts': '暂无项目快捷方式。请输入文件夹名称，或点击“浏览”。',
   'newSession.working': '工作路径',
   'newSession.recent': '最近路径',
   'newSession.type': '会话类型',

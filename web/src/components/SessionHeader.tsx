@@ -26,6 +26,7 @@ import { retargetSharePendingTransfer } from '@/lib/sharePendingState'
 import { useSessionModelLabel } from '@/hooks/useSessionModelLabel'
 import { useTranslation } from '@/lib/use-translation'
 import { AgentFlavorIcon } from '@/components/AgentFlavorIcon'
+import { MachineDeviceIcon } from '@/components/MachineDeviceIcon'
 import { getProjectLabelHue } from '@/components/SessionRowSummary'
 import { basename } from '@/utils/path'
 import { getSessionSpeedLabel } from '@/lib/sessionFastMode'
@@ -304,6 +305,7 @@ export function SessionHeader(props: {
         () => resolveSessionHeaderMachineLabel(session, machineLabelsById),
         [session, machineLabelsById]
     )
+    const showMachine = headerMetadata.machine && machineLabel !== null
     const projectDirectory = session.metadata?.worktree?.basePath?.trim()
         || session.metadata?.path?.trim()
         || null
@@ -329,7 +331,6 @@ export function SessionHeader(props: {
         model: headerMetadata.model && modelLabel !== null,
         reasoning: headerMetadata.reasoning && reasoningLabel !== null,
         branch: headerMetadata.branch && gitBranch !== null,
-        machine: headerMetadata.machine && machineLabel !== null,
         lastActive: false,
         updatedAt: updatedAtLabel !== null,
         createdAt: createdAtLabel !== null,
@@ -338,7 +339,6 @@ export function SessionHeader(props: {
     })
     const mobileSecondaryValue = mobileSecondary === 'reasoning' ? reasoningLabel
         : mobileSecondary === 'branch' ? gitBranch
-        : mobileSecondary === 'machine' ? machineLabel
         : mobileSecondary === 'updatedAt' ? updatedAtLabel
         : mobileSecondary === 'createdAt' ? createdAtLabel
         : mobileSecondary === 'worktree' ? worktreeBranch
@@ -633,6 +633,12 @@ export function SessionHeader(props: {
                                     {projectLabel}
                                 </span>
                             ) : null}
+                            {showMachine ? (
+                                <span data-testid="session-header-machine" className="inline-flex min-w-0 max-w-[12rem] items-center gap-1" title={machineLabel}>
+                                    <MachineDeviceIcon label={machineLabel} />
+                                    <span className="truncate">{machineLabel}</span>
+                                </span>
+                            ) : null}
                             {headerMetadata.model && modelChip ? (
                                 <span data-testid="session-header-model" className="inline-flex items-center gap-1.5">
                                     <AgentFlavorIcon flavor={agentFlavor} className="h-3.5 w-3.5 shrink-0" />
@@ -646,11 +652,6 @@ export function SessionHeader(props: {
                                 <span data-testid="session-header-branch" className="inline-flex max-w-[18rem] items-center gap-1" title={gitBranch}>
                                     <GitBranchIcon />
                                     <span className="truncate">{gitBranch}</span>
-                                </span>
-                            ) : null}
-                            {headerMetadata.machine && machineLabel ? (
-                                <span data-testid="session-header-machine" className="max-w-[12rem] truncate" title={machineLabel}>
-                                    {headerMetadata.showLabels ? `${t('session.item.machine')}: ` : ''}{machineLabel}
                                 </span>
                             ) : null}
                             {headerMetadata.reasoning && reasoningLabel && (!modelChip || agentFlavor === 'opencode') ? (

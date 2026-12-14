@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { DEFAULT_SESSION_HEADER_METADATA, parseSessionHeaderMetadata } from './useSessionHeaderMetadata'
+import { act, renderHook } from '@testing-library/react'
+import { DEFAULT_SESSION_HEADER_METADATA, parseSessionHeaderMetadata, useSessionHeaderMetadata } from './useSessionHeaderMetadata'
 
 describe('parseSessionHeaderMetadata', () => {
     beforeEach(() => localStorage.clear())
 
-    it('preserves the existing header display by default', () => {
+    it('shows both machine and branch by default', () => {
         expect(parseSessionHeaderMetadata(null)).toEqual(DEFAULT_SESSION_HEADER_METADATA)
         expect(DEFAULT_SESSION_HEADER_METADATA).toMatchObject({
             showLabels: true,
@@ -14,7 +15,7 @@ describe('parseSessionHeaderMetadata', () => {
             reasoning: true,
             fastMode: true,
             branch: true,
-            machine: false,
+            machine: true,
             lastActive: true,
             createdAt: false,
             updatedAt: false,
@@ -31,15 +32,20 @@ describe('parseSessionHeaderMetadata', () => {
         })
     })
 
-    it('replaces the legacy default machine field with the Git branch field', () => {
-        expect(parseSessionHeaderMetadata(JSON.stringify({ machine: true }))).toMatchObject({
-            branch: true,
-            machine: false,
-        })
-        expect(parseSessionHeaderMetadata(JSON.stringify({ branch: true, machine: true }))).toMatchObject({
-            branch: true,
-            machine: true,
-        })
+    it('requires an explicit machine preference in shared previews', () => {
+        expect(parseSessionHeaderMetadata(null, true).machine).toBe(false)
+        expect(parseSessionHeaderMetadata(JSON.stringify({ machine: true }), true).machine).toBe(false)
+        expect(parseSessionHeaderMetadata(JSON.stringify({ branch: true, machine: true }), true).machine).toBe(true)
+    })
+
+    it('persists machine visibility independently of other setting changes', () => {
+        const { result } = renderHook(() => useSessionHeaderMetadata())
+        act(() => result.current.setPreference('reasoning', false))
+        expect(parseSessionHeaderMetadata(localStorage.getItem('hapi-session-header-metadata'), true).machine).toBe(false)
+        act(() => result.current.setPreference('machine', false))
+        expect(result.current.preferences.machine).toBe(false)
+        act(() => result.current.setPreference('machine', true))
+        expect(parseSessionHeaderMetadata(localStorage.getItem('hapi-session-header-metadata'), true).machine).toBe(true)
     })
 
     it('ignores invalid stored values', () => {

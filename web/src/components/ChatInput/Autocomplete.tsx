@@ -34,6 +34,7 @@ export const Autocomplete = memo(function Autocomplete(props: AutocompleteProps)
                 <button
                     key={suggestion.key}
                     type="button"
+                    title={suggestion.title}
                     data-suggestion-index={index}
                     aria-expanded={suggestion.action?.expanded}
                     className={`flex w-full cursor-pointer flex-col items-start gap-0.5 px-3 py-2 text-left text-sm transition-colors ${

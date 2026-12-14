@@ -164,25 +164,16 @@ vi.mock('@/hooks/useAppBadgePreference', () => ({
     useAppBadgePreference: () => ({ appBadgeEnabled: false, setAppBadgeEnabled }),
 }))
 
-vi.mock('@/hooks/useSessionHeaderMetadata', () => ({
-    useSessionHeaderMetadata: () => ({
-        preferences: {
-            showLabels: true,
-            agent: true,
-            project: true,
-            model: true,
-            reasoning: true,
-            fastMode: true,
-            branch: true,
-            machine: false,
-            lastActive: true,
-            createdAt: false,
-            updatedAt: false,
-            worktree: true,
-        },
-        setPreference: vi.fn(),
-    }),
-}))
+vi.mock('@/hooks/useSessionHeaderMetadata', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/hooks/useSessionHeaderMetadata')>()
+    return {
+        ...actual,
+        useSessionHeaderMetadata: () => ({
+            preferences: actual.DEFAULT_SESSION_HEADER_METADATA,
+            setPreference: vi.fn(),
+        }),
+    }
+})
 
 vi.mock('@/hooks/useSessionPreviewLimit', () => ({
     DEFAULT_SESSION_PREVIEW_LIMIT: 8,
@@ -438,7 +429,7 @@ describe('responsive settings pages', () => {
         expect(screen.getByRole('checkbox', { name: 'Project' })).toBeChecked()
         expect(screen.getByRole('checkbox', { name: 'Reasoning effort' })).toBeChecked()
         expect(screen.getByRole('checkbox', { name: 'Git branch' })).toBeChecked()
-        expect(screen.getByRole('checkbox', { name: 'Machine' })).not.toBeChecked()
+        expect(screen.getByRole('checkbox', { name: 'Machine' })).toBeChecked()
         expect(screen.getByRole('checkbox', { name: 'Active time' })).toBeChecked()
         expect(screen.getByRole('checkbox', { name: 'Created time' })).not.toBeChecked()
         expect(screen.getByRole('checkbox', { name: 'Updated time' })).not.toBeChecked()

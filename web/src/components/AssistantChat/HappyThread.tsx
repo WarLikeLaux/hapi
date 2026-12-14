@@ -602,7 +602,7 @@ export function HappyThread(props: {
     onSearchTargetDismissed?: () => void
 }) {
     const { t, locale } = useTranslation()
-    const { preferences: headerMetadata } = useSessionHeaderMetadata()
+    const { preferences: headerMetadata } = useSessionHeaderMetadata({ forSharing: true })
     const { machines } = useMachines(props.api, true)
     const machineLabelsById = useMachineLabels(machines)
     const [shareTurn, setShareTurn] = useState<ShareTurnState>(null)
