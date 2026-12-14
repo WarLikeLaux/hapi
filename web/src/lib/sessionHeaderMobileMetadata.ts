@@ -3,7 +3,6 @@ export type SessionHeaderSecondaryMetadataKey =
     | 'model'
     | 'reasoning'
     | 'branch'
-    | 'machine'
     | 'lastActive'
     | 'updatedAt'
     | 'createdAt'
@@ -14,7 +13,6 @@ const MOBILE_SECONDARY_PRIORITY: ReadonlyArray<SessionHeaderSecondaryMetadataKey
     'branch',
     'project',
     'model',
-    'machine',
     'lastActive',
     'reasoning',
     'fastMode',

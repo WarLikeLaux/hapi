@@ -5,7 +5,7 @@ import { Autocomplete } from '@/components/ChatInput/Autocomplete'
 import { FloatingOverlay } from '@/components/ChatInput/FloatingOverlay'
 import { getProjectLabelHue } from '@/components/SessionRowSummary'
 import { useTranslation } from '@/lib/use-translation'
-import { basename, getPathDisplayName } from '@/utils/path'
+import { basename } from '@/utils/path'
 import { DirectoryInput } from './DirectoryInput'
 
 
@@ -176,6 +176,7 @@ export function DirectorySection(props: {
     isDisabled: boolean
     workPaths: string[]
     recentPaths: string[]
+    showShortcutHint?: boolean
     aliases?: Record<string, string>
     statusMessage?: string | null
     statusTone?: 'warning' | 'error' | null
@@ -192,6 +193,8 @@ export function DirectorySection(props: {
     const { t } = useTranslation()
     const inputId = useId()
     const [pathSelection, setPathSelection] = useState(0)
+    const showShortcutHint = props.showShortcutHint && props.onChooseFolder && !props.isDisabled
+        && props.workPaths.length === 0 && props.recentPaths.length === 0
 
     return (
         <div className="flex flex-col gap-1.5 px-3 py-3">
@@ -207,6 +210,7 @@ export function DirectorySection(props: {
                         type="text"
                         revealTailKey={pathSelection}
                         aria-label={t('newSession.directory')}
+                        aria-describedby={showShortcutHint ? `${inputId}-hint` : undefined}
                         placeholder={t('newSession.placeholder')}
                         value={props.directory}
                         onChange={(event) => props.onDirectoryChange(event.target.value)}
@@ -257,6 +261,11 @@ export function DirectorySection(props: {
                 ) : null}
             </div>
 
+            {showShortcutHint ? (
+                <p id={`${inputId}-hint`} className={`text-xs text-[var(--app-hint)] ${props.suggestions.length > 0 ? 'invisible' : ''}`}>
+                    {t('newSession.noProjectShortcuts')}
+                </p>
+            ) : null}
             <PathRow
                 aliases={props.aliases}
                 label={t('newSession.working')}

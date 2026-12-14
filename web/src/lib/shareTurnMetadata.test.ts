@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_SESSION_HEADER_METADATA } from '@/hooks/useSessionHeaderMetadata'
+import { DEFAULT_SESSION_HEADER_METADATA, parseSessionHeaderMetadata } from '@/hooks/useSessionHeaderMetadata'
 import { getShareTurnReasoningLabel, selectShareTurnMetadata } from './shareTurnMetadata'
 
 describe('selectShareTurnMetadata', () => {
@@ -17,10 +17,10 @@ describe('selectShareTurnMetadata', () => {
     }
 
     it('uses the desktop session-header order and default visibility', () => {
-        expect(selectShareTurnMetadata(DEFAULT_SESSION_HEADER_METADATA, available).map((item) => item.key)).toEqual([
+        expect(selectShareTurnMetadata(parseSessionHeaderMetadata(null, true), available).map((item) => item.key)).toEqual([
             'agent', 'project', 'lastActive', 'model', 'reasoning', 'fastMode', 'worktree',
         ])
-        expect(selectShareTurnMetadata({ ...DEFAULT_SESSION_HEADER_METADATA, machine: true }, available).map((item) => item.key)).toEqual([
+        expect(selectShareTurnMetadata(parseSessionHeaderMetadata('{"branch":true,"machine":true}', true), available).map((item) => item.key)).toEqual([
             'agent', 'project', 'machine', 'lastActive', 'model', 'reasoning', 'fastMode', 'worktree',
         ])
     })

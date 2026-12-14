@@ -506,6 +506,7 @@ export default {
   'newSession.directory': 'Каталог',
   'newSession.placeholder': '/путь/к/проекту',
   'newSession.browse': 'Обзор',
+  'newSession.noProjectShortcuts': 'Здесь пока нет быстрых ссылок. Введите имя папки или нажмите «Обзор».',
   'newSession.recent': 'Недавние пути',
   'newSession.type': 'Тип сессии',
   'newSession.type.simple': 'Обычная',

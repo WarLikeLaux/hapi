@@ -137,7 +137,8 @@ vi.mock('@/hooks/queries/useAgentAvailability', () => ({
         refetch: vi.fn()
     })
 }))
-vi.mock('@/hooks/useDirectorySuggestions', () => ({
+vi.mock('@/hooks/useDirectorySuggestions', async (importOriginal) => ({
+    ...await importOriginal<typeof import('@/hooks/useDirectorySuggestions')>(),
     useDirectorySuggestions: () => []
 }))
 vi.mock('@/hooks/useActiveSuggestions', () => ({

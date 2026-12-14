@@ -535,6 +535,7 @@ export default {
   'newSession.directory': 'ディレクトリ',
   'newSession.placeholder': '/path/to/project',
   'newSession.browse': '参照',
+  'newSession.noProjectShortcuts': 'プロジェクトのショートカットはまだありません。フォルダー名を入力するか、「参照」を選んでください。',
   'newSession.recent': '最近のパス',
   'newSession.type': 'セッションの種類',
   'newSession.type.simple': 'シンプル',

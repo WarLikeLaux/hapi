@@ -17,6 +17,7 @@ describe('DirectorySection', () => {
                 isDisabled={false}
                 workPaths={[]}
                 recentPaths={[]}
+                showShortcutHint
                 onDirectoryChange={vi.fn()}
                 onDirectoryFocus={vi.fn()}
                 onDirectoryBlur={vi.fn()}
@@ -28,6 +29,8 @@ describe('DirectorySection', () => {
         )
 
         expect(screen.getByRole('button', { name: 'newSession.browse' })).toHaveClass('self-stretch')
+        expect(screen.getByRole('textbox', { name: 'newSession.directory' }))
+            .toHaveAccessibleDescription('newSession.noProjectShortcuts')
     })
 
     it.each([

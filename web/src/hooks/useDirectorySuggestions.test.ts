@@ -1,7 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { renderHook } from '@testing-library/react'
+import type { ApiClient } from '@/api/client'
+import type { Machine } from '@/types/api'
 import {
     getMatchingDirectoryPaths,
-    resolveDirectorySearchTarget
+    resolveDirectorySearchTarget,
+    useDirectoryAutocomplete
 } from './useDirectorySuggestions'
 
 describe('directory filesystem suggestions', () => {
@@ -42,5 +46,41 @@ describe('directory filesystem suggestions', () => {
             '/workspace/code/project-web',
             '/workspace/code/notes-project'
         ])
+    })
+
+    it('distinguishes matches from different roots and respects hidden projects', async () => {
+        const listMachineDirectory = vi.fn<ApiClient['listMachineDirectory']>().mockResolvedValue({
+            success: true,
+            entries: ['hapi', 'hapi-old'].map(name => ({ name, type: 'directory' }))
+        })
+        const machine = {
+            id: 'm1',
+            metadata: { workspaceRoots: ['/home/alice/code', '/home/bob/code'] }
+        } as Machine
+        const hidden = new Set(['/home/alice/code/hapi-old'])
+        const { result } = renderHook(() => useDirectoryAutocomplete({ listMachineDirectory }, machine, [], hidden))
+
+        expect(await result.current('hapi')).toEqual([
+            { key: '/home/alice/code/hapi', text: '/home/alice/code/hapi', label: 'alice/code/hapi', title: '/home/alice/code/hapi' },
+            { key: '/home/bob/code/hapi', text: '/home/bob/code/hapi', label: 'bob/code/hapi', title: '/home/bob/code/hapi' },
+            { key: '/home/bob/code/hapi-old', text: '/home/bob/code/hapi-old', label: 'hapi-old', title: '/home/bob/code/hapi-old' }
+        ])
+    })
+
+    it('finds an unvisited folder by name and keeps its absolute path', async () => {
+        const listMachineDirectory = vi.fn<ApiClient['listMachineDirectory']>().mockResolvedValue({
+            success: true,
+            entries: [{ type: 'directory', name: 'hapi' }]
+        })
+        const machine = {
+            id: 'm2',
+            metadata: { workspaceRoots: ['C:\\code'] }
+        } as Machine
+        const { result } = renderHook(() => useDirectoryAutocomplete({ listMachineDirectory }, machine, [], new Set()))
+
+        expect(await result.current('hapi')).toEqual([
+            { key: 'C:\\code\\hapi', text: 'C:\\code\\hapi', label: 'hapi', title: 'C:\\code\\hapi' }
+        ])
+        expect(listMachineDirectory).toHaveBeenCalledWith('m2', 'C:\\code')
     })
 })

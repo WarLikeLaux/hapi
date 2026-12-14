@@ -4,6 +4,7 @@ export interface Suggestion {
     key: string
     text: string
     label: string
+    title?: string
     description?: string
     content?: string  // Expanded content for Codex user prompts
     source?: 'builtin' | 'user' | 'plugin' | 'project'

@@ -397,8 +397,8 @@ describe('SessionHeader', () => {
         expect(screen.queryByTestId('session-header-reasoning')).not.toBeInTheDocument()
     })
 
-    it('shows an opted-in machine label and no relative age in the meta row', () => {
-        localStorage.setItem('hapi-session-header-metadata', JSON.stringify({ branch: false, machine: true }))
+    it('respects the machine visibility setting on desktop', () => {
+        localStorage.setItem('hapi-session-header-metadata', JSON.stringify({ branch: false, machine: false }))
         const fiveMinutesAgo = Date.now() - 5 * 60_000
         renderHeader(baseSession({
             activeAt: fiveMinutesAgo,
@@ -411,7 +411,7 @@ describe('SessionHeader', () => {
             }
         }))
 
-        expect(screen.getByTestId('session-header-machine')).toHaveTextContent(/oos-linux/)
+        expect(screen.queryByTestId('session-header-machine')).not.toBeInTheDocument()
         expect(screen.queryByTestId('session-header-age')).not.toBeInTheDocument()
     })
 
@@ -454,7 +454,7 @@ describe('SessionHeader', () => {
         expect(screen.queryByTestId('session-header-age')).not.toBeInTheDocument()
     })
 
-    it('shows the live Git branch instead of the machine by default', async () => {
+    it('shows the machine next to the project and keeps the live Git branch by default', async () => {
         const api = {
             getGitStatus: vi.fn().mockResolvedValue({
                 success: true,
@@ -482,7 +482,9 @@ describe('SessionHeader', () => {
         expect(branch.querySelector('svg')).not.toBeNull()
         const project = screen.getByTestId('session-header-project')
         expect(project.compareDocumentPosition(branch) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-        expect(screen.queryByTestId('session-header-machine')).not.toBeInTheDocument()
+        const machine = screen.getByTestId('session-header-machine')
+        expect(machine.textContent).toBe('machine')
+        expect(project.nextElementSibling).toBe(machine)
     })
 
     it('opens full session details from the compact mobile header', async () => {
@@ -499,7 +501,7 @@ describe('SessionHeader', () => {
 
         renderHeaderWithApi(baseSession({
             model: 'gpt-6-astra',
-            metadata: { flavor: 'codex', path: '/repo', host: 'machine', name: title }
+            metadata: { flavor: 'codex', path: '/repo', host: 'R3', name: title }
         }), api)
 
         const detailsButton = screen.getByTestId('session-header-mobile-details')
@@ -507,11 +509,13 @@ describe('SessionHeader', () => {
         const summaryButton = screen.getByTestId('session-header-mobile-summary')
         expect(detailsButton).toHaveTextContent(title)
         expect(model).toHaveTextContent('GPT-6 Astra')
+        expect(summaryButton).not.toHaveTextContent('R3')
         expect(model.parentElement?.textContent).not.toContain('codex')
         fireEvent.click(summaryButton)
         const dialog = screen.getByRole('dialog')
         expect(dialog).toHaveTextContent(title)
         expect(dialog).toHaveTextContent('GPT-6 Astra')
+        expect(within(dialog).getByText('R3', { exact: true })).toBeVisible()
         await waitFor(() => expect(dialog).toHaveTextContent(branch))
     })
 
