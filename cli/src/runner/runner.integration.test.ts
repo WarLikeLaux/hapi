@@ -484,6 +484,53 @@ exec /bin/ps "$@"
     expect(readResumeRecords()).toContainEqual(record);
   });
 
+  it.skipIf(process.platform !== 'linux')('reopens an adopted session immediately after its process stops', async () => {
+    const pid = await spawnUnrelatedProcess();
+    const machineId = (await readRunnerState())!.startedWithMachineId!;
+    const metadata: Metadata = {
+      path: '/tmp',
+      host: hostname(),
+      hostPid: pid,
+      hostStartMarker: getProcessStartMarker(pid)!,
+      startedBy: 'runner',
+      machineId,
+      flavor: 'claude',
+      claudeSessionId: randomUUID(),
+      lifecycleState: 'running',
+      restoreOnRestart: false,
+    };
+    const api = await ApiClient.create();
+    const session = await api.getOrCreateSession({ tag: randomUUID(), metadata, state: null });
+    trackSession(session.id, 'adopted-session-reopen');
+    await restartWithResumeRecords([{
+      requestedSessionId: session.id,
+      confirmedSessionId: session.id,
+      pid,
+      processStartMarker: metadata.hostStartMarker!,
+    }], { HAPI_RUNNER_HEARTBEAT_INTERVAL: '60000' });
+    await notifyRunnerSessionStarted(session.id, metadata);
+    expect((await listRunnerSessions()).some(item => item.happySessionId === session.id && item.pid === pid)).toBe(true);
+
+    const auth = await fetch(`${configuration.apiUrl}/api/auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accessToken: configuration.cliApiToken }),
+    });
+    expect(auth.status).toBe(200);
+    const { token } = await auth.json() as { token: string };
+    expect(await stopRunnerSession(session.id)).toBe('stopped');
+    expect(isProcessAlive(pid)).toBe(false);
+    const response = await fetch(`${configuration.apiUrl}/api/sessions/${session.id}/reopen`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(await response.json()).toEqual({ ok: true, sessionId: session.id, resumed: true });
+    const restarted = (await listRunnerSessions()).filter(item => item.happySessionId === session.id);
+    expect(restarted).toHaveLength(1);
+    expect(restarted[0].pid).toEqual(expect.any(Number));
+    expect(restarted[0].pid).not.toBe(pid);
+  });
+
   it.skipIf(process.platform !== 'linux')('settles an unconfirmed startup on generation mismatch and cancels its old kill deadline', async () => {
     const fixtureDir = join(configuration.happyHomeDir, `unconfirmed-generation-${randomUUID()}`);
     mkdirSync(fixtureDir);

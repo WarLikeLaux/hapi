@@ -48,7 +48,7 @@ import { createInputTranslationService, type InputTranslationService } from './i
 import { createPromptTitle } from './promptTitle'
 import { resolveForkBoundary, resolveRewindBoundary, invokedTailSeq, type ResolvedBoundary } from './forkBoundary'
 import { buildForkSessionSummary } from './forkSessionSummary'
-import { isMachineSpawnPreallocatedStub } from '../store/sessions'
+import { isMachineSpawnPreallocatedStub, type SessionStopMode } from '../store/sessions'
 import {
     RpcGateway,
     RpcTargetMissingError,
@@ -2088,7 +2088,8 @@ export class SyncEngine {
 
                 this.historyActionsInFlight.add(sessionId)
                 try {
-                    await this.parkSessionUnlocked(sessionId, 'Paused to update the HAPI CLI', true)
+                    await this.stopSessionForLifecycleChange(sessionId, 'upgrade')
+                    this.finishStoppedSession(sessionId)
                     const result = await this.reopenSessionUnlocked(sessionId, machine.namespace, true)
                     if (result.type !== 'success') throw new Error(result.message)
                     console.log('[session-upgrade] Reloaded session', { sessionId, machineId })
@@ -4258,10 +4259,10 @@ export class SyncEngine {
         } finally { this.historyActionsInFlight.delete(sessionId) }
     }
 
-    private async stopSessionForLifecycleChange(sessionId: string, upgradeParkReason?: string): Promise<boolean> {
+    private async stopSessionForLifecycleChange(sessionId: string, mode: SessionStopMode = 'stop'): Promise<boolean> {
         try {
-            return await this.store.sessions.whileStoppingSession(sessionId,
-                () => this.stopSessionProcess(sessionId, upgradeParkReason !== undefined), upgradeParkReason)
+            return await this.store.sessions.whileStoppingSession(sessionId, mode,
+                () => this.stopSessionProcess(sessionId, mode === 'upgrade'))
         } finally {
             this.archiveDrainedGenerations.delete(sessionId)
         }
@@ -4416,17 +4417,13 @@ export class SyncEngine {
         }
         this.historyActionsInFlight.add(sessionId)
         try {
-            await this.parkSessionUnlocked(sessionId, 'Parked from hub (process stopped, kept in list)')
+            await this.stopSessionForLifecycleChange(sessionId)
+            this.sessionCache.markSessionParkedFromHub(sessionId, 'Parked from hub (process stopped, kept in list)')
+            this.emitCliSessionMetadataUpdate(sessionId)
+            this.finishStoppedSession(sessionId)
         } finally {
             this.historyActionsInFlight.delete(sessionId)
         }
-    }
-
-    private async parkSessionUnlocked(sessionId: string, reason: string, upgrading = false): Promise<void> {
-        await this.stopSessionForLifecycleChange(sessionId, upgrading ? reason : undefined)
-        this.sessionCache.markSessionParkedFromHub(sessionId, reason)
-        this.emitCliSessionMetadataUpdate(sessionId)
-        this.finishStoppedSession(sessionId)
     }
 
     /** Apply only after archive succeeds, so the final flushed transcript is covered. */

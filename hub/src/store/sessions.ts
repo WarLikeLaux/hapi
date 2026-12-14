@@ -588,6 +588,8 @@ export type SessionMetadataUpdateOptions = {
     titleOperation?: 'user' | 'pin' | 'transfer' | 'unlock'
 }
 
+export type SessionStopMode = 'stop' | 'upgrade'
+
 export function updateSessionMetadata(
     db: Database,
     id: string,
@@ -595,7 +597,7 @@ export function updateSessionMetadata(
     expectedVersion: number,
     namespace: string,
     options?: SessionMetadataUpdateOptions,
-    stopArchiveMode?: { upgradeParkReason?: string }
+    stopMode?: SessionStopMode
 ): VersionedUpdateResult<unknown | null> {
     const now = Date.now()
     const touchUpdatedAt = options?.touchUpdatedAt !== false
@@ -625,18 +627,15 @@ export function updateSessionMetadata(
                 merged = preserveHubArchiveOnMerged(prior, merged)
             }
 
-            if (stopArchiveMode && isArchivedSessionMetadata(merged)) {
-                if (stopArchiveMode.upgradeParkReason !== undefined) {
-                    // Keep the upgrade's restart state durable even if the hub exits mid-stop.
-                    merged = parkedSessionMetadata(merged, stopArchiveMode.upgradeParkReason)
-                } else if (!isArchivedSessionMetadata(prior)) {
-                    // A CLI archive can arrive before runner cleanup is confirmed. Accept
-                    // the other metadata and leave the lifecycle decision to the hub.
-                    const before = isPlainObject(prior) ? prior : {}
-                    for (const key of ['lifecycleState', 'lifecycleStateSince', 'archivedBy', 'archiveReason']) {
-                        if (before[key] !== undefined) merged[key] = before[key]
-                        else delete merged[key]
-                    }
+            if (stopMode && isArchivedSessionMetadata(merged) && !isArchivedSessionMetadata(prior)) {
+                // The CLI can flush archive metadata before runner cleanup is confirmed.
+                // The hub owns the lifecycle decision and an upgrade keeps restart intent.
+                const before = isPlainObject(prior) ? prior : {}
+                const keys = ['lifecycleState', 'lifecycleStateSince', 'archivedBy', 'archiveReason']
+                if (stopMode === 'upgrade') keys.push('restoreOnRestart')
+                for (const key of keys) {
+                    if (before[key] !== undefined) merged[key] = before[key]
+                    else delete merged[key]
                 }
             }
 

@@ -1638,7 +1638,10 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
               if (!await prepareSessionStop(sessionId, pid, persistedResumeProcesses.get(pid)?.processStartMarker)) return 'still_alive';
               // Preparation can outlive the target generation (same recheck as
               // the raw-PID path): never signal a dead or recycled PID.
-              if (!isProcessAlive(pid)) return await finishWithOrphanSweep('already_gone');
+              if (!isProcessAlive(pid)) {
+                if (!session.childProcess) onChildExited(pid);
+                return await finishWithOrphanSweep('already_gone');
+              }
               const trackedMarker = persistedResumeProcesses.get(pid)?.processStartMarker;
               if (trackedMarker && getProcessStartMarker(pid) !== trackedMarker) return 'unknown';
               const reportStop: Parameters<typeof killProcessTreeByPid>[2] = report => {
@@ -1695,6 +1698,8 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
           pidToRequestedSessionId.delete(pid);
           pidToConfirmedSessionId.delete(pid);
           if (persistedResumeProcesses.delete(pid)) persistResumeProcesses();
+          // An adopted process has no exit listener to release its spawn slot.
+          if (!session.childProcess) releaseRecoveredSpawnDedupe(pid, existingSessionIdByChildPid, spawnSession);
           logger.debug(`[RUNNER RUN] Removed terminated session ${sessionId} from tracking`);
           return await finishWithOrphanSweep('stopped');
         }
