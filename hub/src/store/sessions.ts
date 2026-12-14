@@ -582,6 +582,9 @@ export type SessionMetadataUpdateOptions = {
     touchUpdatedAt?: boolean
     allowUnarchive?: boolean
     preservePreallocation?: boolean
+    // Exact archive-metadata restore: keep `lifecycleStateSince` absent when
+    // the snapshot had none instead of stamping a fresh close time.
+    skipLifecycleStateSinceStamp?: boolean
     titleOperation?: 'user' | 'pin' | 'transfer' | 'unlock'
 }
 
@@ -644,8 +647,9 @@ export function updateSessionMetadata(
                 if (wasArchived && isPlainObject(prior)) {
                     if (prior.lifecycleStateSince === undefined) delete merged.lifecycleStateSince
                     else merged.lifecycleStateSince = prior.lifecycleStateSince
-                } else if (typeof merged.lifecycleStateSince !== 'number'
-                    || (isPlainObject(prior) && prior.lifecycleStateSince === merged.lifecycleStateSince)) {
+                } else if (!options?.skipLifecycleStateSinceStamp
+                    && (typeof merged.lifecycleStateSince !== 'number'
+                        || (isPlainObject(prior) && prior.lifecycleStateSince === merged.lifecycleStateSince))) {
                     merged.lifecycleStateSince = now
                 }
             }

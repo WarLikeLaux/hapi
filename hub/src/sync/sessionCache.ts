@@ -2197,7 +2197,7 @@ export class SessionCache {
                 next,
                 session.metadataVersion,
                 session.namespace,
-                { touchUpdatedAt: false }
+                { touchUpdatedAt: false, skipLifecycleStateSinceStamp: true }
             )
 
             if (result.result === 'error') {
