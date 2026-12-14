@@ -6,7 +6,7 @@ import type { LocalSessionImportApi, LocalSessionListItem } from '@/lib/localSes
 import { apiErrorMessage } from '@/api/client'
 import { useProjectPreferences } from '@/hooks/useProjectPreferences'
 import { ProjectManager } from './ProjectManager'
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { ApiClient } from '@/api/client'
 import type { CodexDuplicateSessionGroup, CodexLocalSessionSummary, Machine, OpencodeLocalSessionSummary, PiLocalSessionSummary, Session } from '@/types/api'
 import { MUSE_SPARK_MODEL_ID, getClaudeModelChoices, getClaudeEffortLevelsForModel, resolveClaudeEffortForModel, getDefaultOpencodeReasoningEffort, isKnownFlavor, isRemovedAgyModel, resolveHapiYoloPermissionMode, type CodexCollaborationMode, type GrokPermissionMode, type PermissionMode, type CopilotAgentMode } from '@hapi/protocol'
@@ -32,8 +32,9 @@ import { useSessions } from '@/hooks/queries/useSessions'
 import { useActiveSuggestions } from '@/hooks/useActiveSuggestions'
 import { useDirectoryAutocomplete, useDirectorySuggestions } from '@/hooks/useDirectorySuggestions'
 import { useLastUsedMachine } from '@/hooks/useLastUsedMachine'
+import { getMachineTitle } from '@/hooks/useMachineLabels'
 import { getRecentProjectPaths } from '@/hooks/useRecentProjectPaths'
-import { useProjectPaths } from '@/hooks/useProjectPaths'
+import { getProjectPaths } from '@/hooks/useProjectPaths'
 import { useSessionContextFilter } from '@/hooks/useSessionContextFilter'
 import { useSessionContextHubSync } from '@/hooks/useSessionContextHubSync'
 import { useTranslation } from '@/lib/use-translation'
@@ -73,7 +74,8 @@ import { OpencodeImportActions } from './OpencodeImportActions'
 import { OpencodeSessionImportDialog } from '@/components/OpencodeSessionImportDialog'
 import { PiImportActions } from './PiImportActions'
 import { clearBatchImportedCodexSelection, resolveCodexImportRedirectSessionId } from './codexImportMerge'
-import { DirectorySection } from './DirectorySection'
+import { DirectorySection, DirectoryStatus, MachineProjectShortcuts } from './DirectorySection'
+import { getPathDisplayName } from '@/utils/path'
 import { CopilotAgentModeSelector } from './CopilotAgentModeSelector'
 import { FastModeSelector } from './FastModeSelector'
 import { MuteControl } from './MuteControl'
@@ -160,6 +162,8 @@ export function NewSession(props: {
     const { sessions, isLoading: sessionsLoading, refetch: refetchSessions } = useSessions(props.api)
     const projectPreferences = useProjectPreferences(props.api)
     const [projectManagerOpen, setProjectManagerOpen] = useState(false)
+    const [directoryOptionsOpen, setDirectoryOptionsOpen] = useState(false)
+    const directoryOptionsId = useId()
     const defaultApplied = useRef(false)
     const modelPreferences = useModelPreferences(props.api)
     const [modelManagerOpen, setModelManagerOpen] = useState(false)
@@ -407,9 +411,10 @@ export function NewSession(props: {
             ?? props.machines.find(m => m.id === getLastUsedMachineId())
             ?? props.machines.find(m => m.id === props.defaultMachineId)
             ?? props.machines[0]
+        const replacingOfflineMachine = defaultApplied.current && machineId !== null && machineId !== selected.id
         if (machineId !== selected.id) setMachineId(selected.id)
-        if (defaultApplied.current || projectPreferences.loading || sessionsLoading) return
-        if (props.initialDirectory === undefined) {
+        if (!replacingOfflineMachine && (defaultApplied.current || projectPreferences.loading || sessionsLoading)) return
+        if (replacingOfflineMachine || props.initialDirectory === undefined) {
             setDirectory(projectPreferences.projects.find(p => p.isDefault && p.machineId === selected.id)?.path
                 ?? resolveDefaultMachineDirectory(selected, getRecentProjectPaths(sessions, selected.id), projectPreferences.projects.filter(p => p.machineId === selected.id && p.hidden).map(p => p.path)))
         }
@@ -604,11 +609,23 @@ export function NewSession(props: {
 
     const hubContextSync = useSessionContextHubSync()
     const { workAliases, projectOverrides } = useSessionContextFilter(hubContextSync)
-    const { workPaths, recentPaths: filteredRecentPaths } = useProjectPaths(
-        sessions,
-        machineId,
-        { workAliases, projectOverrides, projects: projectPreferences.projects }
+    const projectGroups = useMemo(
+        () => props.machines.map(machine => ({
+            id: machine.id,
+            title: getMachineTitle(machine),
+            // A project on a new runner is useful as soon as it has been opened there.
+            ...getProjectPaths(sessions, machine.id, { workAliases, projectOverrides, projects: projectPreferences.projects }, Infinity, 1),
+            aliases: Object.fromEntries(projectPreferences.projects
+                .filter(project => project.machineId === machine.id && project.alias)
+                .map(project => [project.path, project.alias!]))
+        })),
+        [props.machines, sessions, workAliases, projectOverrides, projectPreferences.projects]
     )
+    const selectedProjects = projectGroups.find(group => group.id === machineId)
+    const workPaths = selectedProjects?.workPaths ?? []
+    const filteredRecentPaths = selectedProjects?.recentPaths ?? []
+    const onlineProjectGroups = projectGroups.filter(group => group.workPaths.length || group.recentPaths.length)
+    const hasProjectShortcuts = !projectManagerOpen && onlineProjectGroups.length > 0
 
     const trimmedDirectory = directory.trim()
     const deferredDirectory = useDeferredValue(trimmedDirectory)
@@ -1797,7 +1814,7 @@ export function NewSession(props: {
         }
     }, [agent])
 
-    const handleMachineChange = useCallback((newMachineId: string) => {
+    const handleMachineChange = useCallback((newMachineId: string, projectPath?: string) => {
         defaultApplied.current = true
         preserveRestoredDraftRef.current = false
         setMachineId(newMachineId)
@@ -1813,9 +1830,9 @@ export function NewSession(props: {
         setOpencodeImportSessions([])
         setOpencodeImportMachineId(null)
         const machine = props.machines.find((candidate) => candidate.id === newMachineId)
-        setDirectory(machine
+        setDirectory(projectPath ?? (machine
             ? projectPreferences.projects.find(p => p.isDefault && p.machineId === newMachineId)?.path ?? resolveDefaultMachineDirectory(machine, getRecentProjectPaths(sessions, newMachineId), projectPreferences.projects.filter(p => p.machineId === newMachineId && p.hidden).map(p => p.path))
-            : '')
+            : ''))
     }, [agent, sessions, props.machines, projectPreferences.projects])
 
     const handleChooseFolderClick = useCallback(() => {
@@ -1906,6 +1923,17 @@ export function NewSession(props: {
         defaultApplied.current = true
         setDirectory(path)
     }, [])
+
+    const handleMachineProjectClick = (projectMachineId: string, path: string) => {
+        clearSuggestions()
+        setSuppressSuggestions(true)
+        setDirectoryOptionsOpen(false)
+        if (projectMachineId === machineId) {
+            handlePathClick(path)
+        } else {
+            handleMachineChange(projectMachineId, path)
+        }
+    }
 
     const handleSuggestionSelect = useCallback((index: number) => {
         const suggestion = suggestions[index]
@@ -2004,7 +2032,7 @@ export function NewSession(props: {
     }
 
     async function handleCreate() {
-        if (!machineId || !trimmedDirectory || createInFlightRef.current) return
+        if (!machineId || !selectedMachine || !trimmedDirectory || createInFlightRef.current) return
 
         if (props.onStartChat && (initialPrompt.trim() || initialImages.length) && !continueFrom && !selectedCodexImportSession && !selectedPiImportSession && !selectedCursorImportSession) {
             props.onStartChat(buildCompositionState())
@@ -2258,7 +2286,7 @@ export function NewSession(props: {
         && serviceTier !== 'standard'
         && codexModelsState.isLoading
     const canCreate = Boolean(
-        machineId
+        selectedMachine
         && trimmedDirectory
         && !modelPreferences.loading
         && !isFormDisabled
@@ -2328,6 +2356,53 @@ export function NewSession(props: {
                     {t('newSession.continue.description', { title: getSessionTitle(continueFrom) })}
                 </div>
             ) : null}
+            {!props.editor && !modelManagerOpen && hasProjectShortcuts ? <div className="flex flex-col gap-3 px-3 py-3">
+                <MachineProjectShortcuts groups={onlineProjectGroups} machineId={machineId} directory={trimmedDirectory}
+                    isDisabled={isFormDisabled} onSelect={handleMachineProjectClick} />
+                <button type="button" aria-expanded={directoryOptionsOpen} aria-controls={directoryOptionsOpen ? directoryOptionsId : undefined}
+                    aria-label={t('newSession.projects.otherFolder')} aria-describedby={selectedProjects ? `${directoryOptionsId}-current` : undefined}
+                    onClick={() => setDirectoryOptionsOpen(open => !open)}
+                    className="flex min-w-0 items-center gap-2 self-start rounded-md border border-[var(--app-border)] px-2 py-1.5 text-xs text-[var(--app-fg)] hover:bg-[var(--app-subtle-bg)]">
+                    <span className="shrink-0">{t('newSession.projects.otherFolder')}</span>
+                    {selectedProjects ? <span id={`${directoryOptionsId}-current`} title={trimmedDirectory}
+                        className="truncate text-[var(--app-hint)]">
+                        {selectedProjects.title}{trimmedDirectory ? ` · ${getPathDisplayName(trimmedDirectory)}` : null}
+                    </span> : null}
+                    <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"
+                        className={`ml-auto size-3.5 shrink-0 text-[var(--app-hint)] ${directoryOptionsOpen ? 'rotate-180' : ''}`}>
+                        <path d="m4 6 4 4 4-4" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                </button>
+                {!directoryOptionsOpen && <DirectoryStatus message={directoryStatusMessage} tone={directoryStatusTone} />}
+            </div> : null}
+            {!props.editor && !modelManagerOpen && (!hasProjectShortcuts || directoryOptionsOpen) ? <div id={directoryOptionsId}>
+                <MachineSelector
+                    machines={props.machines}
+                    machineId={machineId}
+                    isLoading={props.isLoading}
+                    isDisabled={isFormDisabled}
+                    onChange={handleMachineChange}
+                />
+                <DirectorySection
+                    directory={directory}
+                    aliases={selectedProjects?.aliases}
+                    suggestions={suggestions}
+                    selectedIndex={selectedIndex}
+                    isDisabled={isFormDisabled}
+                    workPaths={projectManagerOpen ? workPaths : []}
+                    recentPaths={projectManagerOpen ? filteredRecentPaths : []}
+                    showShortcutHint={!hasProjectShortcuts && Boolean(selectedMachine?.metadata?.workspaceRoots?.length) && !sessionsLoading && !projectPreferences.loading}
+                    statusMessage={suggestions.length > 0 ? null : directoryStatusMessage}
+                    statusTone={directoryStatusTone}
+                    onDirectoryChange={handleDirectoryChange}
+                    onDirectoryFocus={handleDirectoryFocus}
+                    onDirectoryBlur={handleDirectoryBlur}
+                    onDirectoryKeyDown={handleDirectoryKeyDown}
+                    onSuggestionSelect={handleSuggestionSelect}
+                    onPathClick={handlePathClick}
+                    onChooseFolder={props.onChooseFolder ? handleChooseFolderClick : undefined}
+                />
+            </div> : null}
             {!props.editor && !projectManagerOpen && !modelManagerOpen ? <div className="px-3 py-3 text-sm">
                 {props.groupId || createdGroup ? <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-[var(--app-hint)]">{t('groups.newChatIn', { name: props.groupName ?? createdGroup?.name ?? '' })}</p>{muteControl}</div> : <>
                     <div className="flex flex-col gap-1.5 text-xs text-[var(--app-hint)]">
@@ -2339,39 +2414,11 @@ export function NewSession(props: {
                 </>}
                 {props.groupDefaultsUnavailable || (props.initialAgent && !agentAvailability.isLoading && !agentAvailability.error && !availableAgents.includes(props.initialAgent)) ? <p role="status" className="mt-2 text-xs text-[var(--app-hint)]">{t('groups.defaultsUnavailable')}</p> : null}
             </div> : null}
-            {!props.editor && !modelManagerOpen ? (
-                <MachineSelector
-                    machines={props.machines}
-                    machineId={machineId}
-                    isLoading={props.isLoading}
-                    isDisabled={isFormDisabled}
-                    onChange={handleMachineChange}
-                />
-            ) : null}
             {runnerSpawnError ? (
                 <div className="px-3 py-2 text-xs text-red-600">
                     Runner last spawn error: {runnerSpawnError}
                 </div>
             ) : null}
-            {!props.editor && !modelManagerOpen ? <DirectorySection
-                directory={directory}
-                aliases={Object.fromEntries(projectPreferences.projects.filter(p => p.machineId === machineId && p.alias).map(p => [p.path, p.alias!]))}
-                suggestions={suggestions}
-                selectedIndex={selectedIndex}
-                isDisabled={isFormDisabled}
-                workPaths={workPaths}
-                recentPaths={filteredRecentPaths}
-                showShortcutHint={Boolean(selectedMachine?.metadata?.workspaceRoots?.length) && !sessionsLoading && !projectPreferences.loading}
-                statusMessage={suggestions.length > 0 ? null : directoryStatusMessage}
-                statusTone={directoryStatusTone}
-                onDirectoryChange={handleDirectoryChange}
-                onDirectoryFocus={handleDirectoryFocus}
-                onDirectoryBlur={handleDirectoryBlur}
-                onDirectoryKeyDown={handleDirectoryKeyDown}
-                onSuggestionSelect={handleSuggestionSelect}
-                onPathClick={handlePathClick}
-                onChooseFolder={props.onChooseFolder ? handleChooseFolderClick : undefined}
-            /> : null}
             {!props.editor && projectManagerOpen ? <div className="pt-3">
                 {projectPreferences.loading ? <p role="status" className="px-3 py-2 text-xs text-[var(--app-hint)]">{t('newSession.projects.loading')}</p> : projectPreferences.error ? <p role="alert" className="px-3 py-2 text-xs text-red-600">{t('newSession.projects.loadError')} <button type="button" className="underline" onClick={() => void projectPreferences.retry()}>{t('button.retry')}</button></p> : <ProjectManager machineId={machineId} projects={projectPreferences.projects} knownPaths={[...workPaths, ...filteredRecentPaths]} save={projectPreferences.save} />}
             </div> : null}
