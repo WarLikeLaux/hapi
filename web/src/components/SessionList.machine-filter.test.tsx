@@ -76,7 +76,11 @@ function makeMachine(overrides: Partial<Machine> & { id: string }): Machine {
     }
 }
 
-function renderSessionList(sessions: SessionSummary[], machinesById?: Record<string, Machine>) {
+function renderSessionList(
+    sessions: SessionSummary[],
+    machinesById?: Record<string, Machine>,
+    machineLabelsById: Record<string, string> = { 'machine-1': 'Mint', 'machine-2': 'Teemo' }
+) {
     const list = (rows: SessionSummary[]) => (
         <SessionList
             sessions={rows}
@@ -87,7 +91,7 @@ function renderSessionList(sessions: SessionSummary[], machinesById?: Record<str
             isLoading={false}
             renderHeader={false}
             api={null}
-            machineLabelsById={{ 'machine-1': 'Mint', 'machine-2': 'Teemo' }}
+            machineLabelsById={machineLabelsById}
             machinesById={machinesById}
         />
     )
@@ -179,6 +183,40 @@ describe('SessionList machine filter', () => {
 
         expect(screen.getByRole('button', { name: /^Mint 1 / })).toBeVisible()
         expect(screen.queryByTestId('session-machine-label')).toBeNull()
+    })
+
+    it('uses the same decorative device icons in row labels and machine filters', () => {
+        const machines = [
+            { label: 'MAIN', device: 'laptop' },
+            { label: 'LENOVO', device: 'laptop' },
+            { label: 'R3', device: 'mini-pc' },
+            { label: 'Another machine with a long alias', device: null },
+        ]
+        renderSessionList(machines.map(({ label }, index) => makeSession({
+            id: `chat-${index}`,
+            active: true,
+            updatedAt: 100 - index,
+            metadata: { name: `Chat ${index}`, path: '/work/hapi', machineId: `machine-${index}` },
+        })), undefined, Object.fromEntries(machines.map(({ label }, index) => [`machine-${index}`, label])))
+
+        const filter = within(screen.getByRole('group', { name: 'Filter sessions by machine' }))
+        machines.forEach(({ label, device }, index) => {
+            const chip = filter.getByRole('button', { name: `${label} 1 Working + active` })
+            const row = within(screen.getByRole('button', { name: new RegExp(`^Chat ${index}`) }))
+            const rowLabel = row.getByTestId('session-machine-label')
+            expect(rowLabel).toHaveTextContent(label)
+
+            for (const container of [chip, rowLabel]) {
+                const icon = container.querySelector('[data-machine-device]')
+                if (device) {
+                    expect(icon).toHaveAttribute('data-machine-device', device)
+                    expect(icon).toHaveAttribute('aria-hidden', 'true')
+                } else {
+                    expect(icon).toBeNull()
+                }
+            }
+            expect(rowLabel.querySelector('svg')).toBeNull()
+        })
     })
 
     it('filters directory groups when a machine chip is selected', () => {

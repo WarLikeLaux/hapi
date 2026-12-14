@@ -1,5 +1,6 @@
 import { useId } from 'react'
 import { HoverTooltip } from '@/components/HoverTooltip'
+import { MachineDeviceIcon } from '@/components/MachineDeviceIcon'
 import { MachineHealthTooltipBody } from '@/components/MachineHealthIndicator'
 import type { MachineHealthPresentation } from '@/lib/machineHealth'
 import { useTranslation } from '@/lib/use-translation'
@@ -10,27 +11,6 @@ export type MachineFilterItem = {
     label: string
     activityCount: number
     healthPresentation: MachineHealthPresentation | null
-}
-
-type DeviceIcon = 'laptop' | 'mini-pc'
-
-function MachineDeviceIcon({ device }: { device: DeviceIcon }) {
-    return (
-        <span aria-hidden="true" data-machine-filter-device={device} className="relative block size-4 shrink-0">
-            {device === 'laptop' ? (
-                <>
-                    <span className="absolute inset-x-0.5 top-0.5 h-[9px] rounded-t-[2px] border-[1.5px] border-current" />
-                    <span className="absolute inset-x-0 bottom-[3px] h-[1.5px] rounded-full bg-current" />
-                </>
-            ) : (
-                <>
-                    <span className="absolute inset-x-0 top-[3px] h-[10px] rounded-[3px] border-[1.5px] border-current" />
-                    <span className="absolute left-[3.5px] top-[7px] h-[1.5px] w-[4px] rounded-full bg-current" />
-                    <span className="absolute right-[3.5px] top-[7px] size-[1.5px] rounded-full bg-current" />
-                </>
-            )}
-        </span>
-    )
 }
 
 function MachineFilterChip(props: {
@@ -62,8 +42,7 @@ function MachineFilterChip(props: {
                 'group-hover/chip:bg-[var(--app-secondary-bg)]',
                 'group-aria-pressed/chip:border-[color-mix(in_srgb,var(--app-link)_55%,transparent)] group-aria-pressed/chip:bg-[color-mix(in_srgb,var(--app-link)_17%,var(--app-bg))] group-aria-pressed/chip:text-[var(--app-link)]'
             )}>
-                {(label === 'MAIN' || label === 'LENOVO') && <MachineDeviceIcon device="laptop" />}
-                {label === 'R3' && <MachineDeviceIcon device="mini-pc" />}
+                <MachineDeviceIcon label={label} />
                 <span className="max-w-32 min-w-0 truncate">{label}</span>
                 <span aria-hidden="true" className="h-3 w-px shrink-0 bg-current opacity-35" />
                 <span className="shrink-0 tabular-nums">
