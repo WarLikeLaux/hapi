@@ -128,7 +128,7 @@ import { getSessionTitle, hasSessionTitleSignal } from '@/lib/sessionTitle'
 import { getWorktreeSessionLabel } from '@/lib/sessionWorktreeLabel'
 import { formatReopenError } from '@/lib/reopenError'
 import { resolveCursorReopenGate } from '@/lib/sessionResume'
-import { getSessionProjectLabel, getSessionProjectPath } from '@/lib/sessionProjectLabel'
+import { disambiguateProjectGroupTitles, type ProjectGroupTitleInput } from '@/lib/sessionProjectLabel'
 import { retargetSharePendingTransfer } from '@/lib/sharePendingState'
 import type { Machine } from '@/types/api'
 import { getMachinePlatform, presentMachineHealth } from '@/lib/machineHealth'
@@ -138,7 +138,7 @@ import { sortMachinesByOrder } from '@/lib/machine-order'
 import { useTransientScrollbar } from '@/hooks/useTransientScrollbar'
 import { SessionRowSummary, type SessionActivityTimeBasis } from '@/components/SessionRowSummary'
 import { Spinner } from '@/components/Spinner'
-import { getPathDisplayName, getPathDisplayNames } from '@/utils/path'
+import { basename } from '@/utils/path'
 import { useAnchoredMenu } from '@/hooks/useAnchoredMenu'
 import { useSessionGitBranch } from '@/hooks/queries/useSessionGitBranch'
 import { MessageSearchResults } from '@/components/MessageSearchResults'
@@ -201,8 +201,12 @@ function getSessionProjectDirectory(session: SessionSummary): string {
     return session.metadata?.worktree?.basePath ?? session.metadata?.path ?? 'Other'
 }
 
+function getProjectKey(machineId: string | null | undefined, directory: string): string {
+    return `${machineId ?? UNKNOWN_MACHINE_ID}::${directory}`
+}
+
 function getSessionProjectKey(session: SessionSummary): string {
-    return `${session.metadata?.machineId ?? UNKNOWN_MACHINE_ID}::${getSessionProjectDirectory(session)}`
+    return getProjectKey(session.metadata?.machineId, getSessionProjectDirectory(session))
 }
 
 function isParkedSession(session: SessionSummary): boolean {
@@ -463,7 +467,7 @@ export function groupSessionsByDirectory(
                 (max, s) => Math.max(max, s.updatedAt),
                 -Infinity
             )
-            const displayName = displayNames?.get(group.directory) ?? getPathDisplayName(group.directory)
+            const displayName = displayNames?.get(key) ?? basename(group.directory)
 
             return {
                 key,
@@ -1580,14 +1584,24 @@ export function SessionList(props: {
     )
     const projectPreferences = useProjectPreferences(api)
     const projectDisplayNames = useMemo(() => {
-        const names = getPathDisplayNames(sidebarSessions.map(getSessionProjectDirectory))
-        for (const project of projectPreferences.projects) if (project.alias) names.set(project.path, project.alias)
+        const projectsByKey = new Map<string, ProjectGroupTitleInput>()
+        for (const session of sidebarSessions) {
+            const key = getSessionProjectKey(session)
+            projectsByKey.set(key, {
+                key,
+                machineId: session.metadata?.machineId ?? null,
+                directory: getSessionProjectDirectory(session),
+            })
+        }
+
+        const names = disambiguateProjectGroupTitles([...projectsByKey.values()])
+        for (const project of projectPreferences.projects) {
+            if (project.alias) names.set(getProjectKey(project.machineId, project.path), project.alias)
+        }
         return names
     }, [sidebarSessions, projectPreferences.projects])
-    const getProjectDisplayName = (session: SessionSummary): string => {
-        const path = getSessionProjectDirectory(session)
-        return projectDisplayNames.get(path) ?? getPathDisplayName(path)
-    }
+    const getProjectDisplayName = (session: SessionSummary): string =>
+        projectDisplayNames.get(getSessionProjectKey(session)) ?? basename(getSessionProjectDirectory(session))
     // Every session visible in the sidebar counts, active (working) ones
     // included: "mark all as read" must clear every unread dot on the list,
     // and the button must never disappear while any unread session exists.

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('@/hooks/useShowProjectGroups', () => ({ useShowProjectGroups: () => ({ showProjectGroups: true }) }))
 import type { ReactNode } from 'react'
 import type { SessionSummary, Machine } from '@/types/api'
+import type { ProjectPreference } from '@/api/client'
 import { I18nProvider } from '@/lib/i18n-context'
 import { AppContextTestProvider } from '@/test/app-context'
 import { ToastProvider } from '@/lib/toast-context'
@@ -40,13 +41,14 @@ function makeSession(overrides: Partial<SessionSummary> & { id: string }): Sessi
     }
 }
 
-function renderWithProviders(children: ReactNode) {
+function renderWithProviders(children: ReactNode, projects?: ProjectPreference[]) {
     const queryClient = new QueryClient({
         defaultOptions: {
             queries: { retry: false },
             mutations: { retry: false },
         }
     })
+    if (projects) queryClient.setQueryData(['project-preferences'], { projects })
 
     return render(children, { wrapper: ({ children }) => (
         <QueryClientProvider client={queryClient}>
@@ -79,7 +81,8 @@ function makeMachine(overrides: Partial<Machine> & { id: string }): Machine {
 function renderSessionList(
     sessions: SessionSummary[],
     machinesById?: Record<string, Machine>,
-    machineLabelsById: Record<string, string> = { 'machine-1': 'Mint', 'machine-2': 'Teemo' }
+    machineLabelsById: Record<string, string> = { 'machine-1': 'Mint', 'machine-2': 'Teemo' },
+    projects?: ProjectPreference[]
 ) {
     const list = (rows: SessionSummary[]) => (
         <SessionList
@@ -95,7 +98,7 @@ function renderSessionList(
             machinesById={machinesById}
         />
     )
-    const view = renderWithProviders(list(sessions))
+    const view = renderWithProviders(list(sessions), projects)
     return (rows: SessionSummary[]) => view.rerender(list(rows))
 }
 
@@ -141,6 +144,54 @@ describe('SessionList machine filter', () => {
         expect(filter.queryByRole('button', { name: /^All/ })).toBeNull()
         expect(screen.getByText('hapi · Mint')).toBeTruthy()
         expect(screen.getByText('docs · Teemo')).toBeTruthy()
+    })
+
+    it('keeps project badges and group headings compact across machines', () => {
+        const lenovo = { path: '/home/shandori/code', machineId: 'machine-1' }
+        const r3 = { path: '/home/warlikelaux/code', machineId: 'machine-2' }
+        renderSessionList([
+            makeSession({ id: 'lenovo-active', active: true, metadata: { ...lenovo, name: 'LENOVO chat' } }),
+            makeSession({ id: 'r3-active', active: true, metadata: { ...r3, name: 'R3 chat' } }),
+            makeSession({ id: 'lenovo-inactive', metadata: { ...lenovo, name: 'LENOVO previous chat' } }),
+            makeSession({ id: 'r3-inactive', metadata: { ...r3, name: 'R3 previous chat' } }),
+        ], undefined, { 'machine-1': 'LENOVO', 'machine-2': 'R3' })
+
+        for (const [label, { path }] of [['LENOVO', lenovo], ['R3', r3]] as const) {
+            const row = within(screen.getByRole('button', { name: new RegExp(`^${label} chat`) }))
+            const badge = row.getByTestId('session-project-label')
+            expect(badge.textContent).toBe('code')
+            expect(badge.parentElement).toHaveAttribute('title', `code — ${path} · ${label}`)
+            expect(row.getByTestId('session-machine-label')).toHaveTextContent(label)
+            expect(screen.getByText(`code · ${label}`)).toBeVisible()
+        }
+    })
+
+    it('includes the distinguishing parent for different projects on the same machine', () => {
+        renderSessionList([
+            makeSession({ id: 'work', active: true, metadata: { name: 'Work chat', path: '/work/code', machineId: 'machine-1' } }),
+            makeSession({ id: 'archive', active: true, metadata: { name: 'Archive chat', path: '/archive/code', machineId: 'machine-1' } }),
+            makeSession({ id: 'remote', active: true, metadata: { name: 'Remote chat', path: '/home/user/code', machineId: 'machine-2' } }),
+        ])
+
+        for (const [name, path] of [['Work', 'work/code'], ['Archive', 'archive/code'], ['Remote', 'code']]) {
+            const row = within(screen.getByRole('button', { name: new RegExp(`^${name} chat`) }))
+            expect(row.getByTestId('session-project-label').textContent).toBe(path)
+        }
+    })
+
+    it('applies a project alias to its machine when another machine has the same path', () => {
+        const path = '/work/code'
+        renderSessionList([
+            makeSession({ id: 'mint', active: true, metadata: { name: 'Mint chat', path, machineId: 'machine-1' } }),
+            makeSession({ id: 'teemo', active: true, metadata: { name: 'Teemo chat', path, machineId: 'machine-2' } }),
+        ], undefined, undefined, [
+            { machineId: 'machine-1', path, alias: 'Work projects', section: 'auto', priority: false, isDefault: false },
+        ])
+
+        const mint = within(screen.getByRole('button', { name: /^Mint chat/ }))
+        const teemo = within(screen.getByRole('button', { name: /^Teemo chat/ }))
+        expect(mint.getByTestId('session-project-label').textContent).toBe('Work projects')
+        expect(teemo.getByTestId('session-project-label').textContent).toBe('code')
     })
 
     it('shows each machine alias beside the project in All and hides it when filtered', () => {
