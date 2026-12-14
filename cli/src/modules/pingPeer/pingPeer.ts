@@ -17,6 +17,7 @@ import {
     isObject,
     isSteeringSupportedForSession,
     hasActiveSteeringTurn,
+    SESSION_AGENT_CLOSE_PROTECTED,
     type MessageDeliveryMode,
 } from '@hapi/protocol'
 import { normalizeSessionIdPrefix } from '@hapi/protocol/sessionCitation'
@@ -76,6 +77,7 @@ export type PingPeerSessionSummary = {
         path?: string | null
         machineId?: string | null
         lifecycleState?: string | null
+        agentCloseProtected?: boolean
         piSessionId?: string
         cursorSessionId?: string | null
         cursorSessionProtocol?: 'acp' | 'stream-json' | null
@@ -1287,6 +1289,9 @@ export async function archivePeer(options: ArchivePeerOptions): Promise<{ sessio
     if (!live.active && live.metadata?.lifecycleState === 'archived') {
         return { sessionId, alreadyArchived: true }
     }
+    if (live.metadata?.agentCloseProtected) {
+        throw new PingPeerError('archive_failed', SESSION_AGENT_CLOSE_PROTECTED.error)
+    }
     if (!live.active) {
         throw new PingPeerError('archive_failed', `session ${sessionId} is inactive and cannot be archived`)
     }
@@ -1296,7 +1301,7 @@ export async function archivePeer(options: ArchivePeerOptions): Promise<{ sessio
 
     const response = await http.post(
         `${apiUrl}/api/sessions/${encodeURIComponent(sessionId)}/archive`,
-        {},
+        { source: 'agent' },
         {
             headers: authHeaders(jwt),
             timeout: 30_000,

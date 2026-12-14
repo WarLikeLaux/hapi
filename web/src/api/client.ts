@@ -1418,7 +1418,7 @@ export class ApiClient {
         try {
             await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/${action}`, {
                 method: 'POST',
-                body: JSON.stringify({})
+                body: JSON.stringify(action === 'archive' ? { source: 'user' } : {})
             })
         } catch (error) {
             if (error instanceof ApiError) {
@@ -2035,6 +2035,12 @@ export class ApiClient {
     async setSessionMuted(sessionId: string, muted: boolean): Promise<void> {
         await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/mute`, {
             method: 'PUT', body: JSON.stringify({ muted })
+        })
+    }
+
+    async setSessionAgentCloseProtected(sessionId: string, protectedFromAgent: boolean): Promise<void> {
+        await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/agent-close-protection`, {
+            method: 'PUT', body: JSON.stringify({ protected: protectedFromAgent })
         })
     }
 

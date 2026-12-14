@@ -265,7 +265,9 @@ function SessionsPage() {
         active: false,
         metadata: { ...session.metadata, path: session.metadata?.path ?? '', lifecycleState: SESSION_LIFECYCLE_PARKED },
     } : session) : sessions, [sessions, pendingParks])
-    const groupedIds = useMemo(() => new Set(groupState.groups.flatMap(g => g.members.map(m => m.sessionId))), [groupState.groups])
+    const groupedIds = useMemo(() => new Set(groupState.groups.flatMap(g => [
+        ...g.members.map(m => m.sessionId), ...(g.closedChats ?? []).map(chat => chat.sessionId),
+    ])), [groupState.groups])
     const groupedSessions = useMemo(() => sidebarSessions.filter(s => groupedIds.has(s.id)), [sidebarSessions, groupedIds])
     const standaloneSessions = useMemo(() => sidebarSessions.filter(s => !groupedIds.has(s.id)), [sidebarSessions, groupedIds])
     const updateGroup = async (group: SessionGroup, patch: UpdateSessionGroup) => {
@@ -308,7 +310,12 @@ function SessionsPage() {
         () => machines.some(m => (m.metadata?.workspaceRoots?.length ?? 0) > 0),
         [machines]
     )
-    const selectedGroup = groupState.groups.find(group => groupRoute ? group.id === groupRoute.groupId : creationGroupId ? group.id === creationGroupId : group.members.some(m => m.sessionId === selectedSessionId))
+    const selectedGroup = groupState.groups.find(group => {
+        if (groupRoute) return group.id === groupRoute.groupId
+        if (creationGroupId) return group.id === creationGroupId
+        return group.members.some(member => member.sessionId === selectedSessionId)
+            || group.closedChats?.some(chat => chat.sessionId === selectedSessionId)
+    })
     const selectedSession = useMemo(
         () => selectedSessionId ? sessions.find((session) => session.id === selectedSessionId) ?? null : null,
         [selectedSessionId, sessions]

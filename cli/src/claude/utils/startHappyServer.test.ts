@@ -1111,7 +1111,8 @@ describe('startHappyServer close_session', () => {
     it.each([['native-client', true, 1], ['hapi-stdio-bridge', false, 0]] as const)(
         'binds closure to this client and defers shared Codex receipts (%s)', async (name, emitTitleSummary, calls) => {
             const requestCloseAfterTurn = vi.fn(async () => {})
-            const session = { sessionId: 'self', updateMetadata: vi.fn(), requestCloseAfterTurn } as unknown as ApiSessionClient
+            const checkAgentCloseAllowed = vi.fn(async () => {})
+            const session = { sessionId: 'self', updateMetadata: vi.fn(), requestCloseAfterTurn, checkAgentCloseAllowed } as unknown as ApiSessionClient
             const server = await startHappyServer(session, { emitTitleSummary })
             const mcp = new Client({ name, version: '1.0.0' })
             try {
@@ -1121,6 +1122,13 @@ describe('startHappyServer close_session', () => {
                 const result = await mcp.callTool({ name: 'close_session', arguments: {} }) as ToolResult
                 expect(result.isError).toBe(false)
                 expect(requestCloseAfterTurn).toHaveBeenCalledTimes(calls)
+                expect(checkAgentCloseAllowed).toHaveBeenCalledTimes(1 - calls)
+                const deny = new Error('The user has disabled agent closing for this session.')
+                requestCloseAfterTurn.mockRejectedValueOnce(deny)
+                checkAgentCloseAllowed.mockRejectedValueOnce(deny)
+                const protectedResult = await mcp.callTool({ name: 'close_session', arguments: {} }) as ToolResult
+                expect(protectedResult.isError).toBe(true)
+                expect(protectedResult.content?.[0]?.text).toContain(deny.message)
             } finally {
                 await mcp.close()
                 server.stop()

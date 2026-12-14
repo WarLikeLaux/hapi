@@ -100,6 +100,11 @@ export function mergeSessionMetadataForSessionMerge(
         changed = true
     }
 
+    if (typeof oldObj.agentCloseProtected === 'boolean' && typeof newObj.agentCloseProtected !== 'boolean') {
+        merged.agentCloseProtected = oldObj.agentCloseProtected
+        changed = true
+    }
+
     const oldSummary = oldObj.summary as { text?: unknown; updatedAt?: unknown } | undefined
     const newSummary = newObj.summary as { text?: unknown; updatedAt?: unknown } | undefined
     const oldUpdatedAt = typeof oldSummary?.updatedAt === 'number' ? oldSummary.updatedAt : null
@@ -549,6 +554,10 @@ export class SessionCache {
         if (!deferHistoryRecovery) this.deferredHistoryRecovery.delete(sessionId)
         this.sessions.set(sessionId, session)
         this.publisher.emit({ type: existing ? 'session-updated' : 'session-added', sessionId, namespace: stored.namespace, data: session })
+        if (existing?.metadata?.lifecycleState === 'archived' && metadata?.lifecycleState !== 'archived'
+            && this.store.groups.forSession(stored.namespace, sessionId)) {
+            this.publisher.emit({ type: 'groups-updated', namespace: stored.namespace })
+        }
         return session
     }
 
@@ -1645,11 +1654,19 @@ export class SessionCache {
     }
 
     async setSessionMuted(sessionId: string, muted: boolean): Promise<void> {
+        this.setSessionUserPreference(sessionId, { muted })
+    }
+
+    setSessionAgentCloseProtected(sessionId: string, agentCloseProtected: boolean): void {
+        this.setSessionUserPreference(sessionId, { agentCloseProtected })
+    }
+
+    private setSessionUserPreference(sessionId: string, preference: { muted: boolean } | { agentCloseProtected: boolean }): void {
         for (let attempt = 0; attempt < METADATA_RETRY_ATTEMPTS; attempt += 1) {
             const session = this.getSession(sessionId) ?? this.refreshSession(sessionId)
             if (!session) throw new Error('Session not found')
             const result = this.store.sessions.updateSessionMetadata(
-                sessionId, { ...(session.metadata ?? { path: '', host: '' }), muted },
+                sessionId, { ...(session.metadata ?? { path: '', host: '' }), ...preference },
                 session.metadataVersion, session.namespace, { touchUpdatedAt: false }
             )
             if (result.result === 'error') throw new Error('Failed to update session metadata')

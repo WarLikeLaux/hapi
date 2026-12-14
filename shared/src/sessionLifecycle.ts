@@ -6,6 +6,11 @@ export const SESSION_LIFECYCLE_IDLE = 'idle'
 export const SESSION_LIFECYCLE_PARKED = 'parked'
 export const SESSION_LIFECYCLE_ARCHIVED = 'archived'
 
+export const SESSION_AGENT_CLOSE_PROTECTED = {
+    code: 'session_agent_close_protected',
+    error: 'The user has disabled agent closing for this session.',
+} as const
+
 /**
  * True for the lifecycle values that mean "a CLI still owns this session".
  *

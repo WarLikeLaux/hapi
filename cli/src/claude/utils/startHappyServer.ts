@@ -450,7 +450,8 @@ function createHapiMcpServer(
             // Shared Codex descendants inherit the bridge. Only the root's live
             // tool receipt may arm closure, just like root title side effects.
             const deferredToRoot = !emitTitleSummary && mcp.server.getClientVersion()?.name === 'hapi-stdio-bridge';
-            if (!deferredToRoot) await client.requestCloseAfterTurn();
+            if (deferredToRoot) await client.checkAgentCloseAllowed();
+            else await client.requestCloseAfterTurn();
             return { content: [{ type: 'text' as const, text: 'Session close requested for the end of this turn. Send the final handoff now.' }], isError: false };
         } catch (error) {
             return { content: [{ type: 'text' as const, text: `Failed to request session close: ${error instanceof Error ? error.message : String(error)}` }], isError: true };

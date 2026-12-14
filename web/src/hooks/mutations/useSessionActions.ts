@@ -60,6 +60,7 @@ export function useSessionActions(
     setEffort: (effort: string | null) => Promise<void>
     setServiceTier: (serviceTier: string | null) => Promise<void>
     setMuted: (muted: boolean) => Promise<void>
+    setAgentCloseProtected: (protectedFromAgent: boolean) => Promise<void>
     renameSession: (name: string) => Promise<void>
     setExternalRefs: (refs: import('@/types/api').ExternalRef[]) => Promise<void>
     upsertExternalRef: (ref: import('@/types/api').ExternalRef) => Promise<void>
@@ -325,6 +326,14 @@ export function useSessionActions(
         onSuccess: () => void invalidateSession(),
     })
 
+    const agentCloseProtectionMutation = useMutation({
+        mutationFn: async (protectedFromAgent: boolean) => {
+            if (!api || !sessionId) throw new Error('Session unavailable')
+            await api.setSessionAgentCloseProtected(sessionId, protectedFromAgent)
+        },
+        onSuccess: () => void invalidateSession(),
+    })
+
     const renameMutation = useMutation({
         mutationFn: async (name: string) => {
             if (!api || !sessionId) {
@@ -435,6 +444,7 @@ export function useSessionActions(
         setEffort: effortMutation.mutateAsync,
         setServiceTier: serviceTierMutation.mutateAsync,
         setMuted: muteMutation.mutateAsync,
+        setAgentCloseProtected: agentCloseProtectionMutation.mutateAsync,
         renameSession: (name: string) => renameMutation.mutateAsync(name),
         setExternalRefs: externalRefsMutation.mutateAsync,
         upsertExternalRef: upsertExternalRefMutation.mutateAsync,
@@ -457,6 +467,7 @@ export function useSessionActions(
             || effortMutation.isPending
             || serviceTierMutation.isPending
             || muteMutation.isPending
+            || agentCloseProtectionMutation.isPending
             || renameMutation.isPending
             || externalRefsMutation.isPending
             || upsertExternalRefMutation.isPending

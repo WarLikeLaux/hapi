@@ -64,7 +64,7 @@ export {
     WorkGraphValidationError
 } from './workGraph'
 
-export const SCHEMA_VERSION: number = 54
+export const SCHEMA_VERSION: number = 55
 const REQUIRED_TABLES = [
     'session_launch_requests',
     'session_groups',
@@ -490,6 +490,7 @@ export class Store {
             51: () => this.migrateFromV51ToV52(),
             52: () => this.migrateFromV52ToV53(),
             53: () => createMachineOrderTable(this.db),
+            54: () => createSessionGroupTables(this.db),
         })
 
         if (currentVersion === 0) {

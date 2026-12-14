@@ -3,7 +3,7 @@ import { archivePeer, PingPeerError } from './pingPeer'
 
 const sessionId = '7d55ed21-8a9f-4309-b4f8-30069df36b4b'
 
-function createHttpMock(options: { thinking?: boolean; active?: boolean; lifecycleState?: string } = {}) {
+function createHttpMock(options: { thinking?: boolean; active?: boolean; lifecycleState?: string; agentCloseProtected?: boolean } = {}) {
     return {
         post: vi.fn(async (url: string) => {
             if (url.endsWith('/api/auth')) return { status: 200, data: { token: 'jwt' } }
@@ -22,7 +22,7 @@ function createHttpMock(options: { thinking?: boolean; active?: boolean; lifecyc
                             id: sessionId,
                             active: options.active ?? true,
                             thinking: options.thinking ?? false,
-                            metadata: { lifecycleState: options.lifecycleState ?? 'running' }
+                            metadata: { lifecycleState: options.lifecycleState ?? 'running', agentCloseProtected: options.agentCloseProtected }
                         }
                     }
                 }
@@ -41,7 +41,7 @@ describe('archivePeer', () => {
             .resolves.toEqual({ sessionId, alreadyArchived: false })
         expect(http.post).toHaveBeenCalledWith(
             `http://hub/api/sessions/${sessionId}/archive`,
-            {},
+            { source: 'agent' },
             expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer jwt' }) })
         )
     })
@@ -50,6 +50,13 @@ describe('archivePeer', () => {
         const http = createHttpMock({ thinking: true })
         await expect(archivePeer({ sessionId, apiUrl: 'http://hub', accessToken: 'secret', http: http as never }))
             .rejects.toMatchObject({ code: 'busy' } satisfies Partial<PingPeerError>)
+        expect(http.post).toHaveBeenCalledTimes(1)
+    })
+
+    it('reports the user restriction even when the peer is busy', async () => {
+        const http = createHttpMock({ thinking: true, agentCloseProtected: true })
+        await expect(archivePeer({ sessionId, apiUrl: 'http://hub', accessToken: 'secret', http: http as never }))
+            .rejects.toThrow('The user has disabled agent closing for this session.')
         expect(http.post).toHaveBeenCalledTimes(1)
     })
 

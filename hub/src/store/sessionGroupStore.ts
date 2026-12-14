@@ -1,5 +1,9 @@
 import type { Database } from 'bun:sqlite'
 import type { SessionGroup, UpdateSessionGroup } from '@hapi/protocol'
+import { MetadataSchema } from '@hapi/protocol/schemas'
+import { getSessionTitle } from '@hapi/protocol/sessionTitle'
+
+const archivedTitleMetadata = MetadataSchema.pick({ name: true, summary: true, promptTitle: true, path: true }).partial()
 
 export function createSessionGroupTables(db: Database): void {
     db.exec(`
@@ -12,7 +16,8 @@ export function createSessionGroupTables(db: Database): void {
         CREATE TABLE IF NOT EXISTS session_group_members (
             session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
             group_id TEXT NOT NULL REFERENCES session_groups(id) ON DELETE CASCADE,
-            position INTEGER NOT NULL, pinned INTEGER NOT NULL DEFAULT 0
+            position INTEGER NOT NULL, pinned INTEGER NOT NULL DEFAULT 0,
+            closed_individually INTEGER NOT NULL DEFAULT 0
         );
         CREATE INDEX IF NOT EXISTS idx_session_group_members_group ON session_group_members(group_id, position);
         CREATE TABLE IF NOT EXISTS session_group_creation_requests (
@@ -31,14 +36,23 @@ export function createSessionGroupTables(db: Database): void {
     if (!columns.some(column => column.name === 'parked')) {
         db.exec('ALTER TABLE session_groups ADD COLUMN parked INTEGER NOT NULL DEFAULT 0')
     }
+    const memberColumns = db.query('PRAGMA table_info(session_group_members)').all() as { name: string }[]
+    if (!memberColumns.some(column => column.name === 'closed_individually')) {
+        db.exec(`ALTER TABLE session_group_members ADD COLUMN closed_individually INTEGER NOT NULL DEFAULT 0;
+            UPDATE session_group_members SET closed_individually = 1
+            WHERE group_id IN (SELECT id FROM session_groups WHERE closed = 0)
+              AND session_id IN (SELECT id FROM sessions WHERE json_extract(metadata, '$.lifecycleState') = 'archived')`)
+    }
 }
 
-/** Runs inside the caller's metadata transaction so archive and detachment commit together. */
-export function detachSessionFromGroup(db: Database, sessionId: string, namespace: string): void {
+/** Record whether a closed chat should be skipped on explicit group reopen. */
+export function updateGroupSessionArchive(db: Database, sessionId: string, namespace: string, archived: boolean): void {
+    if (archived) {
+        db.query(`UPDATE session_group_members SET closed_individually = 1 WHERE session_id = ?
+            AND group_id IN (SELECT id FROM session_groups WHERE namespace = ? AND closed = 0)`).run(sessionId, namespace)
+    }
     db.query(`UPDATE session_groups SET version = version + 1, updated_at = ?
-        WHERE namespace = ? AND closed = 0 AND id IN (SELECT group_id FROM session_group_members WHERE session_id = ?)`).run(Date.now(), namespace, sessionId)
-    db.query(`DELETE FROM session_group_members WHERE session_id = ?
-        AND group_id IN (SELECT id FROM session_groups WHERE namespace = ? AND closed = 0)`).run(sessionId, namespace)
+        WHERE namespace = ? AND id IN (SELECT group_id FROM session_group_members WHERE session_id = ?)`).run(Date.now(), namespace, sessionId)
 }
 
 export class SessionGroupError extends Error {
@@ -48,16 +62,7 @@ export class SessionGroupError extends Error {
 /** Membership is separate from session metadata and never changes history or lifecycle. */
 export class SessionGroupStore {
     private readonly lifecycleOperations = new Set<string>()
-    constructor(private readonly db: Database) {
-        // Reconcile persisted membership from earlier previews or an offline archive.
-        this.db.transaction(() => {
-            const archived = this.db.query(`SELECT s.id, s.namespace FROM sessions s
-                JOIN session_group_members m ON m.session_id = s.id
-                JOIN session_groups g ON g.id = m.group_id
-                WHERE g.closed = 0 AND json_extract(s.metadata, '$.lifecycleState') = 'archived'`).all() as { id: string; namespace: string }[]
-            for (const session of archived) detachSessionFromGroup(this.db, session.id, session.namespace)
-        })()
-    }
+    constructor(private readonly db: Database) {}
 
     list(namespace: string): SessionGroup[] {
         const rows = this.db.query('SELECT id FROM session_groups WHERE namespace = ? ORDER BY updated_at DESC, id').all(namespace) as { id: string }[]
@@ -67,10 +72,24 @@ export class SessionGroupStore {
     get(namespace: string, id: string): SessionGroup | null {
         const row = this.db.query('SELECT id, name, version, updated_at AS updatedAt, pinned, parked, closed FROM session_groups WHERE id = ? AND namespace = ?').get(id, namespace) as (Omit<SessionGroup, 'members' | 'pinned' | 'parked' | 'closed'> & { pinned: number; parked: number; closed: number }) | null
         if (!row) return null
-        const members = this.db.query(`SELECT m.session_id AS sessionId, m.pinned FROM session_group_members m
+        const rows = this.db.query(`SELECT m.session_id AS sessionId, m.pinned, m.closed_individually AS closedIndividually,
+            CASE WHEN json_extract(s.metadata, '$.lifecycleState') = 'archived' THEN s.metadata END AS archivedMetadata
+            FROM session_group_members m
             JOIN sessions s ON s.id = m.session_id WHERE m.group_id = ? AND s.namespace = ?
-            ORDER BY m.pinned DESC, m.position, m.session_id`).all(id, namespace) as { sessionId: string; pinned: number }[]
-        return { ...row, pinned: Boolean(row.pinned), parked: Boolean(row.parked), closed: Boolean(row.closed), members: members.map(member => ({ ...member, pinned: Boolean(member.pinned) })) }
+            ORDER BY m.pinned DESC, m.position, m.session_id`).all(id, namespace) as {
+                sessionId: string; pinned: number; closedIndividually: number; archivedMetadata: string | null
+            }[]
+        const members = rows.filter(member => !member.archivedMetadata || !member.closedIndividually)
+            .map(({ sessionId, pinned }) => ({ sessionId, pinned: Boolean(pinned) }))
+        const closedChats = rows.flatMap(({ sessionId, archivedMetadata }) => {
+            if (!archivedMetadata) return []
+            const metadata = JSON.parse(archivedMetadata)
+            const timestamp = metadata.lifecycleStateSince
+            const closedAt = typeof timestamp === 'number' && timestamp > 0 && Number.isFinite(new Date(timestamp).getTime())
+                ? timestamp : null
+            return [{ sessionId, title: getSessionTitle({ id: sessionId, metadata: archivedTitleMetadata.safeParse(metadata).data }), closedAt }]
+        }).sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0))
+        return { ...row, pinned: Boolean(row.pinned), parked: Boolean(row.parked), closed: Boolean(row.closed), members, closedChats }
     }
 
     forSession(namespace: string, sessionId: string): SessionGroup | null {
@@ -118,9 +137,12 @@ export class SessionGroupStore {
                 if (previous && this.lifecycleOperations.has(previous.id)) throw new SessionGroupError('Group is opening or closing. Wait and retry.', 409)
                 if (previous) touched.add(previous.id)
             }
-            this.db.query('DELETE FROM session_group_members WHERE group_id = ?').run(id)
+            this.db.query(`DELETE FROM session_group_members WHERE group_id = ? AND (
+                closed_individually = 0 OR session_id NOT IN (
+                    SELECT id FROM sessions WHERE json_extract(metadata, '$.lifecycleState') = 'archived'
+                ))`).run(id)
             const insert = this.db.query(`INSERT INTO session_group_members (session_id, group_id, position, pinned) VALUES (?, ?, ?, ?)
-                ON CONFLICT(session_id) DO UPDATE SET group_id = excluded.group_id, position = excluded.position, pinned = excluded.pinned`)
+                ON CONFLICT(session_id) DO UPDATE SET group_id = excluded.group_id, position = excluded.position, pinned = excluded.pinned, closed_individually = 0`)
             input.members.forEach((member, position) => insert.run(member.sessionId, id, position, Number(member.pinned)))
             for (const groupId of touched) {
                 this.db.query('UPDATE session_groups SET version = version + 1, updated_at = ? WHERE id = ? AND namespace = ?').run(Date.now(), groupId, namespace)
@@ -136,8 +158,12 @@ export class SessionGroupStore {
         if (this.lifecycleOperations.has(id) || group.version !== version) {
             throw new SessionGroupError('Group changed or is busy. Reload and try again.', 409)
         }
-        // Persist the group before stopping its chats: archive callbacks must retain its tabs.
-        this.db.query('UPDATE session_groups SET closed = 1, parked = 0, version = version + 1, updated_at = ? WHERE id = ? AND namespace = ?').run(Date.now(), id, namespace)
+        // Explicit group reopening brings back only the chats stopped with the group.
+        this.db.transaction(() => {
+            this.db.query(`UPDATE session_group_members SET closed_individually = 0 WHERE group_id = ?
+                AND session_id NOT IN (SELECT id FROM sessions WHERE json_extract(metadata, '$.lifecycleState') = 'archived')`).run(id)
+            this.db.query('UPDATE session_groups SET closed = 1, parked = 0, version = version + 1, updated_at = ? WHERE id = ? AND namespace = ?').run(Date.now(), id, namespace)
+        })()
         this.lifecycleOperations.add(id)
         return this.get(namespace, id)!
     }
