@@ -62,7 +62,8 @@ export type MessageWindowState = {
 export const TAIL_UNIT_BUDGET = 120
 export const HISTORY_UNIT_BUDGET = 240
 const INITIAL_PAGE_SIZE = 50
-const OLDER_LOAD_MAX_PAGES = 256
+const INITIAL_EXCHANGES = 2
+const MAX_OLDER_PAGES_PER_LOAD = 256
 const AGENT_RUN_WINDOW_SIZE = 800
 const PAGE_SIZE = 200
 // A conversation unit can contain an entire test run. Keep both the raw
@@ -713,6 +714,23 @@ function countConversationUnits(messages: DecryptedMessage[]): number {
     return units
 }
 
+function hasInitialConversationCoverage(messages: DecryptedMessage[]): boolean {
+    let userUnits = 0
+    let agentUnits = 0
+    let inAgentRun = false
+    for (let index = messages.length - 1; index >= 0; index--) {
+        const message = messages[index]
+        if (isQueuedForInvocation(message) || optimisticMessage(message)) continue
+        const normalized = normalizeConversationUnitMessage(message)
+        if (!normalized || normalized.isSidechain) continue
+        if (normalized.role === 'user') userUnits++
+        if (normalized.role === 'agent' && !inAgentRun) agentUnits++
+        inAgentRun = normalized.role === 'agent'
+        if (userUnits >= INITIAL_EXCHANGES && agentUnits >= INITIAL_EXCHANGES) return true
+    }
+    return false
+}
+
 /**
  * Trim by conversation units instead of raw record counts. The newest (append
  * mode) or oldest (prepend mode) `maxUnits` units survive; queued messages are
@@ -1154,7 +1172,6 @@ async function runTailSync(api: ApiClient, sessionId: string): Promise<void> {
 
         if (!canIncrement) {
             const requestBaseline = new Map(getState(sessionId).messages.map((message) => [message.id, message]))
-            // Older pages are fetched when the reader scrolls into history.
             const response = await api.getMessages(sessionId, { limit: INITIAL_PAGE_SIZE })
             if (!isCurrentTailSync(sessionId, generation)) return
             updateState(sessionId, (previous) => {
@@ -1166,6 +1183,7 @@ async function runTailSync(api: ApiClient, sessionId: string): Promise<void> {
                     requestBaseline
                 })
             })
+            await loadInitialConversation(api, sessionId, generation)
             finishTailSync(sessionId, generation, null)
             return
         }
@@ -1241,6 +1259,7 @@ async function runTailSync(api: ApiClient, sessionId: string): Promise<void> {
         }
 
         await restoreLatestAfterTailSync(api, sessionId, generation)
+        await loadInitialConversation(api, sessionId, generation)
         finishTailSync(sessionId, generation, null)
     } catch (error) {
         if (!isCurrentTailSync(sessionId, generation)) return
@@ -1255,6 +1274,51 @@ async function runTailSync(api: ApiClient, sessionId: string): Promise<void> {
                 }
             }, 5_000)
         }
+    }
+}
+
+async function loadInitialConversation(api: ApiClient, sessionId: string, generation: number): Promise<void> {
+    if (getState(sessionId).viewMode !== 'tail') return
+    // The latest records can all belong to one collapsed tool run. Fill in
+    // conversational context so the user has a transcript to scroll through.
+    for (let page = 0; page < MAX_OLDER_PAGES_PER_LOAD; page++) {
+        const state = getState(sessionId)
+        const before = readPosition(state.oldestPositionAt, state.oldestPositionSeq)
+        if (state.syncGeneration !== generation || !state.hasMore || !before || state.resourceBudgetReached
+            || hasInitialConversationCoverage(state.messages) || countConversationUnits(state.messages) >= TAIL_UNIT_BUDGET) {
+            return
+        }
+
+        const response = await api.getMessages(sessionId, {
+            beforeAt: before.at,
+            beforeSeq: before.seq,
+            limit: PAGE_SIZE
+        })
+        if (!isCurrentTailSync(sessionId, generation) || response.page.epoch !== state.epoch) return
+        const nextBefore = pagePosition(response.page.nextBeforeAt, response.page.nextBeforeSeq)
+        if (response.page.hasMore && (!nextBefore || comparePosition(nextBefore, before) >= 0)) {
+            throw new Error('Message history cursor did not advance')
+        }
+
+        let trimmed = false
+        updateState(sessionId, (previous) => {
+            if (previous.syncGeneration !== generation || previous.epoch !== state.epoch) return previous
+            const incoming = response.messages.filter(shouldRetainWindowMessage)
+            const { kept, dropped, oldest, resourceBudgetReached } = trimToWindowBudget(
+                mergeMessages(previous.messages, incoming), TAIL_UNIT_BUDGET, 'append'
+            )
+            trimmed = dropped.length > 0
+            if (trimmed && previous.viewMode === 'history') return previous
+            const cursor = trimmed ? oldest : nextBefore
+            return buildState(previous, {
+                messages: kept,
+                hasMore: trimmed || response.page.hasMore,
+                oldestPositionAt: cursor?.at ?? null,
+                oldestPositionSeq: cursor?.seq ?? null,
+                resourceBudgetReached: previous.resourceBudgetReached || resourceBudgetReached
+            })
+        }, true)
+        if (trimmed) return
     }
 }
 
@@ -1437,7 +1501,7 @@ export async function fetchOlderMessages(
         // A single scroll restore must correspond to the complete batch. A
         // long assistant response can span several pages that all fold into
         // the same card, so do not publish intermediate versions of it.
-        for (let page = 0; page < OLDER_LOAD_MAX_PAGES; page++) {
+        for (let page = 0; page < MAX_OLDER_PAGES_PER_LOAD; page++) {
             const response = await api.getMessages(sessionId, {
                 beforeAt: cursor.at,
                 beforeSeq: cursor.seq,
