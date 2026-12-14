@@ -1369,6 +1369,7 @@ function NewSessionPage() {
         groupId,
         shareTransferId,
         continueFromSessionId,
+        returnedFromFolderBrowser,
     } = newSessionRoute.useSearch()
     const {
         session: continueFromSession,
@@ -1418,12 +1419,7 @@ function NewSessionPage() {
     }, [api, groupId, addToast, t, openCreatedSession, queryClient, shareTransferId])
 
     const handleChooseFolder = useCallback((args: { machineId: string | null; directory: string }) => {
-        // Forward the currently-selected machine so /browse opens scoped to
-        // it rather than falling back to `hapi:lastMachineId`, which can
-        // disagree if the user changed machines without yet creating a
-        // session. Preserve shareTransferId so a share-target spawn that
-        // detours through /browse still seeds the composer after success.
-        const search: { machineId?: string; groupId?: string; shareTransferId?: string; continueFromSessionId?: string } = {}
+        const search: { directory: string; machineId?: string; groupId?: string; shareTransferId?: string; continueFromSessionId?: string } = { directory: args.directory.trim() }
         if (groupId) search.groupId = groupId
         if (args.machineId) search.machineId = args.machineId
         if (shareTransferId) search.shareTransferId = shareTransferId
@@ -1477,6 +1473,7 @@ function NewSessionPage() {
                     groupName={creationGroup?.name}
                     initialDirectory={initialDirectory ?? (firstMachine ? firstChat?.metadata?.path : undefined)}
                     initialMachineId={initialMachineId ?? firstMachine?.id}
+                    returnedFromFolderBrowser={returnedFromFolderBrowser}
                     initialAgent={firstAgent}
                     groupDefaultsUnavailable={Boolean(firstChat && (!firstMachine || !firstAgent))}
                     continueFromSession={continueFromSession ?? undefined}
@@ -1492,7 +1489,7 @@ function BrowsePage() {
     const goBack = useAppGoBack()
     const { machines, defaultMachineId, isLoading: machinesLoading } = useMachines(api, true)
     const { t } = useTranslation()
-    const { machineId: initialMachineId, groupId, shareTransferId, continueFromSessionId } = browseRoute.useSearch()
+    const { machineId: initialMachineId, directory: initialDirectory, groupId, shareTransferId, continueFromSessionId } = browseRoute.useSearch()
 
     const handleStartSession = useCallback((machineId: string, directory: string) => {
         navigate({
@@ -1500,12 +1497,13 @@ function BrowsePage() {
             search: {
                 directory,
                 machineId,
+                ...(initialDirectory !== undefined ? { returnedFromFolderBrowser: true } : {}),
                 ...(groupId ? { groupId } : {}),
                 ...(shareTransferId ? { shareTransferId } : {}),
                 ...(continueFromSessionId ? { continueFromSessionId } : {}),
             }
         })
-    }, [groupId, continueFromSessionId, navigate, shareTransferId])
+    }, [groupId, continueFromSessionId, initialDirectory, navigate, shareTransferId])
 
     return (
         <div className="flex h-full min-h-0 flex-col">
@@ -1530,6 +1528,7 @@ function BrowsePage() {
                     machinesLoading={machinesLoading}
                     onStartSession={handleStartSession}
                     initialMachineId={initialMachineId}
+                    initialDirectory={initialDirectory}
                 />
             </div>
         </div>
@@ -1734,6 +1733,7 @@ type NewSessionSearch = {
     machineId?: string
     shareTransferId?: string
     continueFromSessionId?: string
+    returnedFromFolderBrowser?: boolean
 }
 
 const newSessionRoute = createRoute({
@@ -1741,6 +1741,7 @@ const newSessionRoute = createRoute({
     path: 'new',
     validateSearch: (search: Record<string, unknown>): NewSessionSearch => {
         const result: NewSessionSearch = {}
+        if (search.returnedFromFolderBrowser === true) result.returnedFromFolderBrowser = true
         if (typeof search.groupId === 'string' && search.groupId) result.groupId = search.groupId
         if (typeof search.directory === 'string' && search.directory) {
             result.directory = search.directory
@@ -1762,9 +1763,10 @@ const newSessionRoute = createRoute({
 const browseRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/browse',
-    validateSearch: (search: Record<string, unknown>): { machineId?: string; groupId?: string; shareTransferId?: string; continueFromSessionId?: string } => {
-        const result: { machineId?: string; groupId?: string; shareTransferId?: string; continueFromSessionId?: string } = {}
+    validateSearch: (search: Record<string, unknown>): { machineId?: string; directory?: string; groupId?: string; shareTransferId?: string; continueFromSessionId?: string } => {
+        const result: { machineId?: string; directory?: string; groupId?: string; shareTransferId?: string; continueFromSessionId?: string } = {}
         if (typeof search.groupId === 'string' && search.groupId) result.groupId = search.groupId
+        if (typeof search.directory === 'string') result.directory = search.directory.trim()
         if (typeof search.machineId === 'string' && search.machineId) {
             result.machineId = search.machineId
         }

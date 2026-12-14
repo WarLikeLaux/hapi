@@ -24,6 +24,45 @@ export function basename(path: string): string {
     return parts.length > 0 ? parts[parts.length - 1] : path
 }
 
+export function isWindowsPath(path: string): boolean {
+    return /^[A-Za-z]:(?:[\\/]|$)/.test(path) || path.includes('\\') || path.startsWith('//')
+}
+
+export function normalizeDirectoryPath(path: string): string {
+    const collapsed = path.replace(/[\\/]+/g, '/')
+    const normalized = /^[\\/]{2}[^\\/]/.test(path) ? `/${collapsed}` : collapsed
+    if (/^[A-Za-z]:\/?$/.test(normalized)) return `${normalized.slice(0, 2)}/`
+    return normalized === '/' ? normalized : normalized.replace(/\/+$/, '')
+}
+
+export function isSameDirectory(path: string, root: string): boolean {
+    const normalize = (value: string) => isWindowsPath(value)
+        ? normalizeDirectoryPath(value).toLowerCase()
+        : normalizeDirectoryPath(value)
+    return normalize(path) === normalize(root)
+}
+
+export function findContainingDirectoryRoot(path: string, roots: readonly string[]): string | undefined {
+    const windows = isWindowsPath(path)
+    const comparable = (value: string) => {
+        const normalized = normalizeDirectoryPath(value)
+        return windows ? normalized.toLowerCase() : normalized
+    }
+    const candidate = comparable(path)
+    let best: string | undefined
+    let bestLength = 0
+    for (const root of roots) {
+        if (isWindowsPath(root) !== windows) continue
+        const normalized = comparable(root)
+        if (normalized.length <= bestLength) continue
+        if (candidate === normalized || candidate.startsWith(normalized.endsWith('/') ? normalized : `${normalized}/`)) {
+            best = root
+            bestLength = normalized.length
+        }
+    }
+    return best
+}
+
 /** Format an individual path with enough parent context for compact pickers. */
 export function getPathDisplayName(path: string): string {
     if (path === 'Other') return path

@@ -712,7 +712,7 @@ describe('NewSession launch preferences', () => {
     it('starts the chat from the initial prompt on Enter and leaves modified or composing Enter alone', async () => {
         const launch = vi.fn().mockResolvedValue({ state: 'succeeded', sessionId: 'enter-chat' })
         await renderComposer(launch, { machines: [machine, secondMachine] })
-        fireEvent.click(screen.getByRole('radio', { name: 'New machine' }))
+        fireEvent.change(screen.getByRole('textbox', { name: 'newSession.directory' }), { target: { value: 'C:\\new-repo' } })
         const prompt = screen.getByRole('textbox', { name: 'newSession.initialPrompt' })
         fireEvent.change(prompt, { target: { value: 'Inspect this project' } })
         await waitFor(() => expect(screen.getByTestId('create')).toBeEnabled())
@@ -728,9 +728,8 @@ describe('NewSession launch preferences', () => {
         const launch = vi.fn()
         mocks.spawnSession.mockResolvedValue({ type: 'success', sessionId: 'ordinary-chat' })
         const { createGroup } = await renderComposer(launch)
-        const machineField = screen.getByRole('group', { name: 'newSession.machine' })
-        expect(within(machineField).getAllByRole('radio')).toHaveLength(1)
-        expect(within(machineField).getByRole('radio', { name: 'Current machine' })).toBeChecked()
+        expect(screen.queryByRole('group', { name: 'newSession.machine' })).toBeNull()
+        expect(screen.getByRole('textbox', { name: 'newSession.directory' })).toHaveValue('C:\\repo')
         expect(screen.getByRole('textbox', { name: /^groups\.name(?: |$)/ })).toHaveValue('')
         expect(screen.queryByRole('checkbox', { name: 'groups.createWithChat' })).toBeNull()
         expect(screen.queryByRole('article')).toBeNull()
@@ -752,12 +751,12 @@ describe('NewSession launch preferences', () => {
         const { rerender, unmount } = render(<NewSession {...props} machines={[machine]} />)
 
         rerender(<NewSession {...props} machines={[machine, secondMachine]} />)
-        const machineField = screen.getByRole('group', { name: 'newSession.machine' })
-        expect(within(machineField).getByRole('radio', { name: 'Current machine' })).toBeChecked()
-        const newMachine = within(machineField).getByRole('radio', { name: /^New machine$/ })
-        expect(newMachine).not.toBeChecked()
-        fireEvent.click(newMachine)
-        expect(newMachine).toBeChecked()
+        const directory = screen.getByRole('textbox', { name: 'newSession.directory' })
+        expect(directory).toHaveAccessibleDescription('Current machine')
+        fireEvent.change(directory, { target: { value: 'C:\\new-repo-backup' } })
+        expect(directory).toHaveAccessibleDescription('Current machine')
+        fireEvent.change(directory, { target: { value: 'C:\\new-repo' } })
+        expect(directory).toHaveAccessibleDescription('New machine')
         await waitFor(() => expect(screen.getByTestId('create')).toBeEnabled())
         fireEvent.click(screen.getByTestId('create'))
         await waitFor(() => expect(mocks.onSuccess).toHaveBeenCalledWith('group-chat', true))
@@ -765,16 +764,23 @@ describe('NewSession launch preferences', () => {
 
         unmount()
         render(<NewSession api={api} machines={[machine, secondMachine]} onSuccess={mocks.onSuccess} onCancel={() => {}} />)
-        expect(screen.getByRole('radio', { name: 'New machine' })).toBeChecked()
+        expect(screen.getByRole('textbox', { name: 'newSession.directory' })).toHaveAccessibleDescription('New machine')
     })
 
     it('shows the configured machine order without changing the default selection', () => {
+        mocks.sessions = [
+            { id: 'local', metadata: { path: 'C:\\repo', machineId: machine.id }, updatedAt: 1 },
+            { id: 'remote', metadata: { path: 'C:\\new-repo', machineId: secondMachine.id }, updatedAt: 2 },
+        ] as SessionSummary[]
         render(<NewSession api={api} machines={[secondMachine, machine]} defaultMachineId={machine.id}
             onSuccess={mocks.onSuccess} onCancel={() => {}} />)
 
-        const pills = within(screen.getByRole('group', { name: 'newSession.machine' })).getAllByRole('radio')
-        expect(pills.map(pill => pill.parentElement?.textContent)).toEqual(['New machine', 'Current machine'])
-        expect(pills[1]).toBeChecked()
+        const projects = screen.getByRole('region', { name: 'newSession.projects.title' })
+        expect(within(projects).getAllByRole('group', { name: /machine$/ }).map(group => group.getAttribute('aria-labelledby'))
+            .map(id => document.getElementById(id!)?.textContent)).toEqual(['New machine', 'Current machine'])
+        expect(screen.getByRole('textbox', { name: 'newSession.directory' })).toHaveAccessibleDescription('Current machine')
+        const groupName = screen.getByRole('textbox', { name: /^groups\.name(?: |$)/ })
+        expect(groupName.compareDocumentPosition(projects) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     })
 
     it('chooses, browses and launches the project on its machine when both machines have the same path', async () => {
@@ -794,27 +800,24 @@ describe('NewSession launch preferences', () => {
         expect(local).toHaveAttribute('aria-pressed', 'true')
         expect(remote).toHaveAttribute('aria-pressed', 'false')
         expect(screen.queryByRole('group', { name: 'newSession.machine' })).toBeNull()
-        expect(screen.queryByRole('textbox', { name: 'newSession.directory' })).toBeNull()
-        fireEvent.click(remote)
-
-        const otherFolder = screen.getByRole('button', { name: 'newSession.projects.otherFolder' })
-        expect(otherFolder).toHaveAccessibleDescription('New machine · work/hapi')
-        expect(otherFolder).toHaveAttribute('aria-expanded', 'false')
-        expect(remote).toHaveAttribute('aria-pressed', 'true')
-        expect(local).toHaveAttribute('aria-pressed', 'false')
-        fireEvent.click(otherFolder)
-
         const directory = screen.getByRole('textbox', { name: 'newSession.directory' })
         expect(directory).toHaveValue(path)
-        expect(screen.getByRole('radio', { name: 'New machine' })).toBeChecked()
+        expect(directory).toHaveAccessibleDescription('Current machine')
+        fireEvent.click(remote)
+
+        expect(directory).toHaveAccessibleDescription('New machine')
+        expect(remote).toHaveAttribute('aria-pressed', 'true')
+        expect(local).toHaveAttribute('aria-pressed', 'false')
+        expect(directory).toHaveValue(path)
         fireEvent.click(screen.getByRole('button', { name: 'newSession.browse' }))
         expect(onChooseFolder).toHaveBeenCalledWith({ machineId: secondMachine.id, directory: path })
 
         const manualPath = 'C:\\work\\another-project'
         fireEvent.change(directory, { target: { value: manualPath } })
-        expect(otherFolder).toHaveAccessibleDescription('New machine · work/another-project')
+        expect(directory).toHaveValue(manualPath)
+        expect(directory).toHaveAccessibleDescription('New machine')
         fireEvent.click(remote)
-        expect(otherFolder).toHaveAttribute('aria-expanded', 'false')
+        expect(directory).toHaveValue(path)
         await waitFor(() => expect(screen.getByTestId('create')).toBeEnabled())
         fireEvent.click(screen.getByTestId('create'))
         await waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({
@@ -843,15 +846,13 @@ describe('NewSession launch preferences', () => {
         expect(remote.getAllByRole('button')).toHaveLength(5)
         const otherProject = 'C:\\work\\fourth'
         fireEvent.click(working.getByRole('button', { name: otherProject }))
-        const otherFolder = screen.getByRole('button', { name: 'newSession.projects.otherFolder' })
-        expect(otherFolder).toHaveAccessibleDescription('New machine · work/fourth')
+        const directory = screen.getByRole('textbox', { name: 'newSession.directory' })
+        expect(directory).toHaveValue(otherProject)
+        expect(directory).toHaveAccessibleDescription('New machine')
 
         rerender(<NewSession {...props} machines={[machine]} />)
         expect(screen.queryByRole('group', { name: 'New machine' })).toBeNull()
-        expect(otherFolder).toHaveAccessibleDescription('Current machine · C:/repo')
-        fireEvent.click(otherFolder)
-        expect(screen.getByRole('radio', { name: 'Current machine' })).toBeChecked()
-        expect(screen.getByRole('textbox', { name: 'newSession.directory' })).toHaveValue('C:\\repo')
+        expect(directory).toHaveValue('C:\\repo')
         expect(screen.queryByRole('button', { name: otherProject })).toBeNull()
     })
 
@@ -1204,7 +1205,6 @@ describe('NewSession launch preferences', () => {
         mocks.projectPreferences = [{ machineId: 'machine-1', path: '/code/hapi', alias: 'HAPI', section: 'auto', priority: false, isDefault: true }]
         const view = render(<NewSession api={api} machines={[machine]} onSuccess={mocks.onSuccess} onCancel={() => {}} />)
         await act(async () => {})
-        fireEvent.click(screen.getByRole('button', { name: 'newSession.projects.otherFolder' }))
         fireEvent.change(screen.getByRole('textbox', { name: 'newSession.directory' }), { target: { value: '/code/manual' } })
         mocks.projectsLoading = false
         view.rerender(<NewSession api={api} machines={[machine]} onSuccess={mocks.onSuccess} onCancel={() => {}} />)
@@ -1212,8 +1212,22 @@ describe('NewSession launch preferences', () => {
         view.unmount()
         render(<NewSession api={api} machines={[machine]} onSuccess={mocks.onSuccess} onCancel={() => {}} />)
         await act(async () => {})
-        fireEvent.click(screen.getByRole('button', { name: 'newSession.projects.otherFolder' }))
         await waitFor(() => expect(screen.getByRole('textbox', { name: 'newSession.directory' })).toHaveValue('/code/hapi'))
+    })
+
+    it('keeps form text when choosing a folder on another machine', () => {
+        const props = { api, machines: [machine, secondMachine], onSuccess: mocks.onSuccess, onCancel: () => {}, onStartChat: vi.fn() }
+        const view = render(<NewSession {...props} initialMachineId={machine.id} initialDirectory="C:\repo" onChooseFolder={vi.fn()} />)
+        const groupName = /^groups\.name(?: |$)/
+        fireEvent.change(screen.getByRole('textbox', { name: groupName }), { target: { value: 'Review' } })
+        fireEvent.change(screen.getByRole('textbox', { name: 'newSession.initialPrompt' }), { target: { value: 'Inspect the project' } })
+        fireEvent.click(screen.getByRole('button', { name: 'newSession.browse' }))
+        view.unmount()
+
+        render(<NewSession {...props} initialMachineId={secondMachine.id} initialDirectory="C:\new-repo" returnedFromFolderBrowser />)
+        expect(screen.getByRole('textbox', { name: groupName })).toHaveValue('Review')
+        expect(screen.getByRole('textbox', { name: 'newSession.initialPrompt' })).toHaveValue('Inspect the project')
+        expect(screen.getByRole('textbox', { name: 'newSession.directory' })).toHaveValue('C:\\new-repo')
     })
 
     it('creates an optional named group and reuses its request after a failed launch', async () => {
@@ -2816,7 +2830,7 @@ describe('NewSession launch preferences', () => {
         savePreferredAgent('pi')
         mocks.piDialogSelection = ['pi-machine-b']
         const machineA = { id: 'machine-a', metadata: { host: 'Machine A' } } as Machine
-        const machineB = { id: 'machine-b', metadata: { host: 'Machine B' } } as Machine
+        const machineB = { id: 'machine-b', metadata: { host: 'Machine B', workspaceRoots: ['C:\\other'] } } as Machine
         let resolveMachineA!: (value: Awaited<ReturnType<ApiClient['getPiSessions']>>) => void
         let resolveMachineB!: (value: Awaited<ReturnType<ApiClient['getPiSessions']>>) => void
         const machineAScan = new Promise<Awaited<ReturnType<ApiClient['getPiSessions']>>>((resolve) => {
@@ -2852,7 +2866,7 @@ describe('NewSession launch preferences', () => {
 
         fireEvent.click(screen.getByRole('button', { name: 'piImport.inline.choose' }))
         fireEvent.click(screen.getByTestId('close-pi-history'))
-        fireEvent.click(screen.getByRole('radio', { name: 'Machine B' }))
+        fireEvent.change(screen.getByRole('textbox', { name: 'newSession.directory' }), { target: { value: 'C:\\other' } })
         fireEvent.click(screen.getByRole('button', { name: 'piImport.inline.choose' }))
         await act(async () => {
             resolveMachineB({
@@ -3228,7 +3242,7 @@ describe('NewSession launch preferences', () => {
         expect(screen.getByText('newSession.continue.description')).toBeInTheDocument()
         await waitFor(() => expect(screen.getByDisplayValue('all')).toBeChecked())
         if (target !== machine) {
-            fireEvent.click(screen.getByRole('radio', { name: 'New machine' }))
+            fireEvent.change(screen.getByRole('textbox', { name: 'newSession.directory' }), { target: { value: directory } })
         }
         fireEvent.click(screen.getByTestId('create'))
 

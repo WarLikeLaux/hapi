@@ -5,6 +5,7 @@ import type { Machine, MachineDirectoryEntry } from '@/types/api'
 import { queryKeys } from '@/lib/query-keys'
 import { useTranslation } from '@/lib/use-translation'
 import { SelectControl } from '@/components/ui/select-control'
+import { findContainingDirectoryRoot, isSameDirectory, isWindowsPath, normalizeDirectoryPath } from '@/utils/path'
 
 function FolderIcon(props: { className?: string }) {
     return (
@@ -101,33 +102,12 @@ function getMachineRootsSummary(machine: Machine): string {
     return `${roots[0]} (+${roots.length - 1})`
 }
 
-function isWindowsStylePath(path: string): boolean {
-    return /^[A-Za-z]:[\\/]/.test(path) || path.includes('\\')
-}
-
-function getPathSeparator(path: string): '/' | '\\' {
-    return isWindowsStylePath(path) ? '\\' : '/'
-}
-
-function normalizePathForComparison(path: string): string {
-    const normalized = path.replace(/[\\/]+/g, '/')
-    if (/^[A-Za-z]:\/$/.test(normalized) || normalized === '/') {
-        return normalized
-    }
-    if (/^[A-Za-z]:$/.test(normalized)) {
-        return `${normalized}/`
-    }
-    return normalized.replace(/\/+$/, '')
-}
-
 function denormalizePath(path: string, sample: string): string {
-    return getPathSeparator(sample) === '\\'
-        ? path.replace(/\//g, '\\')
-        : path
+    return isWindowsPath(sample) ? path.replace(/\//g, '\\') : path
 }
 
 function joinPath(base: string, name: string): string {
-    const normalizedBase = normalizePathForComparison(base)
+    const normalizedBase = normalizeDirectoryPath(base)
     const joined = normalizedBase === '/' || /^[A-Za-z]:\/$/.test(normalizedBase)
         ? `${normalizedBase}${name}`
         : `${normalizedBase}/${name}`
@@ -135,7 +115,7 @@ function joinPath(base: string, name: string): string {
 }
 
 function parentPath(path: string): string {
-    const normalizedPath = normalizePathForComparison(path)
+    const normalizedPath = normalizeDirectoryPath(path)
     if (normalizedPath === '/' || /^[A-Za-z]:\/$/.test(normalizedPath)) {
         return denormalizePath(normalizedPath, path)
     }
@@ -146,15 +126,9 @@ function parentPath(path: string): string {
     return denormalizePath(resolvedParent, path)
 }
 
-function isPathWithin(candidate: string, root: string): boolean {
-    const c = normalizePathForComparison(candidate)
-    const r = normalizePathForComparison(root)
-    return c === r || c.startsWith(r.endsWith('/') ? r : `${r}/`)
-}
-
 function buildBreadcrumbs(currentPath: string, root: string): { label: string; path: string }[] {
-    const normalizedRoot = normalizePathForComparison(root)
-    const normalizedCurrent = normalizePathForComparison(currentPath)
+    const normalizedRoot = normalizeDirectoryPath(root)
+    const normalizedCurrent = normalizeDirectoryPath(currentPath)
     const rootLabel = (() => {
         if (normalizedRoot === '/') return '/'
         if (/^[A-Za-z]:\/$/.test(normalizedRoot)) return normalizedRoot.slice(0, 2)
@@ -199,8 +173,8 @@ export function getSortedWorkspaceDirectories(
         .filter(entry => !query || entry.name.toLocaleLowerCase().includes(query))
         .sort((a, b) => {
             if (!currentPath) return a.name.localeCompare(b.name)
-            const aPinned = pinnedPathSet.has(normalizePathForComparison(joinPath(currentPath, a.name)))
-            const bPinned = pinnedPathSet.has(normalizePathForComparison(joinPath(currentPath, b.name)))
+            const aPinned = pinnedPathSet.has(normalizeDirectoryPath(joinPath(currentPath, a.name)))
+            const bPinned = pinnedPathSet.has(normalizeDirectoryPath(joinPath(currentPath, b.name)))
             if (aPinned !== bPinned) return aPinned ? -1 : 1
             const modifiedDelta = (b.modified ?? 0) - (a.modified ?? 0)
             return modifiedDelta || a.name.localeCompare(b.name)
@@ -214,17 +188,15 @@ export function WorkspaceBrowser(props: {
     machinesLoading: boolean
     onStartSession: (machineId: string, directory: string) => void
     initialMachineId?: string
+    initialDirectory?: string
 }) {
     const { t } = useTranslation()
     const { api, machines, machinesLoading, initialMachineId, defaultMachineId } = props
     const queryClient = useQueryClient()
 
     const [machineId, setMachineId] = useState<string | null>(initialMachineId ?? null)
-    const [selectedRoot, setSelectedRoot] = useState<string | null>(null)
-    const [currentPath, setCurrentPath] = useState<string | null>(null)
-    const [entries, setEntries] = useState<MachineDirectoryEntry[]>([])
-    const [isLoading, setIsLoading] = useState(false)
-    const [error, setError] = useState<string | null>(null)
+    const [location, setLocation] = useState<{ machineId: string | null; root: string; path: string } | null>(null)
+    const [pinError, setPinError] = useState<string | null>(null)
     const [showHidden, setShowHidden] = useState<boolean>(readShowHidden)
     const [searchQuery, setSearchQuery] = useState('')
     const [savingPinPath, setSavingPinPath] = useState<string | null>(null)
@@ -264,99 +236,54 @@ export function WorkspaceBrowser(props: {
         [selectedMachine?.metadata?.workspaceRoots]
     )
 
-    const loadDirectory = useCallback(async (path: string, includeHiddenOverride?: boolean) => {
-        if (!machineId) return
-        setIsLoading(true)
-        setError(null)
-        try {
-            const result = await api.listMachineDirectory(machineId, path, { includeHidden: includeHiddenOverride ?? showHidden })
-            if (result.success && result.entries) {
-                setEntries(result.entries)
-                setCurrentPath(path)
-            } else {
-                setError(result.error ?? 'Failed to list directory')
-                // CLI may have just pushed new metadata (e.g. workspaceRoots)
-                // that we haven't picked up yet — refetch so the UI can
-                // transition out of the no-root state if applicable.
-                void queryClient.invalidateQueries({ queryKey: queryKeys.machines })
-            }
-        } catch (e) {
-            setError(e instanceof Error ? e.message : 'Failed to list directory')
-            void queryClient.invalidateQueries({ queryKey: queryKeys.machines })
-        } finally {
-            setIsLoading(false)
+    const initialRoot = props.initialDirectory
+        ? findContainingDirectoryRoot(props.initialDirectory, workspaceRoots)
+        : undefined
+    const currentLocation = location?.machineId === machineId && workspaceRoots.includes(location.root) ? location : null
+    const selectedRoot = currentLocation?.root ?? initialRoot ?? workspaceRoots[0]
+    const currentPath = currentLocation?.path ?? (initialRoot ? props.initialDirectory : selectedRoot)
+    const directoryQuery = useQuery({
+        queryKey: ['workspace-directory', machineId, currentPath, showHidden],
+        enabled: Boolean(machineId && currentPath),
+        retry: false,
+        refetchOnWindowFocus: false,
+        queryFn: async () => {
+            const result = await api.listMachineDirectory(machineId!, currentPath!, { includeHidden: showHidden })
+            if (!result.success || !result.entries) throw new Error(result.error ?? 'Failed to list directory')
+            return result.entries
         }
-    }, [api, machineId, queryClient, showHidden])
-
+    })
     useEffect(() => {
-        if (workspaceRoots.length === 0) {
-            if (selectedRoot !== null) setSelectedRoot(null)
-            return
-        }
-        if (selectedRoot && workspaceRoots.includes(selectedRoot)) return
-        setSelectedRoot(workspaceRoots[0] ?? null)
-    }, [workspaceRoots, selectedRoot])
+        if (directoryQuery.error) void queryClient.invalidateQueries({ queryKey: queryKeys.machines })
+    }, [directoryQuery.error, queryClient])
 
-    // Auto-load selected root when a machine/root is selected
-    useEffect(() => {
-        if (!machineId || !selectedRoot) return
-        if (currentPath && isPathWithin(currentPath, selectedRoot)) return
-        void loadDirectory(selectedRoot)
-    }, [machineId, selectedRoot, currentPath, loadDirectory])
+    function openDirectory(path: string, root = selectedRoot) {
+        if (!root || !findContainingDirectoryRoot(path, [root])) return
+        setPinError(null)
+        setLocation({ machineId, root, path })
+    }
 
-    // 切换机器时才重置浏览状态；workspaceRoots 的刷新由上面的 effect
-    // 只做 root 有效性校正，避免 metadata 更新时清空用户当前浏览位置。
-    useEffect(() => {
-        setSelectedRoot(workspaceRoots[0] ?? null)
-        setCurrentPath(null)
-        setEntries([])
-        setError(null)
-    }, [machineId])
-
-    const handleEntryClick = useCallback((entry: MachineDirectoryEntry) => {
-        if (entry.type !== 'directory' || !currentPath) return
-        void loadDirectory(joinPath(currentPath, entry.name))
-    }, [currentPath, loadDirectory])
-
-    const handleGoUp = useCallback(() => {
-        if (!currentPath || !selectedRoot) return
-        if (normalizePathForComparison(currentPath) === normalizePathForComparison(selectedRoot)) return
-        const parent = parentPath(currentPath)
-        if (!isPathWithin(parent, selectedRoot)) return
-        void loadDirectory(parent)
-    }, [currentPath, selectedRoot, loadDirectory])
-
-    const handleRefresh = useCallback(() => {
-        if (currentPath) void loadDirectory(currentPath)
-    }, [currentPath, loadDirectory])
-
-    const handleToggleHidden = useCallback(() => {
+    function handleToggleHidden() {
         const next = !showHidden
         setShowHidden(next)
         try {
             localStorage.setItem(SHOW_HIDDEN_STORAGE_KEY, next ? '1' : '0')
         } catch {
         }
-        if (currentPath) void loadDirectory(currentPath, next)
-    }, [showHidden, currentPath, loadDirectory])
-
-    const handleStartSession = useCallback(() => {
-        if (!machineId || !currentPath) return
-        props.onStartSession(machineId, currentPath)
-    }, [machineId, currentPath, props])
+    }
 
     const handleTogglePin = useCallback(async (path: string) => {
         if (!machineId || savingPinPath) return
         const pins = workspacePinsQuery.data?.pins ?? []
-        const normalizedPath = normalizePathForComparison(path)
+        const normalizedPath = normalizeDirectoryPath(path)
         const isPinned = pins.some(pin => (
             pin.machineId === machineId
-            && normalizePathForComparison(pin.path) === normalizedPath
+            && normalizeDirectoryPath(pin.path) === normalizedPath
         ))
         const nextPins = isPinned
             ? pins.filter(pin => !(
                 pin.machineId === machineId
-                && normalizePathForComparison(pin.path) === normalizedPath
+                && normalizeDirectoryPath(pin.path) === normalizedPath
             ))
             : [...pins, { machineId, path }]
 
@@ -365,7 +292,7 @@ export function WorkspaceBrowser(props: {
             const result = await api.updateWorkspacePins({ pins: nextPins })
             queryClient.setQueryData(queryKeys.workspacePins, result)
         } catch (e) {
-            setError(e instanceof Error ? e.message : 'Failed to update pinned projects')
+            setPinError(e instanceof Error ? e.message : 'Failed to update pinned projects')
         } finally {
             setSavingPinPath(null)
         }
@@ -379,19 +306,25 @@ export function WorkspaceBrowser(props: {
     const pinnedPathSet = useMemo(() => new Set(
         (workspacePinsQuery.data?.pins ?? [])
             .filter(pin => pin.machineId === machineId)
-            .map(pin => normalizePathForComparison(pin.path))
+            .map(pin => normalizeDirectoryPath(pin.path))
     ), [machineId, workspacePinsQuery.data?.pins])
     const directories = useMemo(() => {
-        return getSortedWorkspaceDirectories(entries, currentPath, pinnedPathSet, searchQuery)
-    }, [currentPath, entries, pinnedPathSet, searchQuery])
-    const atRoot = !!(currentPath && selectedRoot && normalizePathForComparison(currentPath) === normalizePathForComparison(selectedRoot))
+        return getSortedWorkspaceDirectories(directoryQuery.data ?? [], currentPath ?? null, pinnedPathSet, searchQuery)
+    }, [currentPath, directoryQuery.data, pinnedPathSet, searchQuery])
+    const atRoot = currentPath && selectedRoot && isSameDirectory(currentPath, selectedRoot)
+    const error = directoryQuery.error?.message ?? pinError
 
     const machineSelector = (
         <div className="flex items-center gap-2">
             <MachineIcon className="h-4 w-4 text-[var(--app-hint)] shrink-0" />
             <SelectControl
+                aria-label={t('newSession.machine')}
                 value={machineId ?? ''}
-                onChange={e => setMachineId(e.target.value || null)}
+                onChange={e => {
+                    setLocation(null)
+                    setPinError(null)
+                    setMachineId(e.target.value || null)
+                }}
                 disabled={machinesLoading}
                 containerClassName="flex-1"
                 className="bg-transparent text-sm text-[var(--app-fg)] outline-none"
@@ -450,7 +383,7 @@ export function WorkspaceBrowser(props: {
                     <div className="mt-2">
                         <SelectControl
                             value={selectedRoot ?? ''}
-                            onChange={(e) => setSelectedRoot(e.target.value || null)}
+                            onChange={e => openDirectory(e.target.value, e.target.value)}
                             className="bg-transparent text-xs text-[var(--app-hint)] outline-none"
                         >
                             {workspaceRoots.map((root) => (
@@ -466,8 +399,8 @@ export function WorkspaceBrowser(props: {
                     <div className="mt-2 flex items-center gap-1 text-xs overflow-x-auto">
                         <button
                             type="button"
-                            onClick={handleGoUp}
-                            disabled={atRoot}
+                            onClick={() => openDirectory(parentPath(currentPath))}
+                            disabled={Boolean(atRoot)}
                             className="shrink-0 p-0.5 rounded hover:bg-[var(--app-subtle-bg)] text-[var(--app-hint)] hover:text-[var(--app-fg)] transition-colors disabled:opacity-30"
                             title={t('browse.goUp')}
                         >
@@ -478,7 +411,7 @@ export function WorkspaceBrowser(props: {
                                 {i > 0 && <span className="text-[var(--app-hint)]">/</span>}
                                 <button
                                     type="button"
-                                    onClick={() => void loadDirectory(crumb.path)}
+                                    onClick={() => openDirectory(crumb.path)}
                                     className={`hover:underline ${i === breadcrumbs.length - 1 ? 'text-[var(--app-fg)] font-medium' : 'text-[var(--app-hint)]'}`}
                                 >
                                     {crumb.label}
@@ -490,7 +423,7 @@ export function WorkspaceBrowser(props: {
                                 type="button"
                                 onClick={handleToggleHidden}
                                 aria-pressed={showHidden}
-                                disabled={isLoading}
+                                disabled={directoryQuery.isFetching}
                                 className="shrink-0 flex items-center gap-1.5 rounded px-1.5 py-0.5 text-xs text-[var(--app-hint)] hover:bg-[var(--app-subtle-bg)] hover:text-[var(--app-fg)] transition-colors disabled:pointer-events-none disabled:opacity-50"
                             >
                                 {showHidden ? (
@@ -502,12 +435,12 @@ export function WorkspaceBrowser(props: {
                             </button>
                             <button
                                 type="button"
-                                onClick={handleRefresh}
-                                disabled={isLoading}
+                                onClick={() => void directoryQuery.refetch()}
+                                disabled={directoryQuery.isFetching}
                                 className="shrink-0 p-0.5 rounded hover:bg-[var(--app-subtle-bg)] text-[var(--app-hint)] hover:text-[var(--app-fg)] transition-colors"
                                 title={t('browse.refresh')}
                             >
-                                <RefreshIcon className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+                                <RefreshIcon className={`h-3.5 w-3.5 ${directoryQuery.isFetching ? 'animate-spin' : ''}`} />
                             </button>
                         </div>
                     </div>
@@ -532,7 +465,7 @@ export function WorkspaceBrowser(props: {
             )}
 
             <div className="flex-1 app-scroll-y">
-                {isLoading && entries.length === 0 ? (
+                {directoryQuery.isFetching && !directoryQuery.data ? (
                     <div className="flex items-center justify-center py-8 text-sm text-[var(--app-hint)]">{t('loading')}</div>
                 ) : directories.length === 0 ? (
                     <div className="flex items-center justify-center py-8 text-sm text-[var(--app-hint)]">{t('browse.empty')}</div>
@@ -540,8 +473,8 @@ export function WorkspaceBrowser(props: {
                     <div className="flex flex-col px-2 py-1">
                         {directories.map(entry => {
                             const entryPath = currentPath ? joinPath(currentPath, entry.name) : entry.name
-                            const isPinned = pinnedPathSet.has(normalizePathForComparison(entryPath))
-                            const isSavingPin = savingPinPath === normalizePathForComparison(entryPath)
+                            const isPinned = pinnedPathSet.has(normalizeDirectoryPath(entryPath))
+                            const isSavingPin = savingPinPath === normalizeDirectoryPath(entryPath)
                             return (
                             <div
                                 key={entry.name}
@@ -549,7 +482,7 @@ export function WorkspaceBrowser(props: {
                             >
                                 <button
                                     type="button"
-                                    onClick={() => handleEntryClick(entry)}
+                                    onClick={() => openDirectory(entryPath)}
                                     className="flex min-w-0 flex-1 items-center gap-2 py-2 pl-2 text-left"
                                 >
                                 {entry.isGitRepo ? (
@@ -588,11 +521,11 @@ export function WorkspaceBrowser(props: {
                         </div>
                         <button
                             type="button"
-                            onClick={handleStartSession}
-                            disabled={!machineId || !currentPath}
+                            onClick={() => { if (machineId && directoryQuery.isSuccess) props.onStartSession(machineId, currentPath) }}
+                            disabled={!machineId || !directoryQuery.isSuccess}
                             className="px-4 py-1.5 text-sm rounded-lg bg-[var(--app-button)] text-[var(--app-button-text)] font-medium disabled:opacity-50 transition-colors hover:opacity-90"
                         >
-                            {t('browse.startSession')}
+                            {t(props.initialDirectory !== undefined ? 'browse.useFolder' : 'browse.startSession')}
                         </button>
                     </div>
                 </div>

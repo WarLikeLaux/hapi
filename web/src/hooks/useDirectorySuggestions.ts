@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from 'react'
 import type { ApiClient } from '@/api/client'
 import type { Machine, MachineDirectoryEntry, SessionSummary } from '@/types/api'
-import { basename, getPathDisplayNames } from '@/utils/path'
+import { basename, findContainingDirectoryRoot, getPathDisplayNames, isSameDirectory, isWindowsPath, normalizeDirectoryPath } from '@/utils/path'
 import type { Suggestion } from './useActiveSuggestions'
 
 export type DirectorySearchTarget = {
@@ -9,29 +9,8 @@ export type DirectorySearchTarget = {
     nameQuery: string
 }
 
-function isWindowsPath(path: string): boolean {
-    return /^[A-Za-z]:[\\/]/.test(path) || path.includes('\\')
-}
-
-function normalizePath(path: string): string {
-    const normalized = path.replace(/[\\/]+/g, '/')
-    if (normalized === '/' || /^[A-Za-z]:\/$/.test(normalized)) return normalized
-    if (/^[A-Za-z]:$/.test(normalized)) return `${normalized}/`
-    return normalized.replace(/\/+$/, '')
-}
-
 function restoreSeparator(path: string, sample: string): string {
     return isWindowsPath(sample) ? path.replace(/\//g, '\\') : path
-}
-
-function isPathWithin(candidate: string, root: string): boolean {
-    const normalizedCandidate = normalizePath(candidate)
-    const normalizedRoot = normalizePath(root)
-    const windows = isWindowsPath(candidate) || isWindowsPath(root)
-    const comparableCandidate = windows ? normalizedCandidate.toLowerCase() : normalizedCandidate
-    const comparableRoot = windows ? normalizedRoot.toLowerCase() : normalizedRoot
-    return comparableCandidate === comparableRoot
-        || comparableCandidate.startsWith(comparableRoot.endsWith('/') ? comparableRoot : `${comparableRoot}/`)
 }
 
 export function resolveDirectorySearchTarget(
@@ -41,12 +20,12 @@ export function resolveDirectorySearchTarget(
     const trimmed = query.trim()
     if (!trimmed || workspaceRoots.length === 0) return null
 
-    const exactRoot = workspaceRoots.find((root) => normalizePath(root) === normalizePath(trimmed))
-    if (exactRoot) {
+    const exactRoot = findContainingDirectoryRoot(trimmed, workspaceRoots)
+    if (exactRoot && isSameDirectory(trimmed, exactRoot)) {
         return { directory: exactRoot, nameQuery: '' }
     }
 
-    const normalized = normalizePath(trimmed)
+    const normalized = normalizeDirectoryPath(trimmed)
     const hasTrailingSeparator = /[\\/]$/.test(trimmed)
     const lastSeparator = normalized.lastIndexOf('/')
     const normalizedParent = hasTrailingSeparator
@@ -59,7 +38,7 @@ export function resolveDirectorySearchTarget(
         trimmed
     )
 
-    if (!workspaceRoots.some((root) => isPathWithin(directory, root))) return null
+    if (!findContainingDirectoryRoot(directory, workspaceRoots)) return null
 
     return {
         directory,
