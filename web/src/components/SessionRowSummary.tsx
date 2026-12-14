@@ -2,6 +2,7 @@ import { SessionRowLayout, SessionWorkingIcon } from '@/components/SessionRowLay
 import { useMemo, useSyncExternalStore, type CSSProperties } from 'react'
 import type { SessionSummary } from '@/types/api'
 import { AgentFlavorIcon } from '@/components/AgentFlavorIcon'
+import { MachineDeviceIcon } from '@/components/MachineDeviceIcon'
 import { ScheduleIcon } from '@/components/icons'
 import { HoverTooltip, SESSION_ROW_TOOLTIP_FOCUS_CLASS, useSessionRowTooltipIds } from '@/components/HoverTooltip'
 import { getAttentionLabel, SessionAttentionIndicator, SessionQuestionIcon } from '@/components/SessionAttentionIndicator'
@@ -345,10 +346,7 @@ export function SessionRowSummary(props: {
                     ) : null}
                     {machineLabel ? (
                         <span data-testid="session-machine-label" className="inline-flex min-w-0 max-w-[55%] shrink-0 items-center gap-1" title={machineLabel}>
-                            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-3 w-3 shrink-0">
-                                <rect x="2" y="3" width="20" height="14" rx="2" />
-                                <path d="M12 17v4M8 21h8" />
-                            </svg>
+                            <MachineDeviceIcon label={machineLabel} />
                             <span className="truncate">{machineLabel}</span>
                         </span>
                     ) : null}
