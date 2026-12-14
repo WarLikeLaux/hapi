@@ -339,15 +339,14 @@ function makeToolMessages(count: number, firstSeq: number): DecryptedMessage[] {
 }
 
 describe('message tail synchronization', () => {
-    it('requests only 50 latest records on open and retains the cursor for older history', async () => {
+    it('requests only 50 latest records when the initial exchanges already fit', async () => {
         const id = sessionId('cold-initial-page')
-        const tail = Array.from({ length: 50 }, (_, index) =>
-            makeAgentMessage({ id: `tail-${index}`, seq: index + 10, at: (index + 10) * 1_000 }))
+        const tail = coverageTail(makeToolMessages(46, 14), 10)
         const getMessages = vi.fn()
             .mockResolvedValueOnce(latestResponse(tail, {
-                epoch: 1, hasMore: true, nextBeforeAt: 10_000, nextBeforeSeq: 10
+                epoch: 1, hasMore: true, nextBeforeAt: 10, nextBeforeSeq: 10
             }))
-            .mockResolvedValueOnce(beforeResponse(makeExchange(1, 1), { epoch: 1, hasMore: false, nextBeforeAt: null, nextBeforeSeq: null }))
+            .mockResolvedValueOnce(beforeResponse(makeExchange(0, 1), { epoch: 1, hasMore: false, nextBeforeAt: null, nextBeforeSeq: null }))
         const api = createApi(getMessages)
 
         await syncTailMessages(api, id)
@@ -358,9 +357,70 @@ describe('message tail synchronization', () => {
 
         await fetchOlderMessages(api, id)
 
-        expect(getMessages.mock.calls[1]).toEqual([id, { beforeAt: 10_000, beforeSeq: 10, limit: 200 }])
-        expect(getMessageWindowState(id).messages[0]?.id).toBe('user-1')
-        expect(getMessageWindowState(id).messages.at(-1)?.id).toBe('tail-49')
+        expect(getMessages.mock.calls[1]).toEqual([id, { beforeAt: 10, beforeSeq: 10, limit: 200 }])
+        expect(getMessageWindowState(id).messages[0]?.id).toBe('user-0')
+        expect(getMessageWindowState(id).messages.at(-1)?.id).toBe('tool-59')
+    })
+
+    it('loads the initial exchanges even when a tool run fills multiple pages', async () => {
+        const id = sessionId('cold-tool-only-page')
+        const exchanges = [...makeExchange(1, 1), ...makeExchange(2, 3)]
+        const getMessages = vi.fn()
+            .mockResolvedValueOnce(latestResponse(makeToolMessages(50, 205), {
+                epoch: 1, hasMore: true, nextBeforeAt: 205_000, nextBeforeSeq: 205
+            }))
+            .mockResolvedValueOnce(beforeResponse(makeToolMessages(200, 5), {
+                epoch: 1, hasMore: true, nextBeforeAt: 5_000, nextBeforeSeq: 5
+            }))
+            .mockResolvedValueOnce(beforeResponse(exchanges, {
+                epoch: 1, hasMore: false, nextBeforeAt: 1, nextBeforeSeq: 1
+            }))
+        const api = createApi(getMessages)
+
+        await syncTailMessages(api, id)
+
+        expect(getMessages.mock.calls).toEqual([
+            [id, { limit: 50 }],
+            [id, { beforeAt: 205_000, beforeSeq: 205, limit: 200 }],
+            [id, { beforeAt: 5_000, beforeSeq: 5, limit: 200 }],
+        ])
+        const state = getMessageWindowState(id)
+        expect(state.messages.slice(0, 4)).toEqual(exchanges)
+        expect(state.messages.at(-1)?.id).toBe('tool-254')
+        expect(state).toMatchObject({ hasMore: false, newestSeq: 254, isSyncingTail: false })
+    })
+
+    it('fills missing exchanges when a reload restores a tool-only cached tail', async () => {
+        const id = sessionId('cached-tool-only-page')
+        sessionStorage.setItem(`hapi:message-window:v3:${id}`, JSON.stringify({
+            messages: makeToolMessages(50, 5),
+            hasMore: true,
+            oldestPositionAt: 5_000,
+            oldestPositionSeq: 5,
+            newestPositionAt: 54_000,
+            newestPositionSeq: 54,
+            epoch: 1
+        }))
+        activateMessageWindow(id)
+        const exchanges = [...makeExchange(1, 1), ...makeExchange(2, 3)]
+        const getMessages = vi.fn()
+            .mockResolvedValueOnce(afterResponse([], {
+                epoch: 1, nextAfterAt: 54_000, nextAfterSeq: 54, snapshotHeadAt: 54_000, snapshotHeadSeq: 54
+            }))
+            .mockResolvedValueOnce(beforeResponse(exchanges, {
+                epoch: 1, hasMore: false, nextBeforeAt: 1, nextBeforeSeq: 1
+            }))
+        const api = createApi(getMessages)
+
+        await syncTailMessages(api, id)
+
+        expect(getMessages.mock.calls).toEqual([
+            [id, { afterAt: 54_000, afterSeq: 54, untilAt: null, untilSeq: null, epoch: 1, limit: 200 }],
+            [id, { beforeAt: 5_000, beforeSeq: 5, limit: 200 }],
+        ])
+        const state = getMessageWindowState(id)
+        expect(state.messages.slice(0, 4)).toEqual(exchanges)
+        expect(state.messages.at(-1)?.id).toBe('tool-54')
     })
 
     it('removes the rewound suffix immediately and applies duplicate invalidations once', async () => {
@@ -579,7 +639,7 @@ describe('message tail synchronization', () => {
         }))
     })
 
-    it('re-entry catch-up replaces stale rows and leaves older pages for upward paging', async () => {
+    it('restores initial exchanges when re-entry catch-up replaces stale rows', async () => {
         const id = sessionId('reentry-older-history')
         const cached = makeAgentMessage({ id: 'cached', seq: 40, at: 40_000 })
         sessionStorage.setItem(`hapi:message-window:v3:${id}`, JSON.stringify({
@@ -633,10 +693,7 @@ describe('message tail synchronization', () => {
             epoch: 3,
             limit: 200
         })
-        expect(getMessages).toHaveBeenCalledTimes(1)
-        expect(getMessageWindowState(id).messages.map(message => message.id)).toEqual(['latest'])
-        await fetchOlderMessages(api, id)
-        await fetchOlderMessages(api, id)
+        expect(getMessages).toHaveBeenCalledTimes(3)
         expect(getMessages.mock.calls[1]?.[1]).toEqual({ beforeAt: 40_000, beforeSeq: 40, limit: 200 })
         expect(getMessages.mock.calls[2]?.[1]).toEqual({ beforeAt: 38_000, beforeSeq: 38, limit: 200 })
         expect(getMessageWindowState(id).messages.map((message) => message.id)).toEqual([
@@ -1302,8 +1359,8 @@ describe('message tail synchronization', () => {
         expect(getMessageWindowState(id).warning).toBeNull()
     })
 
-    it('loads past a trace-only latest page when reading older messages', async () => {
-        const id = sessionId('no-cold-backfill')
+    it('stops initial loading once it reaches two exchanges behind a trace-only page', async () => {
+        const id = sessionId('cold-trace-backfill')
         // A page of nothing but agent-run trace cards carries zero conversation
         // units, so the cold sync must reach past it for the initial view.
         const traceRows = Array.from({ length: 200 }, (_, index) =>
@@ -1328,9 +1385,6 @@ describe('message tail synchronization', () => {
 
         const api = createApi(getMessages)
         await syncTailMessages(api, id)
-        expect(getMessages).toHaveBeenCalledTimes(1)
-        await fetchOlderMessages(api, id)
-
         expect(getMessages).toHaveBeenCalledTimes(2)
         expect(getMessages.mock.calls[0]?.[1]).toEqual({ limit: 50 })
         expect(getMessages.mock.calls[1]?.[1]).toEqual({ beforeAt: 10_000, beforeSeq: 101, limit: 200 })
@@ -1404,17 +1458,17 @@ describe('history view and older pagination', () => {
     it('keeps the newest answer in a cold heavy chat without requesting older records', async () => {
         const id = sessionId('cold-output-budget')
         const answer = makeAgentMessage({ id: 'tests done', seq: 40, at: 40 })
-        const recent = Array.from({ length: 4 }, (_, i) => makeCommandResult(i + 36, 'x'.repeat(700 * 1024)))
+        const recent = Array.from({ length: 7 }, (_, i) => makeCommandResult(i + 33, 'x'.repeat(700 * 1024)))
         const getMessages = vi.fn().mockResolvedValueOnce(latestResponse([...recent, answer], {
-            epoch: 1, hasMore: true, nextBeforeAt: 36, nextBeforeSeq: 36
+            epoch: 1, hasMore: true, nextBeforeAt: 33, nextBeforeSeq: 33
         }))
 
         await syncTailMessages(createApi(getMessages), id)
 
         expect(getMessages).toHaveBeenCalledTimes(1)
-        expect(getMessageWindowState(id).messages).toEqual([...recent, answer])
+        expect(getMessageWindowState(id).messages).toEqual([...recent.slice(2), answer])
         expect(getMessageWindowState(id).hasMore).toBe(true)
-        expect(oldestCursorAt(id)).toBe(36)
+        expect(oldestCursorAt(id)).toBe(35)
     })
 
     it('keeps the real final answer while paging through a record-dense response', async () => {
@@ -1461,8 +1515,6 @@ describe('history view and older pagination', () => {
         const api = createApi(getMessages)
         await syncTailMessages(api, id)
 
-        expect(getMessages).toHaveBeenCalledTimes(1)
-        await fetchOlderMessages(api, id)
         expect(getMessages).toHaveBeenCalledTimes(5)
         expect(getMessages.mock.calls[0]?.[1]).toEqual({ limit: 50 })
         expect(getMessages.mock.calls[1]?.[1]).toEqual({ beforeAt: 802, beforeSeq: 802, limit: 200 })
