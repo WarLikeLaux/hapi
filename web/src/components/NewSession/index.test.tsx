@@ -3,7 +3,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render as renderWithTestingLibrary, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import type { ApiClient } from '@/api/client'
-import type { ClaudeModelSummary, CodexModelsResponse, Machine, OpencodeModelsResponse, PiModelSummary } from '@/types/api'
+import type { ClaudeModelSummary, CodexModelsResponse, Machine, OpencodeModelsResponse, PiModelSummary, SessionSummary } from '@/types/api'
 import { setClaudeGlmBranded } from '@/lib/claudeGlmBranding'
 import { ImagePreviewProvider } from '@/components/ImagePreview'
 import { saveNewSessionFormDraft } from './newSessionFormDraft'
@@ -73,6 +73,7 @@ const mocks = vi.hoisted(() => ({
     refetchSessions: vi.fn(),
     addToast: vi.fn(),
     projectPreferences: [] as import('@/api/client').ProjectPreference[],
+    sessions: [] as SessionSummary[],
     projectsLoading: false,
     modelPreferences: [] as Array<{ agent: string; modelId: string; pinned: boolean; alias: string | null; hidden?: boolean; reasoningEffort?: string | null; speed?: 'fast' | 'standard' | null; showInAll?: boolean }>,
     saveModelPreference: vi.fn(),
@@ -118,7 +119,7 @@ vi.mock('@/hooks/mutations/useSpawnSession', () => ({
     })
 }))
 vi.mock('@/hooks/queries/useSessions', () => ({
-    useSessions: () => ({ sessions: [], refetch: mocks.refetchSessions })
+    useSessions: () => ({ sessions: mocks.sessions, refetch: mocks.refetchSessions })
 }))
 vi.mock('@/hooks/useMachinePathsExists', () => ({
     useMachinePathsExists: () => ({
@@ -432,6 +433,7 @@ const api = {
 describe('NewSession launch preferences', () => {
     beforeEach(() => {
         mocks.projectPreferences = []
+        mocks.sessions = []
         mocks.projectsLoading = false
         mocks.narrowViewport = false
         mocks.popularModels = []
@@ -773,6 +775,84 @@ describe('NewSession launch preferences', () => {
         const pills = within(screen.getByRole('group', { name: 'newSession.machine' })).getAllByRole('radio')
         expect(pills.map(pill => pill.parentElement?.textContent)).toEqual(['New machine', 'Current machine'])
         expect(pills[1]).toBeChecked()
+    })
+
+    it('chooses, browses and launches the project on its machine when both machines have the same path', async () => {
+        const path = 'C:\\work\\hapi'
+        mocks.projectPreferences = [{
+            machineId: machine.id, path, alias: 'HAPI', section: 'work', priority: false, isDefault: false,
+        }]
+        mocks.sessions = [{ id: 'first-session-after-move', metadata: { path, machineId: secondMachine.id }, updatedAt: 1 } as SessionSummary]
+        mocks.spawnSession.mockResolvedValue({ type: 'success', sessionId: 'remote-project' })
+        const onChooseFolder = vi.fn()
+        render(<NewSession api={api} machines={[machine, secondMachine]} initialMachineId={machine.id}
+            initialDirectory={path} onSuccess={mocks.onSuccess} onCancel={() => {}} onChooseFolder={onChooseFolder} />)
+
+        const local = within(screen.getByRole('group', { name: 'Current machine' })).getByRole('button', { name: path })
+        const remote = within(screen.getByRole('group', { name: 'New machine' })).getByRole('button', { name: path })
+        expect(local).toHaveTextContent('HAPI')
+        expect(local).toHaveAttribute('aria-pressed', 'true')
+        expect(remote).toHaveAttribute('aria-pressed', 'false')
+        expect(screen.queryByRole('group', { name: 'newSession.machine' })).toBeNull()
+        expect(screen.queryByRole('textbox', { name: 'newSession.directory' })).toBeNull()
+        fireEvent.click(remote)
+
+        const otherFolder = screen.getByRole('button', { name: 'newSession.projects.otherFolder' })
+        expect(otherFolder).toHaveAccessibleDescription('New machine · work/hapi')
+        expect(otherFolder).toHaveAttribute('aria-expanded', 'false')
+        expect(remote).toHaveAttribute('aria-pressed', 'true')
+        expect(local).toHaveAttribute('aria-pressed', 'false')
+        fireEvent.click(otherFolder)
+
+        const directory = screen.getByRole('textbox', { name: 'newSession.directory' })
+        expect(directory).toHaveValue(path)
+        expect(screen.getByRole('radio', { name: 'New machine' })).toBeChecked()
+        fireEvent.click(screen.getByRole('button', { name: 'newSession.browse' }))
+        expect(onChooseFolder).toHaveBeenCalledWith({ machineId: secondMachine.id, directory: path })
+
+        const manualPath = 'C:\\work\\another-project'
+        fireEvent.change(directory, { target: { value: manualPath } })
+        expect(otherFolder).toHaveAccessibleDescription('New machine · work/another-project')
+        fireEvent.click(remote)
+        expect(otherFolder).toHaveAttribute('aria-expanded', 'false')
+        await waitFor(() => expect(screen.getByTestId('create')).toBeEnabled())
+        fireEvent.click(screen.getByTestId('create'))
+        await waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({
+            machineId: secondMachine.id, directory: path,
+        })))
+    })
+
+    it('keeps working and recent projects separate and drops their groups when the machine goes offline', async () => {
+        const managed = { alias: null, priority: false, isDefault: false } as const
+        mocks.projectPreferences = [
+            { ...managed, machineId: machine.id, path: 'C:\\repo', section: 'recent', isDefault: true },
+            ...['first', 'second', 'third', 'fourth'].map(path => ({
+                ...managed, machineId: secondMachine.id, path: `C:\\work\\${path}`, section: 'work' as const,
+            })),
+            { ...managed, machineId: secondMachine.id, path: 'C:\\work\\recent', section: 'recent' },
+            { ...managed, machineId: secondMachine.id, path: 'C:\\work\\hidden', section: 'recent', hidden: true },
+        ]
+        const props = { api, initialMachineId: machine.id, onSuccess: mocks.onSuccess, onCancel: () => {} }
+        const { rerender } = render(<NewSession {...props} machines={[machine, secondMachine]} />)
+
+        const remote = within(screen.getByRole('group', { name: 'New machine' }))
+        const working = within(remote.getByRole('group', { name: 'newSession.working:' }))
+        const recent = within(remote.getByRole('group', { name: 'newSession.recent:' }))
+        expect(working.getByRole('button', { name: 'C:\\work\\first' })).toBeVisible()
+        expect(recent.getByRole('button', { name: 'C:\\work\\recent' })).toBeVisible()
+        expect(remote.getAllByRole('button')).toHaveLength(5)
+        const otherProject = 'C:\\work\\fourth'
+        fireEvent.click(working.getByRole('button', { name: otherProject }))
+        const otherFolder = screen.getByRole('button', { name: 'newSession.projects.otherFolder' })
+        expect(otherFolder).toHaveAccessibleDescription('New machine · work/fourth')
+
+        rerender(<NewSession {...props} machines={[machine]} />)
+        expect(screen.queryByRole('group', { name: 'New machine' })).toBeNull()
+        expect(otherFolder).toHaveAccessibleDescription('Current machine · C:/repo')
+        fireEvent.click(otherFolder)
+        expect(screen.getByRole('radio', { name: 'Current machine' })).toBeChecked()
+        expect(screen.getByRole('textbox', { name: 'newSession.directory' })).toHaveValue('C:\\repo')
+        expect(screen.queryByRole('button', { name: otherProject })).toBeNull()
     })
 
     it('uses the shared machine for every chat in a batch', async () => {
@@ -1124,6 +1204,7 @@ describe('NewSession launch preferences', () => {
         mocks.projectPreferences = [{ machineId: 'machine-1', path: '/code/hapi', alias: 'HAPI', section: 'auto', priority: false, isDefault: true }]
         const view = render(<NewSession api={api} machines={[machine]} onSuccess={mocks.onSuccess} onCancel={() => {}} />)
         await act(async () => {})
+        fireEvent.click(screen.getByRole('button', { name: 'newSession.projects.otherFolder' }))
         fireEvent.change(screen.getByRole('textbox', { name: 'newSession.directory' }), { target: { value: '/code/manual' } })
         mocks.projectsLoading = false
         view.rerender(<NewSession api={api} machines={[machine]} onSuccess={mocks.onSuccess} onCancel={() => {}} />)
@@ -1131,6 +1212,7 @@ describe('NewSession launch preferences', () => {
         view.unmount()
         render(<NewSession api={api} machines={[machine]} onSuccess={mocks.onSuccess} onCancel={() => {}} />)
         await act(async () => {})
+        fireEvent.click(screen.getByRole('button', { name: 'newSession.projects.otherFolder' }))
         await waitFor(() => expect(screen.getByRole('textbox', { name: 'newSession.directory' })).toHaveValue('/code/hapi'))
     })
 
