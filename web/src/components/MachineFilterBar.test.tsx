@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { MachineFilterBar } from './MachineFilterBar'
 import { I18nProvider } from '@/lib/i18n-context'
+import { presentMachineHealth } from '@/lib/machineHealth'
 
 const defaultMachines: Parameters<typeof MachineFilterBar>[0]['machines'] = [
     { id: 'machine-1', label: 'Mint', activityCount: 0, healthPresentation: null },
@@ -61,5 +62,31 @@ describe('MachineFilterBar', () => {
         expect(tooltip).toHaveTextContent('Machine capacity')
         expect(tooltip).toHaveTextContent('CPU')
         expect(tooltip).toHaveTextContent('12%')
+        expect(tooltip).toHaveTextContent('Elevated')
+        expect(tooltip).not.toHaveTextContent('°C')
+    })
+
+    it('shows only the available temperatures for each machine', () => {
+        renderBar({
+            machines: [
+                { ...defaultMachines[0], healthPresentation: presentMachineHealth({
+                    collectedAt: 1, cpuPercent: 12, cpuTemperatureC: 54, cpuTemperatureLimitC: 90, ssdTemperatureC: 38
+                }) },
+                defaultMachines[1]
+            ]
+        })
+
+        const tooltipFor = (name: RegExp) => {
+            const id = screen.getByRole('button', { name }).getAttribute('aria-describedby')
+            return document.getElementById(id!)
+        }
+        const tooltip = tooltipFor(/^Mint/)
+        expect(tooltip).not.toHaveTextContent('Healthy')
+        expect(tooltip).toHaveTextContent('CPU temp54 / 90 °C')
+        expect(tooltip).toHaveTextContent('SSD temp38 °C')
+        expect(tooltip).not.toHaveTextContent('RAM temp')
+        expect(within(tooltip!).getByText('54 / 90 °C').nextElementSibling?.firstChild).toHaveStyle({ width: '60%' })
+        expect(within(tooltip!).getByText('38 °C').nextElementSibling).toBeNull()
+        expect(tooltipFor(/^Teemo/)).not.toHaveTextContent('°C')
     })
 })

@@ -1,5 +1,7 @@
 import { Hono } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
 import { compress } from 'hono/compress'
+import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import {
     CreateOrLoadMachineRequestSchema,
@@ -23,8 +25,26 @@ import { acceptsGzip } from '../sseCompression'
 import type { Machine, Session, SyncEngine } from '../../sync/syncEngine'
 import { SessionIdentityConflictError, SessionNotAdoptableError } from '../../store/sessions'
 import { preserveHubOwnedSessionMetadata } from '../../utils/sessionMetadata'
+import { MAX_GENERATED_IMAGE_BYTES } from '../../socket/socketLimits'
+import { writeStoredGeneratedMedia } from '../generatedMediaStorage'
 
 const bearerSchema = z.string().regex(/^Bearer\s+(.+)$/i)
+const generatedMediaMimeType = z.enum([
+    'application/octet-stream',
+    'image/avif', 'image/gif', 'image/jpeg', 'image/png', 'image/webp',
+    'audio/flac', 'audio/mp4', 'audio/mpeg', 'audio/ogg', 'audio/wav',
+    'video/mp4', 'video/webm',
+])
+
+function decodeMediaFileName(value: string | undefined): string | undefined {
+    if (!value) return undefined
+    try {
+        const fileName = decodeURIComponent(value)
+        return fileName.length <= 255 && !/[\x00-\x1f\x7f]/.test(fileName) ? fileName : undefined
+    } catch {
+        return undefined
+    }
+}
 
 const getMessagesQuerySchema = z.object({
     afterSeq: z.coerce.number().int().min(0),
@@ -405,6 +425,32 @@ app.post('/sessions/:id/prepare-local-resume', async (c) => {
             sessionSummaryContract,
             autoBridgeTransientModelErrors
         })
+    })
+
+    app.post('/sessions/:id/generated-images', bodyLimit({
+        maxSize: MAX_GENERATED_IMAGE_BYTES,
+        onError: (c) => c.json({ error: 'Generated media is too large' }, 413),
+    }), async (c) => {
+        const engine = getSyncEngine()
+        if (!engine) return c.json({ error: 'Not ready' }, 503)
+
+        const namespace = c.get('namespace')
+        const session = resolveSessionForNamespace(engine, c.req.param('id'), namespace)
+        if (!session.ok) return c.json({ error: session.error }, session.status)
+
+        const mimeType = generatedMediaMimeType.safeParse(c.req.header('content-type'))
+        const fileName = decodeMediaFileName(c.req.header('x-hapi-media-filename'))
+        if (!mimeType.success || !fileName) return c.json({ error: 'Invalid generated media metadata' }, 400)
+
+        const bytes = Buffer.from(await c.req.arrayBuffer())
+        if (bytes.length > MAX_GENERATED_IMAGE_BYTES) return c.json({ error: 'Generated media is too large' }, 413)
+
+        // Each stored id is immutable so the browser's ETag remains valid.
+        const imageId = randomUUID()
+        await writeStoredGeneratedMedia(readConfiguration().dataDir, namespace, session.sessionId, imageId, {
+            bytes, fileName, mimeType: mimeType.data,
+        })
+        return c.json({ imageId }, 201)
     })
 
     app.get('/sessions/:id/messages', (c) => {

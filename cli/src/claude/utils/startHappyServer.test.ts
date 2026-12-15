@@ -36,6 +36,7 @@ describe('startHappyServer skill_lookup', () => {
     let client: Client | null
     let stopServer: (() => void) | null
     let sendAgentMessage: ReturnType<typeof vi.fn>
+    let uploadGeneratedMedia: ReturnType<typeof vi.fn<ApiSessionClient['uploadGeneratedMedia']>>
 
     beforeEach(async () => {
         sandboxDir = await mkdtemp(join(tmpdir(), 'hapi-skill-mcp-'))
@@ -60,11 +61,13 @@ describe('startHappyServer skill_lookup', () => {
 
     async function connect(enableSkillLookup = true): Promise<Client> {
         sendAgentMessage = vi.fn()
+        uploadGeneratedMedia = vi.fn<ApiSessionClient['uploadGeneratedMedia']>().mockResolvedValue('stored-media-id')
         const sessionClient = {
             sessionId: 'parent-id',
             getMetadata: () => ({ name: 'Parent', path: workingDirectory, flavor: 'codex' }),
             updateMetadata: vi.fn(),
             sendAgentMessage,
+            uploadGeneratedMedia,
             sendClaudeSessionMessage: vi.fn()
         } as unknown as ApiSessionClient
         const server = await startHappyServer(sessionClient, enableSkillLookup
@@ -433,12 +436,30 @@ describe('startHappyServer skill_lookup', () => {
 
         expect(result.isError).toBe(false)
         expect(result.content?.[0]?.text).toContain('Displayed media: sample.wav')
+        expect(uploadGeneratedMedia).toHaveBeenCalledWith(Buffer.from('RIFFxxxxWAVE'), 'sample.wav', 'audio/wav')
+        expect(uploadGeneratedMedia.mock.invocationCallOrder[0]).toBeLessThan(sendAgentMessage.mock.invocationCallOrder[0])
         expect(sendAgentMessage).toHaveBeenCalledWith(expect.objectContaining({
             type: 'generated-image',
+            imageId: 'stored-media-id',
             fileName: 'sample.wav',
             mimeType: 'audio/wav',
             source: { ingress: 'mcp', toolName: 'display_media' }
         }))
+    })
+
+    it('never sends a broken image reference when hub storage refuses the upload', async () => {
+        const path = join(sandboxDir, 'shot.png')
+        await writeFile(path, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+        const mcp = await connect(false)
+        uploadGeneratedMedia.mockRejectedValueOnce(new Error('Hub refused upload'))
+
+        const result = await mcp.callTool({ name: 'display_image', arguments: { path } }) as ToolResult
+
+        expect(result).toMatchObject({
+            isError: true,
+            content: [{ type: 'text', text: 'Failed to display image: Hub refused upload' }]
+        })
+        expect(sendAgentMessage).not.toHaveBeenCalled()
     })
 
     it('preserves the source extension when display_media title omits one', async () => {

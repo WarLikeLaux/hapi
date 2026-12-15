@@ -3,37 +3,42 @@ import { HoverTooltip } from '@/components/HoverTooltip'
 import {
     MACHINE_HEALTH_BAR_FILL_CLASS,
     formatStorageBytes,
-    type MachineHealthMetricPresentation,
-    type MachineHealthPresentation
+    type MachineHealthPresentation,
+    type MachineHealthTone
 } from '@/lib/machineHealth'
 import { cn } from '@/lib/utils'
 import { useTranslation } from '@/lib/use-translation'
 
-function TooltipMetricStat(props: {
-    metric: Pick<MachineHealthMetricPresentation, 'percent' | 'tone'>
+function TooltipMetricStat({ label, value, percent, tone = 'ok' }: {
     label: string
+    value: string
+    percent?: number
+    tone?: MachineHealthTone
 }) {
     return (
         // `contents`: the cells join the tooltip's shared grid (see MachineHealthTooltipBody).
         <span className="contents">
-            <span className="whitespace-nowrap text-[var(--app-hint)]">{props.label}</span>
+            <span className="whitespace-nowrap text-[var(--app-hint)]">{label}</span>
             <span
                 className={cn(
                     'whitespace-nowrap font-semibold tabular-nums',
-                    props.metric.tone !== 'ok' ? 'text-[var(--app-fg)]' : 'text-[var(--app-fg)]/90'
+                    percent === undefined && 'col-span-2',
+                    tone !== 'ok' ? 'text-[var(--app-fg)]' : 'text-[var(--app-fg)]/90'
                 )}
             >
-                {props.metric.percent}%
+                {value}
             </span>
-            <span
-                className="relative h-1.5 w-full overflow-hidden rounded-full bg-[var(--app-border)]/80"
-                aria-hidden="true"
-            >
+            {percent !== undefined ? (
                 <span
-                    className={cn('block h-full rounded-full', MACHINE_HEALTH_BAR_FILL_CLASS[props.metric.tone])}
-                    style={{ width: `${Math.max(4, Math.min(100, props.metric.percent))}%` }}
-                />
-            </span>
+                    className="relative h-1.5 w-full overflow-hidden rounded-full bg-[var(--app-border)]/80"
+                    aria-hidden="true"
+                >
+                    <span
+                        className={cn('block h-full rounded-full', MACHINE_HEALTH_BAR_FILL_CLASS[tone])}
+                        style={{ width: `${Math.max(4, Math.min(100, percent))}%` }}
+                    />
+                </span>
+            ) : null}
         </span>
     )
 }
@@ -110,21 +115,27 @@ export function MachineHealthTooltipBody(props: {
                     {t('machine.health.tooltip.title')}
                     <MachineHealthHint />
                 </span>
-                <span className="text-right text-[var(--app-fg)]">{t(statusKey)}</span>
+                {presentation.status !== 'healthy' ? (
+                    <span className="text-right text-[var(--app-fg)]">{t(statusKey)}</span>
+                ) : null}
             </span>
             {/* One grid for every row: the label column fits the widest label (e.g. "负载 (1 分钟)"). */}
-            <span className="grid grid-cols-[max-content_2.75rem_minmax(4rem,1fr)] items-center gap-x-2 gap-y-1">
+            <span className="grid grid-cols-[max-content_max-content_minmax(4rem,1fr)] items-center gap-x-2 gap-y-1">
                 {presentation.metrics.map((metric) => (
                     <TooltipMetricStat
                         key={metric.id}
-                        metric={metric}
+                        value={`${metric.percent}%`}
+                        percent={metric.percent}
+                        tone={metric.tone}
                         label={t(`machine.health.metric.${metric.id}`, { n: metric.percent })}
                     />
                 ))}
                 {presentation.disk ? (
                     <span className="contents" data-testid="machine-health-disk">
                         <TooltipMetricStat
-                            metric={presentation.disk}
+                            value={`${presentation.disk.percent}%`}
+                            percent={presentation.disk.percent}
+                            tone={presentation.disk.tone}
                             label={t('machine.health.metric.disk')}
                         />
                         <span className="col-span-2 col-start-2 -mt-0.5 text-[11px] tabular-nums text-[var(--app-hint)]">
@@ -161,6 +172,15 @@ export function MachineHealthTooltipBody(props: {
                         </span>
                     </>
                 ) : null}
+                {presentation.temperatures?.map(({ id, celsius, limitC }) => (
+                    <TooltipMetricStat
+                        key={id}
+                        label={t(`machine.health.temperature.${id}`)}
+                        value={limitC === undefined ? `${Math.round(celsius)} °C` : `${Math.round(celsius)} / ${Math.round(limitC)} °C`}
+                        percent={limitC === undefined ? undefined : celsius / limitC * 100}
+                        tone={limitC !== undefined && celsius >= limitC ? 'critical' : 'ok'}
+                    />
+                ))}
             </span>
         </span>
     )

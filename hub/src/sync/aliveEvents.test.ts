@@ -292,6 +292,46 @@ describe('alive incremental events', () => {
         }))
     })
 
+    it('broadcasts temperature-only changes and omissions independently for each machine', () => {
+        const store = new Store(':memory:')
+        const events: SyncEvent[] = []
+        const cache = new MachineCache(store, createPublisher(events))
+        const metadata = { host: 'localhost', platform: 'linux', happyCliVersion: '0.1.0' }
+        const machine = cache.getOrCreateMachine('machine-with-sensors', metadata, null, 'default')
+        const other = cache.getOrCreateMachine('machine-without-sensors', metadata, null, 'default')
+        const time = Date.now()
+        const health = { collectedAt: time, memoryPercent: 55 }
+        cache.handleMachineAlive({ machineId: machine.id, time, health })
+        cache.handleMachineAlive({ machineId: other.id, time, health })
+        events.length = 0
+
+        const withTemperatures = { ...health, cpuTemperatureC: 55.25, ssdTemperatureC: 37, ramTemperatureC: 41 }
+        cache.handleMachineAlive({ machineId: machine.id, time, health: withTemperatures })
+        expect(events).toEqual([expect.objectContaining({
+            type: 'machine-updated',
+            machineId: machine.id,
+            data: expect.objectContaining({ health: withTemperatures })
+        })])
+        expect(cache.getMachine(other.id)?.health).toEqual(health)
+
+        events.length = 0
+        const withLimit = { ...withTemperatures, ssdTemperatureLimitC: 80 }
+        cache.handleMachineAlive({ machineId: machine.id, time, health: withLimit })
+        expect(events).toEqual([expect.objectContaining({
+            type: 'machine-updated',
+            machineId: machine.id,
+            data: expect.objectContaining({ health: withLimit })
+        })])
+
+        events.length = 0
+        cache.handleMachineAlive({ machineId: machine.id, time, health })
+        expect(events).toEqual([expect.objectContaining({
+            type: 'machine-updated',
+            machineId: machine.id,
+            data: expect.objectContaining({ health })
+        })])
+    })
+
     it('marks session thinking immediately when a user message is accepted by the hub', async () => {
         const store = new Store(':memory:')
         const emittedSocketUpdates: unknown[] = []

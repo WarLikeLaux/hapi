@@ -1,5 +1,5 @@
-// The largest generated image the CLI will serve inline. Must stay in sync with the CLI-side
-// limits in cli/src/claude/utils/startHappyServer.ts and cli/src/modules/common/generatedImages.ts.
+// The largest generated image the hub will accept or serve inline. Keep in sync with
+// the CLI limit in cli/src/modules/common/generatedImages.ts.
 export const MAX_GENERATED_IMAGE_BYTES = 25 * 1024 * 1024
 
 // Generated images (and other large RPC payloads) cross the /cli socket as a base64 string wrapped

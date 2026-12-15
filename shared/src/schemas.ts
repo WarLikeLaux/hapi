@@ -934,7 +934,13 @@ export const MachineHealthSchema = z.object({
     diskTotalBytes: z.number().nonnegative().optional(),
     diskUsedBytes: z.number().nonnegative().optional(),
     /** Space available to unprivileged users (`df` "Avail"). */
-    diskAvailableBytes: z.number().nonnegative().optional()
+    diskAvailableBytes: z.number().nonnegative().optional(),
+    cpuTemperatureC: z.number().min(-100).max(200).optional(),
+    cpuTemperatureLimitC: z.number().positive().max(200).optional(),
+    ssdTemperatureC: z.number().min(-100).max(200).optional(),
+    ssdTemperatureLimitC: z.number().positive().max(200).optional(),
+    ramTemperatureC: z.number().min(-100).max(200).optional(),
+    ramTemperatureLimitC: z.number().positive().max(200).optional()
 }).strict()
 
 export type MachineHealth = z.infer<typeof MachineHealthSchema>

@@ -4,6 +4,7 @@ import { statfs } from 'node:fs/promises'
 import { availableParallelism, cpus, freemem, homedir, loadavg, platform, totalmem, uptime } from 'node:os'
 import type { MachineHealth } from '@hapi/protocol/types'
 import { MachineHealthSchema } from '@hapi/protocol/schemas'
+import { collectMachineTemperatures } from './machineTemperatures'
 
 type CpuTimesSnapshot = {
     idle: number
@@ -256,7 +257,8 @@ export function collectMachineHealth(now: number = Date.now()): MachineHealth {
         ...(cpuPercent !== undefined ? { cpuPercent } : {}),
         ...(memoryPercent !== undefined ? { memoryPercent } : {}),
         ...(uptimeSeconds !== undefined ? { uptimeSeconds } : {}),
-        ...(disk ?? {})
+        ...disk,
+        ...collectMachineTemperatures()
     }
 
     const parsed = MachineHealthSchema.safeParse(health)

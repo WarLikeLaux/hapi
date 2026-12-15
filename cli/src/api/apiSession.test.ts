@@ -197,6 +197,28 @@ function triggerIncomingUserMessage(
     })
 }
 
+describe('ApiSessionClient generated media upload', () => {
+    it('sends binary content to the authenticated session endpoint and returns the hub id', async () => {
+        axiosHarness.post.mockResolvedValueOnce({ data: { imageId: 'stored-image' } })
+        const client = new ApiSessionClient('test-token:workspace', createSession({ id: 'session/id' }))
+        const bytes = Buffer.from([1, 2, 3])
+        try {
+            await expect(client.uploadGeneratedMedia(bytes, 'Замер.png', 'image/png')).resolves.toBe('stored-image')
+            expect(axiosHarness.post).toHaveBeenLastCalledWith(
+                expect.stringMatching(/\/cli\/sessions\/session%2Fid\/generated-images$/),
+                bytes,
+                expect.objectContaining({ headers: expect.objectContaining({
+                    Authorization: 'Bearer test-token:workspace',
+                    'Content-Type': 'image/png',
+                    'X-Hapi-Media-Filename': encodeURIComponent('Замер.png'),
+                }) })
+            )
+        } finally {
+            await client.close()
+        }
+    })
+})
+
 describe('ApiSessionClient input buffered during initialization', () => {
     function message(text: string, localId: string, seq: number) {
         return {

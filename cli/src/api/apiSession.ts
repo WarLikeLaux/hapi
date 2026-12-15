@@ -1416,6 +1416,25 @@ if (isReconnect) {
         request.timer.unref()
     }
 
+    async uploadGeneratedMedia(bytes: Buffer, fileName: string, mimeType: string): Promise<string> {
+        const response = await axios.post<{ imageId?: string }>(
+            `${configuration.apiUrl}/cli/sessions/${encodeURIComponent(this.sessionId)}/generated-images`,
+            bytes,
+            {
+                headers: buildHubRequestHeaders({
+                    Authorization: `Bearer ${this.token}`,
+                    'Content-Type': mimeType,
+                    'X-Hapi-Media-Filename': encodeURIComponent(fileName),
+                }),
+                timeout: 60_000,
+            }
+        )
+        if (typeof response.data?.imageId !== 'string' || !response.data.imageId) {
+            throw new Error('Hub did not confirm the media upload')
+        }
+        return response.data.imageId
+    }
+
     sendAgentMessage(body: unknown, localId?: string): void {
         const content = {
             role: 'agent',
