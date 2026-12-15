@@ -22,6 +22,7 @@ function MachineFilterChip(props: {
     const { machine, selected, countLabel, onToggle } = props
     const tooltipId = useId()
     const health = machine.healthPresentation
+    const hasTooltip = Boolean(health && (health.metrics.length || health.temperatures?.length))
     const label = machine.label
 
     const button = (
@@ -29,7 +30,7 @@ function MachineFilterChip(props: {
             type="button"
             onClick={onToggle}
             aria-pressed={selected}
-            aria-describedby={health?.metrics.length ? tooltipId : undefined}
+            aria-describedby={hasTooltip ? tooltipId : undefined}
             title={label}
             className={cn(
                 'group/chip flex min-h-8 min-w-[44px] max-w-full items-center justify-center rounded-full text-xs',
@@ -52,7 +53,7 @@ function MachineFilterChip(props: {
         </button>
     )
 
-    if (!health?.metrics.length) return button
+    if (!health || !hasTooltip) return button
 
     return (
         <HoverTooltip

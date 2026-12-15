@@ -20,6 +20,7 @@ export type MachineDiskPresentation = {
 
 export type MachineHealthPresentation = {
     metrics: MachineHealthMetricPresentation[]
+    temperatures?: { id: 'cpu' | 'ssd' | 'ram'; celsius: number; limitC?: number }[]
     /** Storage on the runner's home filesystem (where uploads land). */
     disk?: MachineDiskPresentation
     overallTone: MachineHealthTone
@@ -166,21 +167,26 @@ export function presentMachineHealth(
 
     // Disk is shown alongside but does not drive the agent-capacity status.
     const disk = presentDisk(health)
+    const temperatures: NonNullable<MachineHealthPresentation['temperatures']> = []
+    for (const id of ['cpu', 'ssd', 'ram'] as const) {
+        const celsius = health[`${id}TemperatureC`]
+        const limitC = health[`${id}TemperatureLimitC`]
+        if (celsius !== undefined) temperatures.push({ id, celsius, limitC })
+    }
+    const hardware = {
+        ...(disk ? { disk } : {}),
+        ...(temperatures.length > 0 ? { temperatures } : {}),
+    }
 
     if (metrics.length === 0 && loadDetail === undefined && uptimeDetail === undefined) {
-        return {
-            metrics: [],
-            ...(disk ? { disk } : {}),
-            overallTone: 'unknown',
-            status: 'unknown'
-        }
+        return { metrics, ...hardware, overallTone: 'unknown', status: 'unknown' }
     }
 
     const overallTone = metrics.length > 0 ? worstTone(...tones) : loadTone(health.load1m!, health.cpuCount)
 
     return {
         metrics,
-        ...(disk ? { disk } : {}),
+        ...hardware,
         overallTone,
         loadDetail,
         ...(loadDetail !== undefined ? { loadAverage: health.load1m!.toFixed(1) } : {}),

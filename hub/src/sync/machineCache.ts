@@ -40,6 +40,12 @@ function healthDisplayChanged(
         || before.diskTotalBytes !== after.diskTotalBytes
         || before.diskUsedBytes !== after.diskUsedBytes
         || before.diskAvailableBytes !== after.diskAvailableBytes
+        || before.cpuTemperatureC !== after.cpuTemperatureC
+        || before.cpuTemperatureLimitC !== after.cpuTemperatureLimitC
+        || before.ssdTemperatureC !== after.ssdTemperatureC
+        || before.ssdTemperatureLimitC !== after.ssdTemperatureLimitC
+        || before.ramTemperatureC !== after.ramTemperatureC
+        || before.ramTemperatureLimitC !== after.ramTemperatureLimitC
 }
 
 export class MachineCache {
