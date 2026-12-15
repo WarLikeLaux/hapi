@@ -17,7 +17,7 @@ import { isBunCompiled } from '@/projectPath';
 import { describeChildFatalContext } from './childFatalDiagnostics';
 import { writeRunnerState, RunnerLocallyPersistedState, readRunnerState, acquireRunnerLock, releaseRunnerLock } from '@/persistence';
 import { getCliArgs } from '@/utils/cliArgs';
-import { getProcessStartMarker, getSystemBootId, getProcessThreadGroupId, normalizeBootId, isProcessAlive, isWindows, killProcess, killProcessByChildProcess, killProcessTreeByPid } from '@/utils/process';
+import { getProcessStartMarker, getSystemBootId, getProcessThreadGroupId, normalizeBootId, isProcessAlive, probeProcessLiveness, isWindows, killProcess, killProcessByChildProcess, killProcessTreeByPid } from '@/utils/process';
 import { findStopSessionOrphanTargets, listWindowsProcessesWithCommandLine, reapRunnerSpawnedOrphans } from '@/runner/orphanReap';
 import { decideUntrackedRunnerWebhook } from '@/runner/lateRunnerWebhook';
 import { cleanupFailedStartupAfterExit, sessionStartupTimeout, waitForRecoverableStartup } from './sessionStartup';
@@ -68,7 +68,8 @@ export type SpawnDeduplicator = ((options: SpawnSessionOptions) => Promise<Spawn
 }
 
 export function createSpawnDeduplicator(
-  spawnOnce: (options: SpawnSessionOptions) => Promise<SpawnSessionResult>
+  spawnOnce: (options: SpawnSessionOptions) => Promise<SpawnSessionResult>,
+  pruneRecoveredChild?: (sessionId: string) => void
 ): SpawnDeduplicator {
   const completedOrInFlight = new Map<string, Promise<SpawnSessionResult>>();
   const childState = new Map<string, 'alive' | 'stopping'>();
@@ -79,6 +80,7 @@ export function createSpawnDeduplicator(
     if (!key) {
       return await spawnOnce(options);
     }
+    if (options.freshGeneration && childState.has(key)) pruneRecoveredChild?.(key);
     const existing = completedOrInFlight.get(key);
     if (existing) {
       if (options.freshGeneration) {
@@ -99,6 +101,7 @@ export function createSpawnDeduplicator(
           generationReleaseWaiters.set(key, waiters);
           timeout = setTimeout(done, 5_000);
         });
+        if (completedOrInFlight.get(key) === existing) pruneRecoveredChild?.(key);
         if (completedOrInFlight.has(key)) {
           return {
             type: 'error',
@@ -1275,7 +1278,19 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
       }
     };
 
-    spawnSession = createSpawnDeduplicator(spawnSessionOnce);
+    const pruneExitedRecoveredChild = (pid: number) => {
+      if (pidToTrackedSession.get(pid)?.childProcess) return;
+      if (probeProcessLiveness(pid) === 'exited' && getProcessThreadGroupId(pid) === null) onChildExited(pid);
+    };
+
+    spawnSession = createSpawnDeduplicator(spawnSessionOnce, (id) => {
+      // A recovered child has no exit listener. If it died after an unconfirmed
+      // stop, the Hub's restore can arrive before the first runner heartbeat.
+      const owners = [...existingSessionIdByChildPid].filter(([, key]) => key === id);
+      if (owners.length !== 1) return;
+      const [pid] = owners[0];
+      if (persistedResumeProcesses.get(pid)?.requestedSessionId === id) pruneExitedRecoveredChild(pid);
+    });
     for (const [pid, record] of persistedResumeProcesses) {
       const verified = pidToRequestedSessionId.get(pid) === record.requestedSessionId;
       existingSessionIdByChildPid.set(pid, record.requestedSessionId);
@@ -1754,7 +1769,12 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
           if (!await prepareSessionStop(sessionId, pid, persisted.processStartMarker)) return 'still_alive';
           // Preparation can outlive the target generation (same recheck as
           // the raw-PID path): never signal a dead or recycled PID.
-          if (!isProcessAlive(pid)) return await finishWithOrphanSweep('already_gone');
+          if (!isProcessAlive(pid)) {
+            // KillSession may finish while the Hub prepares the recovered
+            // OpenCode process. Release only this generation before reopening.
+            if (persistedResumeProcesses.get(pid) === persisted) pruneExitedRecoveredChild(pid);
+            return await finishWithOrphanSweep('already_gone');
+          }
           if (persisted.processStartMarker && getProcessStartMarker(pid) !== persisted.processStartMarker) return 'unknown';
           if (!(await killProcessTreeByPid(pid, false, undefined, signalDeadlines.get(pid)))) return 'still_alive';
           terminated.add(pid);

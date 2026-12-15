@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
     kill: vi.fn(),
     prepare: vi.fn(),
     alive: vi.fn(() => true),
+    liveness: vi.fn<() => 'alive' | 'unknown' | 'exited'>(),
+    threadGroup: vi.fn<() => number | null>(),
     marker: vi.fn(() => 'generation'),
 }))
 
@@ -20,6 +22,7 @@ vi.mock('./controlClient', () => ({
     isRunnerRunningCurrentlyInstalledHappyVersion: async () => false,
     stopRunner: async () => {},
 }))
+vi.mock('@/agent/agentAvailability', () => ({ getAgentAvailability: () => ({ available: true }) }))
 vi.mock('@/api/api', () => ({
     ApiClient: { create: async () => ({ prepareOpenCodeSessionStop: mocks.prepare }) },
 }))
@@ -44,6 +47,8 @@ vi.mock('@/utils/process', async importOriginal => ({
     ...await importOriginal<typeof import('@/utils/process')>(),
     isWindows: () => false,
     isProcessAlive: () => mocks.alive(),
+    getProcessThreadGroupId: mocks.threadGroup,
+    probeProcessLiveness: mocks.liveness,
     getProcessStartMarker: () => mocks.marker(),
     killProcess: mocks.kill,
     killProcessTreeByPid: mocks.kill,
@@ -55,6 +60,7 @@ import { startRunner } from './run'
 
 describe('runner stop of recovered persisted sessions while the Hub is unavailable', () => {
     let stopSession: Parameters<typeof startRunnerControlServer>[0]['stopSession']
+    let spawnSession: Parameters<typeof startRunnerControlServer>[0]['spawnSession']
     let home: string
 
     const startWith = async (records: unknown[]) => {
@@ -63,6 +69,7 @@ describe('runner stop of recovered persisted sessions while the Hub is unavailab
         const captured = new Error('control handlers captured before runner networking')
         mocks.controlServer.mockImplementation(async handlers => {
             stopSession = handlers.stopSession
+            spawnSession = handlers.spawnSession
             throw captured
         })
         vi.spyOn(process, 'on').mockReturnValue(process)
@@ -83,6 +90,8 @@ describe('runner stop of recovered persisted sessions while the Hub is unavailab
     beforeEach(() => {
         vi.clearAllMocks()
         mocks.alive.mockReturnValue(true)
+        mocks.threadGroup.mockReturnValue(null)
+        mocks.liveness.mockImplementation(() => mocks.alive() ? 'alive' : 'exited')
         mocks.marker.mockReturnValue('generation')
         mocks.readRuntimes.mockResolvedValue([])
         mocks.findRuntime.mockResolvedValue(undefined)
@@ -133,7 +142,56 @@ describe('runner stop of recovered persisted sessions while the Hub is unavailab
             return undefined as unknown as boolean
         })
         await expect(stopSession('opencode-session')).resolves.toBe('already_gone')
+        expect(JSON.parse(readFileSync(join(home, 'runner.json.resume-processes.json'), 'utf8'))).toEqual([])
         expect(mocks.kill).not.toHaveBeenCalled()
+    })
+
+    it.each(['before reopen', 'during reopen'])('retries before the heartbeat if a recovered child exits %s', async timing => {
+        await startWith([{
+            requestedSessionId: 'opencode-session', confirmedSessionId: 'opencode-session',
+            pid: 4242, processStartMarker: 'generation', flavor: 'opencode',
+        }])
+        await expect(stopSession('opencode-session')).resolves.toBe('still_alive')
+        // Stop at directory validation. Reaching it proves the old generation
+        // released the session id without actually starting a CLI.
+        const validateDirectory = vi.fn(async () => false)
+        vi.useFakeTimers()
+        try {
+            if (timing === 'before reopen') mocks.alive.mockReturnValue(false)
+            const result = spawnSession({
+                directory: home, agent: 'opencode', existingSessionId: 'opencode-session',
+                freshGeneration: true, validateDirectory,
+            })
+            if (timing === 'during reopen') {
+                expect(validateDirectory).not.toHaveBeenCalled()
+                mocks.alive.mockReturnValue(false)
+                await vi.runAllTimersAsync()
+            }
+            await expect(result).resolves.toMatchObject({ type: 'error', code: 'outside_workspace_roots' })
+            expect(validateDirectory).toHaveBeenCalledWith(home)
+            expect(mocks.kill).not.toHaveBeenCalled()
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it.each(['alive', 'unknown', 'foreign thread'] as const)('keeps the generation locked when the PID is %s', async state => {
+        await startWith([{
+            requestedSessionId: 'session', confirmedSessionId: 'session',
+            pid: 4242, processStartMarker: 'generation', flavor: 'opencode',
+        }])
+        mocks.liveness.mockReturnValue(state === 'foreign thread' ? 'exited' : state)
+        if (state === 'foreign thread') mocks.threadGroup.mockReturnValue(1234)
+        const validateDirectory = vi.fn(async () => false)
+        vi.useFakeTimers()
+        try {
+            const result = spawnSession({ directory: home, existingSessionId: 'session', freshGeneration: true, validateDirectory })
+            await vi.runAllTimersAsync()
+            await expect(result).resolves.toMatchObject({ type: 'error', errorMessage: 'Previous session process did not finish before restart' })
+            expect(validateDirectory).not.toHaveBeenCalled()
+        } finally {
+            vi.useRealTimers()
+        }
     })
 
     it('refuses to signal a recycled PID after Hub preparation', async () => {
