@@ -140,6 +140,48 @@ describe('useTabNotification hook', () => {
         expect(document.title).toBe(APP_TITLE)
     })
 
+    it('shows approval in the visible tab without creating an unread badge', () => {
+        const { rerender } = renderHook<void, { approvalTitle?: string }>(
+            ({ approvalTitle }) => useTabNotification(0, 'Telegram', approvalTitle),
+            { initialProps: { approvalTitle: 'Permission required' } }
+        )
+
+        expect(document.title).toBe('Permission required')
+        expect(getFaviconHref()).toBe(DEFAULT_FAVICON)
+
+        setVisibilityState('hidden')
+        act(() => document.dispatchEvent(new Event('visibilitychange')))
+        expect(document.title).toBe('Permission required')
+        expect(getFaviconHref()).toBe(DEFAULT_FAVICON)
+
+        rerender({})
+        expect(document.title).toBe('Telegram')
+        expect(getFaviconHref()).toBe(DEFAULT_FAVICON)
+    })
+
+    it('keeps the approval title and unread badge together, then resumes unread notifications', () => {
+        setVisibilityState('hidden')
+        const { rerender } = renderHook<void, { approvalTitle?: string }>(
+            ({ approvalTitle }) => useTabNotification(1, APP_TITLE, approvalTitle),
+            { initialProps: {} }
+        )
+
+        expect(document.title).toBe('1 new message')
+        rerender({ approvalTitle: 'Требуется подтверждение' })
+        act(() => vi.advanceTimersByTime(TAB_BLINK_INTERVAL_MS * 3))
+
+        expect(document.title).toBe('Требуется подтверждение')
+        expect(getFaviconHref()).toBe('/badge-1.png')
+
+        rerender({})
+        expect(document.title).toBe('1 new message')
+        expect(getFaviconHref()).toBe('/badge-1.png')
+
+        act(() => vi.advanceTimersByTime(TAB_BLINK_INTERVAL_MS))
+        expect(document.title).toBe(APP_TITLE)
+        expect(getFaviconHref()).toBe(DEFAULT_FAVICON)
+    })
+
     it('resets title and favicon on unmount', () => {
         setVisibilityState('hidden')
         const { unmount } = renderHook(() => useTabNotification(4))

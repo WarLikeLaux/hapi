@@ -21,11 +21,22 @@ export function formatUnreadTitle(count: number): string {
     return count === 1 ? '1 new message' : `${count} new messages`
 }
 
-export function useTabNotification(unreadCount: number, pageTitle = APP_TITLE): void {
+export function useTabNotification(unreadCount: number, pageTitle = APP_TITLE, approvalTitle?: string): void {
     const isVisible = useDocumentVisibility()
     const phaseRef = useRef<number>(0)
 
     useEffect(() => {
+        if (approvalTitle) {
+            document.title = approvalTitle
+            if (!isVisible && unreadCount > 0) setFavicon(getUnreadBadgeIcon(unreadCount))
+            else resetFavicon()
+
+            return () => {
+                document.title = APP_TITLE
+                resetFavicon()
+            }
+        }
+
         // When document is visible or there are no unread sessions/messages, keep the title and favicon default
         if (isVisible || unreadCount <= 0) {
             document.title = pageTitle
@@ -60,5 +71,5 @@ export function useTabNotification(unreadCount: number, pageTitle = APP_TITLE): 
             resetFavicon()
             phaseRef.current = 0
         }
-    }, [isVisible, unreadCount, pageTitle])
+    }, [isVisible, unreadCount, pageTitle, approvalTitle])
 }
