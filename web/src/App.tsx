@@ -51,7 +51,7 @@ import { VoiceMiniPlayer } from '@/components/VoiceMiniPlayer'
 import { PwaUpdateProvider } from '@/lib/pwa-update-context'
 import { ToastProvider, useAddToast } from '@/lib/toast-context'
 import { getNotificationClickHref, NOTIFICATION_CLICK_ACK_TYPE } from '@/lib/notificationClick'
-import type { SyncEvent } from '@/types/api'
+import type { SessionSummary, SyncEvent } from '@/types/api'
 
 type ToastEvent = Extract<SyncEvent, { type: 'toast' }>
 
@@ -77,6 +77,10 @@ export function App() {
 }
 
 const CONNECTION_STATUS_DELAY_MS = 2_000
+
+function hasApprovalNotification(session: SessionSummary): boolean {
+    return session.active && !session.metadata?.muted && session.pendingRequestKinds?.includes('permission') === true
+}
 
 function AppInner() {
     const { t } = useTranslation()
@@ -224,8 +228,8 @@ function AppInner() {
         isLoading: appSessionsLoading,
         error: appSessionsError,
     } = useSessions(api, { enabled: Boolean(api && token) })
-    const idleAppSessions = useMemo(
-        () => appSessions.filter((session) => !isWorkingSession(session)),
+    const sessionsForBadges = useMemo(
+        () => appSessions.filter((session) => !isWorkingSession(session) || hasApprovalNotification(session)),
         [appSessions]
     )
     const readStateScope = api?.getReadStateScope()
@@ -253,7 +257,7 @@ function AppInner() {
     useAppBadge({
         enabled: appBadgeEnabled,
         scope: baseUrl,
-        sessions: idleAppSessions,
+        sessions: sessionsForBadges,
         isLoading: appSessionsLoading,
         hasError: Boolean(appSessionsError),
     })
@@ -268,10 +272,10 @@ function AppInner() {
             return 0
         }
         const lastSeenById = getSessionLastSeenSnapshot()
-        const unreadSessionsCount = countUnreadSessions(idleAppSessions, lastSeenById, getSessionManualUnreadSnapshot(idleAppSessions))
+        const unreadSessionsCount = countUnreadSessions(sessionsForBadges, lastSeenById, getSessionManualUnreadSnapshot(sessionsForBadges))
         const unreadChatsCount = countUnreadConversations(externalConversationsQuery.data ?? [])
         return unreadSessionsCount + unreadChatsCount
-    }, [api, token, idleAppSessions, lastSeenVersion, externalConversationsQuery.data])
+    }, [api, token, sessionsForBadges, lastSeenVersion, externalConversationsQuery.data])
     const chatMatch = matchRoute({ to: '/chats/$conversationId' })
         || matchRoute({ to: '/sessions/chats/$conversationId' })
     const activeConversation = chatMatch && api && token
@@ -279,7 +283,9 @@ function AppInner() {
         : undefined
     const pageTitle = activeConversation?.provider === 'telegram' ? 'Telegram'
         : activeConversation?.provider === 'yandex' ? 'Яндекс Телемост' : undefined
-    useTabNotification(unreadCount, pageTitle)
+    const approvalTitle = api && token && sessionsForBadges.some(hasApprovalNotification)
+        ? t('misc.permissionRequired') : undefined
+    useTabNotification(unreadCount, pageTitle, approvalTitle)
     const { isSupported: isPushSupported, permission: pushPermission, subscribe } = usePushNotifications(api)
 
     useEffect(() => {
