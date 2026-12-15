@@ -6,6 +6,8 @@ import { Hono } from 'hono'
 import type { Session, SyncEngine } from '../../sync/syncEngine'
 import type { WebAppEnv } from '../middleware/auth'
 import { createGitRoutes } from './git'
+import { createCliRoutes } from './cli'
+import { MAX_GENERATED_IMAGE_BYTES } from '../../socket/socketLimits'
 
 function buildApp(engine: Partial<SyncEngine>, dataDir?: string): Hono<WebAppEnv> {
     const app = new Hono<WebAppEnv>()
@@ -199,6 +201,56 @@ describe('Git comparison routes', () => {
 })
 
 describe('generated images route', () => {
+    it('serves media that was uploaded before the first viewer even after the runner exits', async () => {
+        const dataDir = await mkdtemp(join(tmpdir(), 'hapi-generated-upload-'))
+        const session = { id: 'session-1', namespace: 'default', active: true } as unknown as Session
+        let rpcCalls = 0
+        const engine = {
+            resolveSessionAccess: (id: string, namespace: string) => {
+                if (id !== session.id) return { ok: false as const, reason: 'not-found' as const }
+                if (namespace !== session.namespace) return { ok: false as const, reason: 'access-denied' as const }
+                return { ok: true as const, sessionId: session.id, session }
+            },
+            readGeneratedImage: async () => {
+                rpcCalls++
+                return { success: false, error: 'Runner disconnected' }
+            }
+        } as unknown as SyncEngine
+        const uploader = new Hono().route('/cli', createCliRoutes(() => engine, () => ({
+            cliApiToken: 'test-token', dataDir, githubPrAwareness: true, sources: { githubPrAwareness: 'file' },
+        })))
+        const path = '/cli/sessions/session-1/generated-images'
+        const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+        const fileName = encodeURIComponent('Замер.png')
+        const request = (headers: Record<string, string> = {}) => uploader.request(path, {
+            method: 'POST',
+            headers: {
+                authorization: 'Bearer test-token',
+                'content-type': 'image/png',
+                'x-hapi-media-filename': fileName,
+                ...headers,
+            },
+            body: bytes,
+        })
+
+        try {
+            expect((await request({ authorization: 'Bearer test-token:other' })).status).toBe(403)
+            expect((await request({ 'content-type': 'text/html' })).status).toBe(400)
+            expect((await request({ 'content-length': String(MAX_GENERATED_IMAGE_BYTES + 1) })).status).toBe(413)
+            const upload = await request()
+            expect(upload.status).toBe(201)
+            const { imageId } = await upload.json() as { imageId: string }
+
+            const afterRestart = await buildApp(engine, dataDir).request(`/api/sessions/session-1/generated-images/${imageId}`)
+            expect(afterRestart.status).toBe(200)
+            expect(afterRestart.headers.get('content-disposition')).toContain(fileName)
+            expect(new Uint8Array(await afterRestart.arrayBuffer())).toEqual(bytes)
+            expect(rpcCalls).toBe(0)
+        } finally {
+            await rm(dataDir, { recursive: true, force: true })
+        }
+    })
+
     it('serves displayed files from durable hub storage after the session RPC disappears', async () => {
         const dataDir = await mkdtemp(join(tmpdir(), 'hapi-generated-media-'))
         const session = { id: 'session-1', namespace: 'default', active: true } as unknown as Session

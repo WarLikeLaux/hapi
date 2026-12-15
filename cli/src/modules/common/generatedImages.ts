@@ -293,6 +293,10 @@ function preserveSourceExtension(fileName: string, path: string): string {
     return `${fileName}${sourceExtension}`
 }
 
+export function generatedMediaFileName(path: string, title?: string | null, fallback = 'generated-media'): string {
+    return preserveSourceExtension(title || basename(path) || fallback, path)
+}
+
 export function detectDisplayMediaMimeType(bytes: Uint8Array): string {
     const imageMimeType = detectImageMimeType(bytes)
     if (imageMimeType) return imageMimeType
@@ -328,10 +332,9 @@ export function registerGeneratedImage(args: { id: string; path: string; mimeTyp
         generatedImageBytes -= previous.content.byteLength
     }
 
-    const fallbackFileName = basename(args.path) || `${args.id}.png`
     const metadata: GeneratedImageMetadata = {
         id: args.id,
-        fileName: preserveSourceExtension(args.fileName || fallbackFileName, args.path),
+        fileName: generatedMediaFileName(args.path, args.fileName, `${args.id}.png`),
         content,
         mimeType: args.mimeType,
         createdAt: Date.now()
