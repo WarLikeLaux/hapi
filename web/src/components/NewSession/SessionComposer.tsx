@@ -1,7 +1,7 @@
 import { randomId } from '@/lib/randomId'
 import { saveLaunchReceipt } from '@/lib/sessionStorageCache'
 import { useProjectPreferences } from '@/hooks/useProjectPreferences'
-import { useCallback, useEffect, useRef, useState, type ComponentProps } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { getFlavorLabel, type LaunchSessionRequest, type LaunchSessionResult } from '@hapi/protocol'
 import { NewSession, type SessionEditorState } from './index'
@@ -154,17 +154,23 @@ function BatchComposer(props: Props & {
     const activeLaunches = useRef(new Set<string>())
     const started = composition.cards.some(card => card.launch)
     const disabled = started || preparing || Boolean(props.isLoading)
+    const machineOnline = props.machines.some(machine => machine.id === composition.machineId && machine.active !== false)
+    const knownPaths = useMemo(() => new Set([
+        ...getRecentProjectPaths(sessions, composition.machineId, Infinity),
+        ...projectPreferences.projects.filter(project => project.machineId === composition.machineId).map(project => project.path),
+    ]), [sessions, projectPreferences.projects, composition.machineId])
     useEffect(() => {
         if (singleCompleted.current) return
         try { sessionStorage.setItem(storageKey, serializeComposition(compositionRef.current)) } catch { /* Optional draft persistence. */ }
     }, [composition, storageKey])
     // Machines can arrive after the form mounts.
     useEffect(() => {
-        if (started || !props.machines[0] || props.machines.some(machine => machine.id === composition.machineId)) return
+        if (started || machineOnline || !props.machines[0]) return
+        if (composition.cards.some(card => knownPaths.has((card.directory ?? composition.directory).trim()))) return
         const machine = props.machines[0]
         setComposition(c => ({ ...c, machineId: machine.id,
             directory: (!c.machineId && c.directory) || resolveDefaultMachineDirectory(machine, getRecentProjectPaths(sessions, machine.id), projectPreferences.projects.filter(p => p.machineId === machine.id && p.hidden).map(p => p.path)) }))
-    }, [composition.machineId, props.machines, sessions, started, projectPreferences.projects])
+    }, [composition.machineId, composition.directory, composition.cards, machineOnline, knownPaths, props.machines, sessions, started, projectPreferences.projects])
     const report = useCallback((id: string, state: SessionEditorState) => {
         setPrepared(current => JSON.stringify(current[id]) === JSON.stringify(state) ? current : { ...current, [id]: state })
         setComposition(c => {
@@ -231,7 +237,7 @@ function BatchComposer(props: Props & {
         }
     }
     async function start(confirmDirectories = false, initialState?: SessionEditorState) {
-        if (inFlight.current || started) return
+        if (inFlight.current || started || !machineOnline) return
         inFlight.current = true
         setPreparing(true)
         setError(null)
@@ -239,6 +245,11 @@ function BatchComposer(props: Props & {
             const paths = [...new Set(composition.cards.map(card => (card.directory ?? composition.directory).trim()))]
             const checked = await props.api.checkMachinePathsExists(composition.machineId, paths)
             if (checked.outsideWorkspaceRoots?.length) throw new Error(t('newSession.directoryOutsideWorkspaceRoots'))
+            const inaccessible = paths.find(path => knownPaths.has(path) && checked.exists[path] !== true)
+            if (inaccessible) {
+                const label = checked.missingPaths?.includes(inaccessible) ? 'newSession.projects.missing' : 'newSession.projects.unchecked'
+                throw new Error(`${t(label)} · ${inaccessible}`)
+            }
             const missing = paths.filter(path => checked.exists[path] === false)
             if (missing.length && (!confirmDirectories || !missing.every(path => missingDirectories.includes(path)))) { setMissingDirectories(missing); return }
             let groupId = ['none', 'new'].includes(composition.placement) ? undefined : composition.placement
@@ -271,7 +282,7 @@ function BatchComposer(props: Props & {
     const groupMissing = !['none', 'new'].includes(composition.placement) && !groups.query.isPending
         && !groups.query.isError && !groups.groups.some(group => group.id === composition.placement)
     const canStart = !readingImages.length && !groupMissing && composition.cards.every(card => prepared[card.id]?.canCreate)
-        && Boolean(composition.machineId && composition.directory.trim())
+        && machineOnline && Boolean(composition.directory.trim())
         && (composition.placement !== 'new' || composition.groupName.trim().length <= 120)
         && !disabled
     useEffect(() => {

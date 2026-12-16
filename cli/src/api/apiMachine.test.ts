@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdtempSync, rmSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 const ioMock = vi.hoisted(() => vi.fn())
 const listOpencodeModelsForCwdMock = vi.hoisted(() => vi.fn())
@@ -78,6 +78,31 @@ function callListLocalSessions(client: ApiMachineClient, machineId: string, para
         params: JSON.stringify(params)
     }).then((raw) => JSON.parse(raw) as unknown)
 }
+
+describe('ApiMachineClient project folder checks', () => {
+    it('confirms missing folders separately from runner policy and filesystem errors', async () => {
+        const root = realpathSync(mkdtempSync(join(tmpdir(), 'hapi-project-check-')))
+        const missing = join(root, 'missing')
+        const loop = join(root, 'loop')
+        const outside = dirname(root)
+        try {
+            symlinkSync(loop, loop)
+            const client = new ApiMachineClient('cli-token', makeMachine('project-machine'), [root])
+            const manager = (client as unknown as { rpcHandlerManager: { handleRequest: (req: { method: string; params: string }) => Promise<string> } }).rpcHandlerManager
+            const response = await manager.handleRequest({
+                method: 'project-machine:path-exists',
+                params: JSON.stringify({ paths: [root, missing, loop, outside] }),
+            })
+            expect(JSON.parse(response)).toEqual({
+                exists: { [root]: true, [missing]: false, [loop]: false, [outside]: false },
+                missingPaths: [missing],
+                outsideWorkspaceRoots: [outside],
+            })
+        } finally {
+            rmSync(root, { force: true, recursive: true })
+        }
+    })
+})
 
 describe('ApiMachineClient ListLocalSessions wiring', () => {
     it('routes every flavor through the registry handler', async () => {

@@ -279,6 +279,7 @@ export class ApiMachineClient {
             const uniquePaths = Array.from(new Set(rawPaths.filter((path): path is string => typeof path === 'string')))
             const exists: Record<string, boolean> = {}
             const outsideWorkspaceRoots: string[] = []
+            const missingPaths: string[] = []
 
             await Promise.all(uniquePaths.map(async (path) => {
                 const trimmed = path.trim()
@@ -292,13 +293,17 @@ export class ApiMachineClient {
                 try {
                     const stats = await stat(resolved)
                     exists[trimmed] = stats.isDirectory()
-                } catch {
+                    if (!exists[trimmed]) missingPaths.push(trimmed)
+                } catch (error) {
                     exists[trimmed] = false
+                    const code = (error as NodeJS.ErrnoException).code
+                    if (code === 'ENOENT' || code === 'ENOTDIR') missingPaths.push(trimmed)
                 }
             }))
 
             return {
                 exists,
+                missingPaths,
                 ...(outsideWorkspaceRoots.length > 0 ? { outsideWorkspaceRoots } : {}),
             }
         })
