@@ -28,14 +28,16 @@ export function ProjectDirectory(props: {
         () => new Set(preferences.projects.filter(project => project.machineId === props.machine?.id && project.hidden).map(project => project.path)),
         [preferences.projects, props.machine?.id]
     )
-    const allPaths = useMemo(() => suggestedPaths.filter(path => !hiddenPaths.has(path)), [suggestedPaths, hiddenPaths])
+    const allPaths = useMemo(() => [...new Set([...workPaths, ...recentPaths, ...suggestedPaths])]
+        .filter(path => !hiddenPaths.has(path)).slice(0, 1000), [workPaths, recentPaths, suggestedPaths, hiddenPaths])
     const { pathExistence } = useMachinePathsExists(props.api, props.machine?.id ?? null, allPaths)
     const verifiedPaths = useMemo(() => allPaths.filter(path => pathExistence[path]), [allPaths, pathExistence])
     const suggest = useDirectoryAutocomplete(props.api, props.machine, verifiedPaths, hiddenPaths)
     const [suggestions, selectedIndex, up, down, clear] = useActiveSuggestions(focused && !suppressed && !props.disabled ? props.value : null, suggest)
     function select(path: string) { setSuppressed(true); clear(); props.onChange(path) }
     return <DirectorySection aliases={Object.fromEntries(preferences.projects.filter(p => p.machineId === props.machine?.id && p.alias).map(p => [p.path, p.alias!]))} label={props.label} directory={props.value} suggestions={suggestions} selectedIndex={selectedIndex}
-        isDisabled={props.disabled} workPaths={props.compact ? [] : workPaths} recentPaths={props.compact ? [] : recentPaths}
+        isDisabled={props.disabled} workPaths={props.compact ? [] : workPaths.filter(path => pathExistence[path] === true)}
+        recentPaths={props.compact ? [] : recentPaths.filter(path => pathExistence[path] === true)}
         showShortcutHint={Boolean(props.machine?.metadata?.workspaceRoots?.length) && !props.compact && !preferences.loading}
         onDirectoryChange={value => { setSuppressed(false); props.onChange(value) }}
         onDirectoryFocus={() => { setFocused(true); setSuppressed(false) }} onDirectoryBlur={() => setFocused(false)}

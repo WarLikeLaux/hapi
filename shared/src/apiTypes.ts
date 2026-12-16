@@ -1341,6 +1341,8 @@ export type PathExistsResponse = {
     exists: Record<string, boolean>
     /** Requested paths rejected by the runner's configured workspace roots. */
     outsideWorkspaceRoots?: string[]
+    /** In-root paths confirmed absent or not directories by the runner. */
+    missingPaths?: string[]
 }
 
 export type MachinePathsExistsResponse = PathExistsResponse

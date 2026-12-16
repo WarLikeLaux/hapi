@@ -8,6 +8,7 @@ import { getProjectLabelHue } from '@/components/SessionRowSummary'
 import { useTranslation } from '@/lib/use-translation'
 import { basename } from '@/utils/path'
 import { DirectoryInput } from './DirectoryInput'
+import type { CreateSessionProject } from './useCreateSessionProjects'
 
 
 function CodexImportIcon(props: { className?: string }) {
@@ -46,6 +47,8 @@ function PathChip(props: {
     onPathClick: (path: string) => void
     aliases?: Record<string, string>
     selected?: boolean
+    host?: string
+    offline?: string
 }) {
     return (
         <button
@@ -53,7 +56,7 @@ function PathChip(props: {
             type="button"
             onClick={() => props.onPathClick(props.path)}
             disabled={props.isDisabled}
-            className="shrink-0 rounded-[5px] border border-[var(--session-project-border)] bg-[var(--session-project-bg)] px-2 py-1 text-xs font-medium leading-tight text-[var(--session-project-fg)] transition-[filter] hover:brightness-110 truncate max-w-[200px] aria-pressed:ring-1 aria-pressed:ring-[var(--app-link)] disabled:opacity-50"
+            className="inline-flex max-w-full shrink-0 items-center gap-1.5 rounded-[5px] border border-[var(--session-project-border)] bg-[var(--session-project-bg)] px-2 py-1 text-xs font-medium leading-tight text-[var(--session-project-fg)] transition-[filter] hover:brightness-110 aria-pressed:ring-1 aria-pressed:ring-[var(--app-link)] disabled:opacity-50"
             style={{
                 // Same hue hashing as the session list project
                 // badges, so one project keeps its color in both.
@@ -61,11 +64,14 @@ function PathChip(props: {
                 '--session-project-bg': `light-dark(hsl(${getProjectLabelHue(props.path)} 92% 89%), hsl(${getProjectLabelHue(props.path)} 68% 30%))`,
                 '--session-project-border': `light-dark(hsl(${getProjectLabelHue(props.path)} 70% 72%), hsl(${getProjectLabelHue(props.path)} 68% 45%))`,
             } as CSSProperties}
-            title={props.path}
-            aria-label={props.path}
+            title={props.host ? `${props.host} · ${props.path}` : props.path}
+            aria-label={props.host ? [props.path, props.host, props.offline].filter(Boolean).join(' · ') : props.path}
             aria-pressed={props.selected}
         >
-            {props.aliases?.[props.path] || basename(props.path)}
+            <span className="max-w-[200px] truncate">{props.aliases?.[props.path] || basename(props.path)}</span>
+            {props.host ? <span className="flex shrink-0 items-center gap-1 border-l border-current/25 pl-1.5 text-[10px]">
+                <MachineDeviceIcon label={props.host.toUpperCase()} />{props.host}{props.offline ? ` · ${props.offline}` : null}
+            </span> : null}
         </button>
     )
 }
@@ -99,8 +105,14 @@ function PathRow(props: PathRowProps) {
 }
 
 /** Two compact rows on phones, one full row on wider screens. */
-function ResponsivePathRow(props: PathRowProps & { moreLabel: string; selectedPath?: string | null }) {
-    const [visibleCount, setVisibleCount] = useState(props.paths.length)
+function ResponsivePathRow<T>(props: {
+    label: string
+    moreLabel: string
+    isDisabled: boolean
+    items: readonly T[]
+    renderChip: (item: T, measurement: boolean, close?: () => void) => React.ReactNode
+}) {
+    const [visibleCount, setVisibleCount] = useState(props.items.length)
     const [open, setOpen] = useState(false)
     const measurements = useRef<HTMLDivElement>(null)
     const container = useRef<HTMLDivElement>(null)
@@ -115,7 +127,10 @@ function ResponsivePathRow(props: PathRowProps & { moreLabel: string; selectedPa
         function measure() {
             if (disposed || !root || !samples) return
             const width = root.getBoundingClientRect().width
-            if (!width) return
+            if (!width) {
+                setVisibleCount(props.items.length)
+                return
+            }
             const children = Array.from(samples.children) as HTMLElement[]
             const moreWidth = children.pop()!.getBoundingClientRect().width
             const gap = parseFloat(getComputedStyle(samples).columnGap) || 0
@@ -144,84 +159,72 @@ function ResponsivePathRow(props: PathRowProps & { moreLabel: string; selectedPa
         wide.addEventListener('change', measure)
         void document.fonts?.ready.then(measure)
         return () => { disposed = true; observer?.disconnect(); wide.removeEventListener('change', measure) }
-    }, [props.paths, props.aliases])
-    const remaining = props.paths.slice(visibleCount)
+    }, [props.items, props.renderChip])
+    const remaining = props.items.slice(visibleCount)
     const more = <button type="button" disabled={props.isDisabled} aria-label={props.moreLabel} title={props.moreLabel}
         className="flex h-[25px] w-8 shrink-0 items-center justify-center rounded-[5px] border border-[var(--app-border)] text-[var(--app-hint)] hover:bg-[var(--app-subtle-bg)] focus-visible:outline-2 focus-visible:outline-[var(--app-link)] disabled:opacity-50">
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.5" /><circle cx="12" cy="12" r="1.5" /><circle cx="19" cy="12" r="1.5" /></svg>
     </button>
-    if (!props.paths.length) return null
+    if (!props.items.length) return null
     return <div className="relative mt-1 flex min-w-0 flex-col gap-1">
         <span id={labelId} className="text-xs text-[var(--app-hint)]">{props.label}:</span>
         <div className="pointer-events-none invisible absolute inset-0 overflow-hidden" aria-hidden="true">
             <div ref={measurements} className="flex w-max gap-2">
-                {props.paths.map(path => <PathChip aliases={props.aliases} key={path} path={path} isDisabled onPathClick={props.onPathClick} />)}
+                {props.items.map(item => props.renderChip(item, true))}
                 {more}
             </div>
         </div>
         <div ref={container} role="group" aria-labelledby={labelId} className="flex min-w-0 flex-wrap gap-2">
-            {props.paths.slice(0, visibleCount).map(path => <PathChip aliases={props.aliases} key={path} path={path}
-                selected={props.selectedPath === undefined ? undefined : props.selectedPath === path}
-                isDisabled={props.isDisabled} onPathClick={props.onPathClick} />)}
+            {props.items.slice(0, visibleCount).map(item => props.renderChip(item, false))}
             {remaining.length ? <Popover.Root open={open && !props.isDisabled} onOpenChange={setOpen}>
                 <Popover.Trigger asChild>{more}</Popover.Trigger>
                 <Popover.Portal><Popover.Content aria-label={props.moreLabel} side="bottom" align="end" sideOffset={6} collisionPadding={12}
                     className="z-50 flex max-h-[min(22rem,var(--radix-popover-content-available-height))] w-[min(24rem,calc(100vw-1.5rem))] flex-wrap gap-2 overflow-y-auto rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] p-3 text-[var(--app-fg)] shadow-lg">
-                    {remaining.map(path => <PathChip aliases={props.aliases} key={path} path={path} isDisabled={props.isDisabled}
-                        selected={props.selectedPath === undefined ? undefined : props.selectedPath === path}
-                        onPathClick={path => { props.onPathClick(path); setOpen(false) }} />)}
+                    {remaining.map(item => props.renderChip(item, false, () => setOpen(false)))}
                 </Popover.Content></Popover.Portal>
             </Popover.Root> : null}
         </div>
     </div>
 }
 
-export type MachineProjectGroup = {
-    id: string
-    title: string
-    workPaths: readonly string[]
-    recentPaths: readonly string[]
-    aliases: Record<string, string>
-}
-
-function MachineProjectRow({ group, selectedPath, isDisabled, onPathClick }: {
-    group: MachineProjectGroup
-    selectedPath: string | null
-    isDisabled: boolean
-    onPathClick: (path: string) => void
-}) {
-    const { t } = useTranslation()
-    const labelId = useId()
-
-    return <div role="group" aria-labelledby={labelId} className="flex min-w-0 flex-col">
-        <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--app-hint)]">
-            <MachineDeviceIcon label={group.title} />
-            <span id={labelId} title={group.title} className="truncate">{group.title}</span>
-        </div>
-        {([
-            { label: t('newSession.working'), paths: group.workPaths },
-            { label: t('newSession.recent'), paths: group.recentPaths },
-        ]).map(({ label, paths }) => <ResponsivePathRow key={label} label={label}
-            paths={paths} aliases={group.aliases} isDisabled={isDisabled}
-            selectedPath={selectedPath} onPathClick={onPathClick}
-            moreLabel={t('newSession.projects.moreForMachine', { machine: group.title, list: label })} />)}
-    </div>
-}
-
 export function MachineProjectShortcuts(props: {
-    groups: readonly MachineProjectGroup[]
+    working: readonly CreateSessionProject[]
+    recent: readonly CreateSessionProject[]
+    checking: boolean
     machineId: string | null
     directory: string
     isDisabled: boolean
     onSelect: (machineId: string, path: string) => void
+    onManage: () => void
 }) {
     const { t } = useTranslation()
     const labelId = useId()
-    return <section aria-labelledby={labelId} className="flex flex-col gap-2.5">
-        <h2 id={labelId} className="text-sm font-medium">{t('newSession.projects.title')}</h2>
-        {props.groups.map(group => <MachineProjectRow key={group.id} group={group} isDisabled={props.isDisabled}
-            selectedPath={group.id === props.machineId ? props.directory : null}
-            onPathClick={path => props.onSelect(group.id, path)} />)}
+    return <section aria-labelledby={labelId} className="flex flex-col gap-1">
+        <div className="flex items-center justify-between gap-2">
+            <h2 id={labelId} className="text-sm font-medium">{t('newSession.projects.title')}</h2>
+            <button type="button" disabled={props.isDisabled} onClick={props.onManage}
+                className="min-h-8 rounded-md border border-[var(--app-border)] px-2 text-xs text-[var(--app-link)] disabled:opacity-50 sm:hidden"
+            >{t('newSession.projects.all')}</button>
+        </div>
+        {props.checking && !props.working.length && !props.recent.length
+            ? <p role="status" className="text-xs text-[var(--app-hint)]">{t('newSession.projects.checking')}</p>
+            : null}
+        {([
+            { label: t('newSession.working'), projects: props.working },
+            { label: t('newSession.recent'), projects: props.recent },
+        ]).map(({ label, projects }) => <ResponsivePathRow key={label} label={label}
+            items={projects} isDisabled={props.isDisabled}
+            moreLabel={t('newSession.projects.moreProjects', { list: label })}
+            renderChip={(project, measurement, close) => <PathChip
+                key={project.key}
+                path={project.path}
+                host={project.host}
+                offline={project.status === 'offline' ? t('newSession.projects.offline') : undefined}
+                aliases={project.alias ? { [project.path]: project.alias } : undefined}
+                isDisabled={measurement || props.isDisabled || project.status !== 'available'}
+                selected={!measurement && project.machineId === props.machineId && project.path === props.directory}
+                onPathClick={path => { props.onSelect(project.machineId, path); close?.() }}
+            />} />)}
     </section>
 }
 
@@ -265,12 +268,14 @@ export function DirectorySection(props: {
 
     return (
         <div className="flex flex-col gap-1.5 px-3 py-3">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
                 <label htmlFor={inputId} className="text-xs font-medium text-[var(--app-hint)]">
                     {props.label ?? t('newSession.directory')}
                 </label>
                 {props.machineLabel ? <span id={`${inputId}-machine`} title={props.machineLabel}
-                    className="min-w-0 truncate text-xs text-[var(--app-hint)]">{props.machineLabel}</span> : null}
+                    className="flex min-w-0 items-center gap-1 border-l border-[var(--app-border)] pl-2 text-xs text-[var(--app-hint)]">
+                    <MachineDeviceIcon label={props.machineLabel.toUpperCase()} /><span className="truncate">{props.machineLabel}</span>
+                </span> : null}
             </div>
             <div className="flex items-start gap-2">
                 <div className="relative flex-1 min-w-0">
@@ -346,12 +351,14 @@ export function DirectorySection(props: {
                 onPathClick={props.onPathClick}
             />
             <ResponsivePathRow
-                aliases={props.aliases}
                 label={t('newSession.recent')}
                 moreLabel={t('newSession.moreRecentPaths')}
-                paths={props.recentPaths}
+                items={props.recentPaths}
                 isDisabled={props.isDisabled}
-                onPathClick={props.onPathClick}
+                renderChip={(path, measurement, close) => <PathChip
+                    key={path} path={path} aliases={props.aliases} isDisabled={measurement || props.isDisabled}
+                    onPathClick={chosen => { props.onPathClick(chosen); close?.() }}
+                />}
             />
             <DirectoryStatus message={props.statusMessage} tone={props.statusTone} />
         </div>

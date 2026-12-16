@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => ({
     onSuccess: vi.fn(),
     notification: vi.fn(),
     checkPathsExists: vi.fn(),
+    checkProjectPaths: vi.fn(),
     availableAgents: [
         'agy', 'claude', 'codex', 'dsh', 'copilot', 'cursor', 'grok', 'kimi', 'opencode', 'pi'
     ].map((agent) => ({ agent, available: true, defaultModelName: undefined as string | undefined })),
@@ -425,6 +426,7 @@ const secondMachine = {
 } as Machine
 const api = {
     sendMessage: mocks.sendMessage,
+    checkMachinePathsExists: mocks.checkProjectPaths,
     getModelPreferences: async () => ({ preferences: mocks.modelPreferences }),
     saveModelPreference: mocks.saveModelPreference,
     reorderModelPreferences: mocks.reorderModelPreferences
@@ -450,6 +452,10 @@ describe('NewSession launch preferences', () => {
         mocks.sendMessage.mockResolvedValue(undefined)
         mocks.onSuccess.mockReset()
         mocks.notification.mockReset()
+        mocks.checkProjectPaths.mockReset()
+        mocks.checkProjectPaths.mockImplementation(async (_id: string, paths: string[]) => ({
+            exists: Object.fromEntries(paths.map(path => [path, true])),
+        }))
         mocks.checkPathsExists.mockReset()
         mocks.checkPathsExists.mockImplementation(async () => ({
             exists: { 'C:\\repo': mocks.directoryExists }
@@ -508,7 +514,9 @@ describe('NewSession launch preferences', () => {
         savePreferredAgent('codex')
     })
 
-    async function renderComposer(launchSession: ApiClient['launchSession'], extra: Partial<Parameters<typeof SessionComposer>[0]> = {}) {
+    async function renderComposer(launchSession: ApiClient['launchSession'], extra: Partial<Parameters<typeof SessionComposer>[0]> = {},
+        checkMachinePathsExists: ApiClient['checkMachinePathsExists'] = async (_id, paths) => ({ exists: Object.fromEntries(paths.map(path => [path, true])) }),
+    ) {
         Element.prototype.scrollIntoView = vi.fn()
         URL.createObjectURL = vi.fn(() => 'blob:initial-image')
         URL.revokeObjectURL = vi.fn()
@@ -521,7 +529,7 @@ describe('NewSession launch preferences', () => {
                 return launchSession(machineId, input)
             },
             getGroups: vi.fn(async () => ({ groups: [{ id: 'existing-group', name: 'Existing', members: [], version: 1, updatedAt: 1 }] })),
-            checkMachinePathsExists: vi.fn(async (_id: string, paths: string[]) => ({ exists: Object.fromEntries(paths.map(path => [path, true])) })),
+            checkMachinePathsExists,
         } as unknown as ApiClient
         const view = render(<ImagePreviewProvider><QueryClientProvider client={client}><SessionComposer api={composerApi} machines={[machine]} initialMachineId="machine-1" initialDirectory={'C:\\repo'} onSuccess={mocks.onSuccess} onCancel={() => {}} {...extra} /></QueryClientProvider></ImagePreviewProvider>)
         await act(async () => {})
@@ -767,7 +775,7 @@ describe('NewSession launch preferences', () => {
         expect(screen.getByRole('textbox', { name: 'newSession.directory' })).toHaveAccessibleDescription('New machine')
     })
 
-    it('shows the configured machine order without changing the default selection', () => {
+    it('shows the configured machine order without changing the default selection', async () => {
         mocks.sessions = [
             { id: 'local', metadata: { path: 'C:\\repo', machineId: machine.id }, updatedAt: 1 },
             { id: 'remote', metadata: { path: 'C:\\new-repo', machineId: secondMachine.id }, updatedAt: 2 },
@@ -776,8 +784,9 @@ describe('NewSession launch preferences', () => {
             onSuccess={mocks.onSuccess} onCancel={() => {}} />)
 
         const projects = screen.getByRole('region', { name: 'newSession.projects.title' })
-        expect(within(projects).getAllByRole('group', { name: /machine$/ }).map(group => group.getAttribute('aria-labelledby'))
-            .map(id => document.getElementById(id!)?.textContent)).toEqual(['New machine', 'Current machine'])
+        await within(projects).findByRole('button', { name: 'C:\\new-repo · New machine' })
+        expect(within(projects).getAllByRole('button', { name: / · / }).map(button => button.getAttribute('aria-label')))
+            .toEqual(['C:\\new-repo · New machine', 'C:\\repo · Current machine'])
         expect(screen.getByRole('textbox', { name: 'newSession.directory' })).toHaveAccessibleDescription('Current machine')
         const groupName = screen.getByRole('textbox', { name: /^groups\.name(?: |$)/ })
         expect(groupName.compareDocumentPosition(projects) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -791,11 +800,12 @@ describe('NewSession launch preferences', () => {
         mocks.sessions = [{ id: 'first-session-after-move', metadata: { path, machineId: secondMachine.id }, updatedAt: 1 } as SessionSummary]
         mocks.spawnSession.mockResolvedValue({ type: 'success', sessionId: 'remote-project' })
         const onChooseFolder = vi.fn()
+        mocks.checkPathsExists.mockResolvedValue({ exists: { [path]: true } })
         render(<NewSession api={api} machines={[machine, secondMachine]} initialMachineId={machine.id}
             initialDirectory={path} onSuccess={mocks.onSuccess} onCancel={() => {}} onChooseFolder={onChooseFolder} />)
 
-        const local = within(screen.getByRole('group', { name: 'Current machine' })).getByRole('button', { name: path })
-        const remote = within(screen.getByRole('group', { name: 'New machine' })).getByRole('button', { name: path })
+        const local = await screen.findByRole('button', { name: `${path} · Current machine` })
+        const remote = await screen.findByRole('button', { name: `${path} · New machine` })
         expect(local).toHaveTextContent('HAPI')
         expect(local).toHaveAttribute('aria-pressed', 'true')
         expect(remote).toHaveAttribute('aria-pressed', 'false')
@@ -825,35 +835,32 @@ describe('NewSession launch preferences', () => {
         })))
     })
 
-    it('keeps working and recent projects separate and drops their groups when the machine goes offline', async () => {
-        const managed = { alias: null, priority: false, isDefault: false } as const
+    it('filters confirmed missing and unverified paths independently by host and keeps offline priority projects disabled', async () => {
+        const path = 'C:\\work\\desk'
+        const missing = 'C:\\work\\old'
+        const unknown = 'C:\\work\\no-access'
+        const configured = { alias: null, isDefault: false, section: 'work' } as const
         mocks.projectPreferences = [
-            { ...managed, machineId: machine.id, path: 'C:\\repo', section: 'recent', isDefault: true },
-            ...['first', 'second', 'third', 'fourth'].map(path => ({
-                ...managed, machineId: secondMachine.id, path: `C:\\work\\${path}`, section: 'work' as const,
-            })),
-            { ...managed, machineId: secondMachine.id, path: 'C:\\work\\recent', section: 'recent' },
-            { ...managed, machineId: secondMachine.id, path: 'C:\\work\\hidden', section: 'recent', hidden: true },
+            { ...configured, machineId: machine.id, path, priority: false },
+            { ...configured, machineId: secondMachine.id, path, priority: true },
+            { ...configured, machineId: secondMachine.id, path: missing, priority: true },
+            { ...configured, machineId: secondMachine.id, path: unknown, priority: false },
         ]
+        mocks.checkProjectPaths.mockImplementation(async (id: string) => id === secondMachine.id
+            ? { exists: { [path]: true, [missing]: false, [unknown]: false }, missingPaths: [missing] }
+            : { exists: { [path]: true } })
         const props = { api, initialMachineId: machine.id, onSuccess: mocks.onSuccess, onCancel: () => {} }
         const { rerender } = render(<NewSession {...props} machines={[machine, secondMachine]} />)
-
-        const remote = within(screen.getByRole('group', { name: 'New machine' }))
-        const working = within(remote.getByRole('group', { name: 'newSession.working:' }))
-        const recent = within(remote.getByRole('group', { name: 'newSession.recent:' }))
-        expect(working.getByRole('button', { name: 'C:\\work\\first' })).toBeVisible()
-        expect(recent.getByRole('button', { name: 'C:\\work\\recent' })).toBeVisible()
-        expect(remote.getAllByRole('button')).toHaveLength(5)
-        const otherProject = 'C:\\work\\fourth'
-        fireEvent.click(working.getByRole('button', { name: otherProject }))
-        const directory = screen.getByRole('textbox', { name: 'newSession.directory' })
-        expect(directory).toHaveValue(otherProject)
-        expect(directory).toHaveAccessibleDescription('New machine')
+        const working = screen.getByRole('region', { name: 'newSession.projects.title' })
+        const remote = await within(working).findByRole('button', { name: `${path} · New machine` })
+        expect(within(working).getByRole('button', { name: `${path} · Current machine` })).toBeVisible()
+        expect(within(working).queryByRole('button', { name: new RegExp('old|no-access') })).toBeNull()
+        fireEvent.click(remote)
 
         rerender(<NewSession {...props} machines={[machine]} />)
-        expect(screen.queryByRole('group', { name: 'New machine' })).toBeNull()
-        expect(directory).toHaveValue('C:\\repo')
-        expect(screen.queryByRole('button', { name: otherProject })).toBeNull()
+        expect(await within(working).findByRole('button', { name: `${path} · New machine · newSession.projects.offline` })).toBeDisabled()
+        expect(screen.getByRole('textbox', { name: 'newSession.directory' })).toHaveValue(path)
+        expect(screen.getByTestId('create')).toBeDisabled()
     })
 
     it('uses the shared machine for every chat in a batch', async () => {
@@ -869,6 +876,25 @@ describe('NewSession launch preferences', () => {
         expect(launch.mock.calls.map(([machineId, input]) => [machineId, input.directory])).toEqual([
             [secondMachine.id, 'C:\\new-repo'], [secondMachine.id, 'C:\\new-repo'],
         ])
+    })
+
+    it('does not offer to recreate a remembered project that disappears before batch launch', async () => {
+        const path = 'C:\\repo'
+        mocks.sessions = [{ id: 'existing', metadata: { path, machineId: machine.id }, updatedAt: 1 }] as SessionSummary[]
+        const launch = vi.fn()
+        let exists = true
+        await renderComposer(launch, {}, async (_id, paths) => ({
+            exists: Object.fromEntries(paths.map(path => [path, exists])),
+            missingPaths: exists ? [] : paths,
+        }))
+        fireEvent.click(screen.getByRole('button', { name: 'batch.addAnother' }))
+        const launchButton = screen.getByRole('button', { name: 'batch.launchCount' })
+        await waitFor(() => expect(launchButton).toBeEnabled())
+        exists = false
+        fireEvent.click(launchButton)
+        expect(await screen.findByText(`newSession.projects.missing · ${path}`)).toBeVisible()
+        expect(screen.queryByRole('dialog')).toBeNull()
+        expect(launch).not.toHaveBeenCalled()
     })
 
     it.each(['failed', 'indeterminate'] as const)('launches a single prompt once and restores a %s result for safe recovery', async state => {
@@ -2521,6 +2547,7 @@ describe('NewSession launch preferences', () => {
         mocks.useRealCatalogHooks = true
         const nextDirectory = 'C:\\other'
         mocks.existingProjectPaths = [nextDirectory]
+        mocks.checkPathsExists.mockResolvedValue({ exists: { [nextDirectory]: true } })
         mocks.projectPreferences = [{ machineId: machine.id, path: nextDirectory, alias: 'Other project', section: 'work', priority: false, isDefault: false }]
         const modelId = 'opencode-go/deepseek-v4.1-flash'
         const models: OpencodeModelsResponse = {
@@ -2548,7 +2575,7 @@ describe('NewSession launch preferences', () => {
         const deepSeekBadge = () => screen.getByRole('button', { name: 'DeepSeek V4.1 Flash' })
         fireEvent.click(await screen.findByRole('button', { name: 'DeepSeek V4.1 Flash' }))
         expect(deepSeekBadge()).toHaveAttribute('aria-pressed', 'true')
-        fireEvent.click(screen.getByRole('button', { name: nextDirectory }))
+        fireEvent.click(await screen.findByRole('button', { name: `${nextDirectory} · Current machine` }))
         await waitFor(() => expect(getMachineOpencodeModelsForCwd).toHaveBeenCalledWith(machine.id, nextDirectory))
         expect(deepSeekBadge()).toHaveAttribute('aria-pressed', 'true')
 

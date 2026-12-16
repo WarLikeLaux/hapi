@@ -220,7 +220,8 @@ describe('machines routes', () => {
                 ]
             }),
             checkPathsExist: async () => ({
-                exists: { '/workspace': true, '/outside': false },
+                exists: { '/workspace': true, '/outside': false, '/workspace/missing': false },
+                missingPaths: ['/workspace/missing'],
                 outsideWorkspaceRoots: ['/outside']
             })
         } as Partial<SyncEngine>
@@ -240,11 +241,12 @@ describe('machines routes', () => {
         const paths = await app.request('/api/machines/machine-1/paths/exists', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ paths: ['/workspace', '/outside'] })
+            body: JSON.stringify({ paths: ['/workspace', '/outside', '/workspace/missing'] })
         })
         expect(paths.status).toBe(200)
         expect(await paths.json()).toEqual({
-            exists: { '/workspace': true, '/outside': false },
+            exists: { '/workspace': true, '/outside': false, '/workspace/missing': false },
+            missingPaths: ['/workspace/missing'],
             outsideWorkspaceRoots: ['/outside']
         })
     })

@@ -523,8 +523,13 @@ export class RpcGateway {
         const outsideWorkspaceRoots = Array.isArray((result as RpcPathExistsResponse).outsideWorkspaceRoots)
             ? (result as RpcPathExistsResponse).outsideWorkspaceRoots?.filter((path): path is string => typeof path === 'string')
             : undefined
+        const rawMissing = (result as RpcPathExistsResponse).missingPaths
+        const missingPaths = Array.isArray(rawMissing)
+            ? rawMissing.filter(path => typeof path === 'string' && exists[path] === false && !outsideWorkspaceRoots?.includes(path))
+            : undefined
         return {
             exists,
+            ...(missingPaths?.length ? { missingPaths } : {}),
             ...(outsideWorkspaceRoots?.length ? { outsideWorkspaceRoots } : {}),
         }
     }
