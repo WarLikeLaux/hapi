@@ -125,6 +125,10 @@ describe('RichComposerInput session mention pill', () => {
 
         render(<QuoteHarness />)
         const editor = screen.getByTestId('rich-composer-input')
+        Object.defineProperty(editor, 'scrollHeight', {
+            get: () => editor.textContent?.includes('Second line') ? 560 : 480,
+        })
+        editor.scrollTop = 0
         fireEvent.click(screen.getByRole('button', { name: 'Comment' }))
 
         const suffix = '\n\n> First line\n>\n> Second line\n\n'
@@ -132,6 +136,7 @@ describe('RichComposerInput session mention pill', () => {
         expect(screen.getByText('@Project')).toBeInTheDocument()
         expect(editor).toHaveFocus()
         expect(selectionOffset(editor)).toBe('See '.length + 1 + suffix.length)
+        expect(editor.scrollTop).toBe(560)
     })
 
     it('renders the mention pill with working text ellipsis clipping', () => {

@@ -889,6 +889,7 @@ export const RichComposerInput = forwardRef<RichComposerInputHandle, Props>(func
             root.focus({ preventScroll: true })
             commitSegments(root, result.segments, result.selection)
             onEdit?.()
+            root.scrollTop = root.scrollHeight
         },
         flushSerializedText: () => {
             const root = rootRef.current

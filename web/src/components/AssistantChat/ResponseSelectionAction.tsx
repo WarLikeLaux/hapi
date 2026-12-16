@@ -44,18 +44,18 @@ export function ResponseSelectionAction({ viewportRef, onComment }: {
             const text = selection.toString().trim()
             if (!text) return
 
-            const forward = selection.focusNode === range.endContainer && selection.focusOffset === range.endOffset
             const rects = Array.from(range.getClientRects()).filter(rect => rect.width && rect.height)
             const viewportRect = viewport.getBoundingClientRect()
             const visible = rects.filter(rect => rect.bottom > viewportRect.top && rect.top < viewportRect.bottom)
-            const rect = forward ? visible.at(-1) : visible[0]
-            if (!rect) return
-            const above = rect.top >= viewportRect.top + 44
+            if (visible.length === 0) return
+            const top = Math.min(...visible.map(rect => rect.top))
+            const bottom = Math.max(...visible.map(rect => rect.bottom))
+            const above = top >= viewportRect.top + 44
             setExcerpt({
                 text,
                 range: range.cloneRange(),
                 x: Math.max(EDGE_GAP, Math.min(event.clientX, window.innerWidth - EDGE_GAP)),
-                y: above ? rect.top - 6 : Math.min(rect.bottom, viewportRect.bottom) + 6,
+                y: above ? top - 6 : Math.min(bottom, viewportRect.bottom) + 6,
                 above,
             })
         }
@@ -101,7 +101,7 @@ export function ResponseSelectionAction({ viewportRef, onComment }: {
             ref={buttonRef}
             type="button"
             style={{ ...horizontalAnchor, top: excerpt.y }}
-            className={`fixed z-40 select-none rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 py-1.5 text-sm font-medium text-[var(--app-link)] shadow-md hover:bg-[var(--app-subtle-bg)] focus-visible:outline-2 focus-visible:outline-[var(--app-link)] ${excerpt.above ? '-translate-y-full' : ''}`}
+            className={`fixed z-[2147483647] select-none rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 py-1.5 text-sm font-medium text-[var(--app-link)] shadow-lg transition-colors hover:border-[var(--app-link)] focus-visible:outline-2 focus-visible:outline-[var(--app-link)] ${excerpt.above ? '-translate-y-full' : ''}`}
             onMouseDown={event => event.preventDefault()}
             onClick={() => {
                 setExcerpt(null)
