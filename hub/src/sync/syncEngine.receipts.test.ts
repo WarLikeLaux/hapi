@@ -30,6 +30,8 @@ function harness() {
     const engine = Object.create(SyncEngine.prototype) as SyncEngine
     const internals = engine as unknown as Record<string, unknown>
     internals.historyActionsInFlight = new Set<string>()
+    internals.recentSessionExpirations = new Map()
+    internals.runnerOutages = new Map()
 
     const addSession = (id: string, view: Partial<FakeSession> = {}): FakeSession => {
         store.sessions.getOrCreateSession(id, { path: '/tmp', flavor: 'claude', name: id }, null, 'default', undefined, undefined, undefined, id)
@@ -315,6 +317,8 @@ function realCacheHarness() {
     const engine = Object.create(SyncEngine.prototype) as SyncEngine
     const internals = engine as unknown as Record<string, unknown>
     internals.historyActionsInFlight = new Set<string>()
+    internals.recentSessionExpirations = new Map()
+    internals.runnerOutages = new Map()
     internals.store = store
     const publisher = {
         emit: (event: SyncEvent) => { events.push(event) },
