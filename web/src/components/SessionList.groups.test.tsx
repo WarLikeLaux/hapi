@@ -9,6 +9,7 @@ import { I18nProvider } from '@/lib/i18n-context'
 import { AppContextTestProvider } from '@/test/app-context'
 import { ToastProvider } from '@/lib/toast-context'
 import { configureSessionReadState, markSessionSeen } from '@/lib/sessionLastSeen'
+import { LOW_RATE_TICK_MS } from '@/lib/lowRateTicker'
 import { SessionList } from './SessionList'
 
 vi.mock('@tanstack/react-router', async (importOriginal) => ({
@@ -218,6 +219,41 @@ describe('group placement and agent icons', () => {
         mount([chat('worker')], [chat('needs-reading', { thinking: false })])
         expect(screen.getAllByRole('region').map(region => region.getAttribute('aria-label')))
             .toEqual(['Working sessions', 'Active sessions'])
+    })
+
+    it('spins the Working header while a group or standalone chat is working', () => {
+        vi.useFakeTimers()
+        try {
+            const grouped = chat('grouped')
+            const standalone = chat('standalone', { thinking: false })
+            seedReads({ grouped: 2000, standalone: 2000 })
+            const update = mount([grouped], [standalone])
+            const headerIcon = () => screen.getByTitle('Working sessions').querySelector('line')?.closest('svg')
+            const icon = headerIcon()
+            const rowIcon = within(groupIn('Working sessions')).getByLabelText('Agent working').querySelector('svg')
+
+            vi.advanceTimersByTime(LOW_RATE_TICK_MS)
+            expect(icon?.style.transform).toMatch(/^rotate\(/)
+            expect(icon?.style.transform).toBe(rowIcon?.style.transform)
+            expect(icon?.style.transition).toBe(rowIcon?.style.transition)
+
+            const finishedGroup = { ...grouped, thinking: false }
+            const groupOnlyTransform = icon?.style.transform
+            update([finishedGroup], [{ ...standalone, thinking: true }])
+            vi.advanceTimersByTime(LOW_RATE_TICK_MS)
+            expect(headerIcon()).toBe(icon)
+            expect(icon?.style.transform).not.toBe(groupOnlyTransform)
+
+            update([finishedGroup], [standalone])
+            const lastTransform = icon?.style.transform
+            vi.advanceTimersByTime(LOW_RATE_TICK_MS)
+            expect(icon).not.toBeInTheDocument()
+            expect(icon?.style.transform).toBe(lastTransform)
+            expect(screen.queryByTitle('Working sessions')).toBeNull()
+            expect(screen.getByTitle('Active sessions').querySelector('svg[style*="rotate"]')).toBeNull()
+        } finally {
+            vi.useRealTimers()
+        }
     })
 
     it('defers unread work until completion without advancing read history', () => {
