@@ -22,13 +22,16 @@ function MachineFilterChip(props: {
     const { machine, selected, countLabel, onToggle } = props
     const tooltipId = useId()
     const health = machine.healthPresentation
-    const hasTooltip = Boolean(health && (health.metrics.length || health.temperatures?.length))
+    const hasTooltip = Boolean(health && (health.metrics.length || health.disk || health.load || health.temperatures?.length))
     const label = machine.label
 
     const button = (
         <button
             type="button"
-            onClick={onToggle}
+            onClick={(event) => {
+                if (hasTooltip) event.currentTarget.focus()
+                onToggle()
+            }}
             aria-pressed={selected}
             aria-describedby={hasTooltip ? tooltipId : undefined}
             title={label}
@@ -61,8 +64,12 @@ function MachineFilterChip(props: {
             target={button}
             side="bottom"
             align="start"
-            className="max-w-full [&>span:first-child]:min-w-0"
-            tooltipClassName="pointer-events-auto before:absolute before:inset-x-0 before:-top-1 before:h-1 before:content-[''] px-3 py-2 min-w-[19rem] max-md:hidden"
+            className="max-w-full max-md:static [&>span:first-child]:min-w-0"
+            tooltipClassName={cn(
+                'pointer-events-auto before:absolute before:inset-x-0 before:-top-1 before:h-1 before:content-[\'\'] px-3 py-2',
+                'md:min-w-[19rem] max-md:inset-x-3 max-md:w-auto max-md:max-w-none',
+                'max-md:group-focus-within/hover-tooltip:opacity-100 max-md:group-focus-within/hover-tooltip:visible'
+            )}
         >
             <MachineHealthTooltipBody presentation={health} />
         </HoverTooltip>
@@ -80,7 +87,7 @@ export function MachineFilterBar(props: {
         <div
             role="group"
             aria-label={t('sessions.machineFilter.label')}
-            className="flex max-w-full min-w-0 flex-wrap items-center gap-1.5 px-3 pt-1 pb-2"
+            className="relative flex max-w-full min-w-0 flex-wrap items-center gap-1.5 px-3 pt-1 pb-2"
         >
             {props.machines.map((machine) => {
                 const selected = props.value === machine.id

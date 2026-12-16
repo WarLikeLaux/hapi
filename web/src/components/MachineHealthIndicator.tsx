@@ -2,18 +2,18 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { HoverTooltip } from '@/components/HoverTooltip'
 import {
     MACHINE_HEALTH_BAR_FILL_CLASS,
-    formatStorageBytes,
+    formatMachineDiskUsage,
     type MachineHealthPresentation,
     type MachineHealthTone
 } from '@/lib/machineHealth'
 import { cn } from '@/lib/utils'
 import { useTranslation } from '@/lib/use-translation'
 
-function TooltipMetricStat({ label, value, percent, tone = 'ok' }: {
+function TooltipMetricStat({ label, value, percent, tone }: {
     label: string
     value: string
     percent?: number
-    tone?: MachineHealthTone
+    tone: MachineHealthTone
 }) {
     return (
         // `contents`: the cells join the tooltip's shared grid (see MachineHealthTooltipBody).
@@ -106,6 +106,7 @@ export function MachineHealthTooltipBody(props: {
 }) {
     const { t } = useTranslation()
     const { presentation } = props
+    const { load } = presentation
     const statusKey = `machine.health.status.${presentation.status}` as const
 
     return (
@@ -131,56 +132,39 @@ export function MachineHealthTooltipBody(props: {
                     />
                 ))}
                 {presentation.disk ? (
-                    <span className="contents" data-testid="machine-health-disk">
-                        <TooltipMetricStat
-                            value={`${presentation.disk.percent}%`}
-                            percent={presentation.disk.percent}
-                            tone={presentation.disk.tone}
-                            label={t('machine.health.metric.disk')}
-                        />
-                        <span className="col-span-2 col-start-2 -mt-0.5 text-[11px] tabular-nums text-[var(--app-hint)]">
-                            {t('machine.health.tooltip.diskDetail', {
-                                used: formatStorageBytes(presentation.disk.usedBytes),
-                                total: formatStorageBytes(presentation.disk.totalBytes),
-                                available: formatStorageBytes(presentation.disk.availableBytes),
-                            })}
-                        </span>
-                    </span>
+                    <TooltipMetricStat
+                        value={formatMachineDiskUsage(presentation.disk)}
+                        percent={presentation.disk.percent}
+                        tone={presentation.disk.tone}
+                        label={t('machine.health.metric.disk')}
+                    />
                 ) : null}
-                {presentation.loadAverage ? (
-                    <>
-                        <span className="whitespace-nowrap text-[var(--app-hint)]">
-                            {t('machine.health.tooltip.loadShort')}
-                        </span>
-                        <span className="col-span-2 whitespace-nowrap font-semibold tabular-nums text-[var(--app-fg)]">
-                            {presentation.cpuCount
-                                ? t('machine.health.tooltip.loadValue', {
-                                    load: presentation.loadAverage,
-                                    cores: presentation.cpuCount
-                                })
-                                : presentation.loadAverage}
-                        </span>
-                    </>
+                {load ? (
+                    <TooltipMetricStat
+                        label={t('machine.health.tooltip.load')}
+                        value={load.cpuCount === undefined
+                            ? load.average
+                            : t('machine.health.tooltip.loadValue', { load: load.average, cores: load.cpuCount })}
+                        percent={load.percent}
+                        tone={load.tone}
+                    />
                 ) : null}
-                {presentation.uptimeDetail ? (
-                    <>
-                        <span className="whitespace-nowrap text-[var(--app-hint)]">
-                            {t('machine.health.tooltip.uptimeShort')}
-                        </span>
-                        <span className="col-span-2 whitespace-nowrap font-semibold tabular-nums text-[var(--app-fg)]">
-                            {presentation.uptimeDetail}
-                        </span>
-                    </>
-                ) : null}
-                {presentation.temperatures?.map(({ id, celsius, limitC }) => (
+                {presentation.temperatures?.map(({ id, celsius, limitC, percent, tone }) => (
                     <TooltipMetricStat
                         key={id}
                         label={t(`machine.health.temperature.${id}`)}
                         value={limitC === undefined ? `${Math.round(celsius)} °C` : `${Math.round(celsius)} / ${Math.round(limitC)} °C`}
-                        percent={limitC === undefined ? undefined : celsius / limitC * 100}
-                        tone={limitC !== undefined && celsius >= limitC ? 'critical' : 'ok'}
+                        percent={percent}
+                        tone={tone}
                     />
                 ))}
+                {presentation.uptimeDetail ? (
+                    <TooltipMetricStat
+                        label={t('machine.health.tooltip.uptimeShort')}
+                        value={presentation.uptimeDetail}
+                        tone="unknown"
+                    />
+                ) : null}
             </span>
         </span>
     )

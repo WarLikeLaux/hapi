@@ -12,7 +12,6 @@ export type MachineHealthMetricPresentation = {
 export type MachineDiskPresentation = {
     usedBytes: number
     totalBytes: number
-    availableBytes: number
     /** `df` Use%: used / (used + available). */
     percent: number
     tone: MachineHealthTone
@@ -20,15 +19,23 @@ export type MachineDiskPresentation = {
 
 export type MachineHealthPresentation = {
     metrics: MachineHealthMetricPresentation[]
-    temperatures?: { id: 'cpu' | 'ssd' | 'ram'; celsius: number; limitC?: number }[]
+    temperatures?: {
+        id: 'cpu' | 'ssd' | 'ram'
+        celsius: number
+        limitC?: number
+        percent?: number
+        tone: MachineHealthTone
+    }[]
     /** Storage on the runner's home filesystem (where uploads land). */
     disk?: MachineDiskPresentation
     overallTone: MachineHealthTone
-    loadDetail?: string
-    /** 1-minute load average alone (e.g. "0.6"); shown against cpuCount as "0.6 / 6 cores". */
-    loadAverage?: string
+    load?: {
+        average: string
+        cpuCount?: number
+        percent?: number
+        tone: MachineHealthTone
+    }
     uptimeDetail?: string
-    cpuCount?: number
     status: 'healthy' | 'elevated' | 'high' | 'unknown'
 }
 
@@ -46,6 +53,14 @@ export function formatStorageBytes(bytes: number): string {
     return `${value.toFixed(digits)} ${units[unit]}`
 }
 
+export function formatMachineDiskUsage({ usedBytes, totalBytes }: MachineDiskPresentation): string {
+    const used = formatStorageBytes(usedBytes)
+    const total = formatStorageBytes(totalBytes)
+    const [usedValue, usedUnit] = used.split(' ')
+    const [, totalUnit] = total.split(' ')
+    return `${usedUnit === totalUnit ? usedValue : used} / ${total}`
+}
+
 function presentDisk(health: MachineHealth): MachineDiskPresentation | undefined {
     const { diskTotalBytes, diskUsedBytes, diskAvailableBytes } = health
     if (diskTotalBytes === undefined || diskUsedBytes === undefined || diskTotalBytes <= 0) {
@@ -57,7 +72,6 @@ function presentDisk(health: MachineHealth): MachineDiskPresentation | undefined
     return {
         usedBytes: diskUsedBytes,
         totalBytes: diskTotalBytes,
-        availableBytes,
         percent,
         tone: percent >= 95 ? 'critical' : percent >= 85 ? 'warn' : 'ok',
     }
@@ -86,19 +100,15 @@ export function formatMachineUptimeSeconds(totalSeconds: number): string | null 
     return `${seconds}s`
 }
 
-function formatLoad(load1m: number, cpuCount?: number): string {
-    if (cpuCount && cpuCount > 0) {
-        return `${load1m.toFixed(1)}/${cpuCount}`
+function presentLoad(load1m: number, cpuCount?: number): NonNullable<MachineHealthPresentation['load']> {
+    const cores = cpuCount && cpuCount > 0 ? cpuCount : undefined
+    const ratio = load1m / (cores ?? 1)
+    return {
+        average: load1m.toFixed(1),
+        cpuCount: cores,
+        percent: cores === undefined ? undefined : ratio * 100,
+        tone: ratio >= 1.5 ? 'critical' : ratio >= 1 ? 'warn' : 'ok'
     }
-    return load1m.toFixed(1)
-}
-
-function loadTone(load1m: number, cpuCount?: number): MachineHealthTone {
-    const cores = cpuCount && cpuCount > 0 ? cpuCount : 1
-    const ratio = load1m / cores
-    if (ratio >= 1.5) return 'critical'
-    if (ratio >= 1) return 'warn'
-    return 'ok'
 }
 
 function percentTone(value: number): MachineHealthTone {
@@ -154,15 +164,16 @@ export function presentMachineHealth(
         tones.push(tone)
     }
 
-    const loadDetail = health.load1m !== undefined && platform !== 'win32'
-        ? formatLoad(health.load1m, health.cpuCount)
+    const reportedLoad = health.load1m !== undefined
+        ? presentLoad(health.load1m, health.cpuCount)
         : undefined
+    const load = platform === 'win32' ? undefined : reportedLoad
     const uptimeDetail = health.uptimeSeconds !== undefined
         ? formatMachineUptimeSeconds(health.uptimeSeconds)
         : undefined
 
-    if (loadDetail !== undefined) {
-        tones.push(loadTone(health.load1m!, health.cpuCount))
+    if (load) {
+        tones.push(load.tone)
     }
 
     // Disk is shown alongside but does not drive the agent-capacity status.
@@ -170,28 +181,28 @@ export function presentMachineHealth(
     const temperatures: NonNullable<MachineHealthPresentation['temperatures']> = []
     for (const id of ['cpu', 'ssd', 'ram'] as const) {
         const celsius = health[`${id}TemperatureC`]
+        if (celsius === undefined) continue
         const limitC = health[`${id}TemperatureLimitC`]
-        if (celsius !== undefined) temperatures.push({ id, celsius, limitC })
+        const percent = limitC === undefined ? undefined : celsius / limitC * 100
+        temperatures.push({ id, celsius, limitC, percent, tone: percent === undefined ? 'unknown' : percentTone(percent) })
     }
     const hardware = {
         ...(disk ? { disk } : {}),
         ...(temperatures.length > 0 ? { temperatures } : {}),
     }
 
-    if (metrics.length === 0 && loadDetail === undefined && uptimeDetail === undefined) {
+    if (metrics.length === 0 && load === undefined && uptimeDetail === undefined) {
         return { metrics, ...hardware, overallTone: 'unknown', status: 'unknown' }
     }
 
-    const overallTone = metrics.length > 0 ? worstTone(...tones) : loadTone(health.load1m!, health.cpuCount)
+    const overallTone = metrics.length > 0 ? worstTone(...tones) : reportedLoad?.tone ?? 'ok'
 
     return {
         metrics,
         ...hardware,
         overallTone,
-        loadDetail,
-        ...(loadDetail !== undefined ? { loadAverage: health.load1m!.toFixed(1) } : {}),
+        load,
         uptimeDetail: uptimeDetail ?? undefined,
-        cpuCount: health.cpuCount,
         status: statusFromTone(overallTone)
     }
 }

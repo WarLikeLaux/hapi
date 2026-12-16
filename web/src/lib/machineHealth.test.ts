@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+    formatMachineDiskUsage,
     formatMachineHealthInline,
     formatMachineUptimeSeconds,
     formatStorageBytes,
@@ -22,9 +23,7 @@ describe('presentMachineHealth', () => {
         ])
         expect(result?.overallTone).toBe('warn')
         expect(result?.status).toBe('elevated')
-        expect(result?.loadDetail).toBe('2.4/8')
-        expect(result?.loadAverage).toBe('2.4')
-        expect(result?.cpuCount).toBe(8)
+        expect(result?.load).toEqual({ average: '2.4', cpuCount: 8, percent: 30, tone: 'ok' })
     })
 
     it('marks high pressure when ram is critical', () => {
@@ -36,6 +35,14 @@ describe('presentMachineHealth', () => {
 
         expect(result?.overallTone).toBe('critical')
         expect(result?.status).toBe('high')
+    })
+
+    it('can show the load as a number when the core count is unavailable', () => {
+        const reading = { collectedAt: 1, load1m: 0.6 }
+        expect(presentMachineHealth(reading, 'linux')?.load).toEqual({
+            average: '0.6', cpuCount: undefined, percent: undefined, tone: 'ok'
+        })
+        expect(presentMachineHealth(reading, 'win32')?.load).toBeUndefined()
     })
 
     it('returns null when health is missing', () => {
@@ -71,6 +78,18 @@ describe('machine disk presentation', () => {
         expect(formatStorageBytes(9.5 * GiB)).toBe('9.5 GB')
         expect(formatStorageBytes(512 * 1024 ** 2)).toBe('512 MB')
         expect(formatStorageBytes(2 * 1024 ** 4)).toBe('2.0 TB')
+    })
+
+    it.each([
+        [1024, 2048, '1.0 / 2.0 TB'],
+        [800, 2048, '800 GB / 2.0 TB']
+    ])('formats %i GiB used on a %i GiB disk', (used, total, expected) => {
+        const presentation = presentMachineHealth({
+            collectedAt: 1,
+            diskUsedBytes: used * GiB,
+            diskTotalBytes: total * GiB
+        })
+        expect(formatMachineDiskUsage(presentation!.disk!)).toBe(expected)
     })
 
     it('presents disk usage without changing the agent-capacity status', () => {

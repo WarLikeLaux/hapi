@@ -66,11 +66,72 @@ describe('MachineFilterBar', () => {
         expect(tooltip).not.toHaveTextContent('°C')
     })
 
+    it('shows disk space in one row while keeping proportional fill', () => {
+        const gib = 1024 ** 3
+        renderBar({
+            machines: [{
+                ...defaultMachines[0],
+                healthPresentation: presentMachineHealth({
+                    collectedAt: 1,
+                    diskUsedBytes: 45 * gib,
+                    diskTotalBytes: 467 * gib,
+                    diskAvailableBytes: 398 * gib
+                })
+            }]
+        })
+
+        const chip = screen.getByRole('button', { name: /^Mint/ })
+        const tooltip = document.getElementById(chip.getAttribute('aria-describedby')!)!
+        const disk = within(tooltip).getByText('Disk')
+        expect(disk.nextElementSibling).toHaveTextContent(/^45 \/ 467 GB$/)
+        expect(disk.nextElementSibling?.nextElementSibling?.firstChild).toHaveStyle({ width: '11%' })
+        expect(tooltip).not.toHaveTextContent(/11%|used of|free/)
+    })
+
+    it.each([
+        [74, 84, 4, 'bg-[var(--app-link)]/70', '50%'],
+        [75, 85, 8, 'bg-[var(--app-badge-warning-text)]', '100%'],
+        [90, 95, 12, 'bg-[var(--app-badge-error-text)]', '100%']
+    ])('colors the fills at %i%% capacity, %i%% disk usage, and %i load', (percent, diskPercent, load1m, fillClass, loadWidth) => {
+        renderBar({
+            machines: [{
+                ...defaultMachines[0],
+                healthPresentation: presentMachineHealth({
+                    collectedAt: 1,
+                    cpuPercent: percent,
+                    memoryPercent: percent,
+                    diskUsedBytes: diskPercent,
+                    diskTotalBytes: 100,
+                    load1m,
+                    cpuCount: 8,
+                    cpuTemperatureC: percent * 0.8,
+                    cpuTemperatureLimitC: 80,
+                    ssdTemperatureC: percent,
+                    ssdTemperatureLimitC: 100
+                })
+            }]
+        })
+
+        const chip = screen.getByRole('button', { name: /^Mint/ })
+        const tooltip = within(document.getElementById(chip.getAttribute('aria-describedby')!)!)
+        for (const label of ['CPU', 'RAM', 'Disk', 'CPU temp', 'SSD temp']) {
+            const fill = tooltip.getByText(label, { exact: true })
+                .nextElementSibling?.nextElementSibling?.firstChild
+            expect(fill).toHaveClass(fillClass)
+        }
+        const loadValue = tooltip.getByText('Load', { exact: true }).nextElementSibling
+        expect(loadValue).toHaveTextContent(`${load1m.toFixed(1)} / 8 CPU`)
+        const loadFill = loadValue?.nextElementSibling?.firstChild
+        expect(loadFill).toHaveClass(fillClass)
+        expect(loadFill).toHaveStyle({ width: loadWidth })
+    })
+
     it('shows only the available temperatures for each machine', () => {
         renderBar({
             machines: [
                 { ...defaultMachines[0], healthPresentation: presentMachineHealth({
-                    collectedAt: 1, cpuPercent: 12, cpuTemperatureC: 54, cpuTemperatureLimitC: 90, ssdTemperatureC: 38
+                    collectedAt: 1, cpuPercent: 12, cpuTemperatureC: 54, cpuTemperatureLimitC: 90,
+                    ssdTemperatureC: 38, uptimeSeconds: 6_540
                 }) },
                 defaultMachines[1]
             ]
@@ -87,6 +148,7 @@ describe('MachineFilterBar', () => {
         expect(tooltip).not.toHaveTextContent('RAM temp')
         expect(within(tooltip!).getByText('54 / 90 °C').nextElementSibling?.firstChild).toHaveStyle({ width: '60%' })
         expect(within(tooltip!).getByText('38 °C').nextElementSibling).toBeNull()
+        expect(tooltip!.textContent).toMatch(/SSD temp38 °CUptime1h 49m$/)
         expect(tooltipFor(/^Teemo/)).not.toHaveTextContent('°C')
     })
 })
