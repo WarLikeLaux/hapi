@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import { Store } from '../store'
 import { RpcRegistry } from '../socket/rpcRegistry'
 import { SyncEngine } from './syncEngine'
+import type { RpcGateway } from './rpcGateway'
 
 const NAMESPACE = 'default'
 
@@ -16,10 +17,20 @@ function createEngine(): SyncEngine {
 }
 
 function addMachine(engine: SyncEngine, pid: number = 123, startedAt: number = 1_000): void {
+    const runnerState = { status: 'running', pid, startedAt }
+    const machine = engine.getMachine('machine-1')
+    if (machine) {
+        const store = (engine as unknown as { store: Store }).store
+        const updated = store.machines.updateMachineRunnerState(machine.id, runnerState, machine.runnerStateVersion, NAMESPACE)
+        expect(updated.result).toBe('success')
+        engine.handleRealtimeEvent({ type: 'machine-updated', machineId: machine.id })
+        return
+    }
+
     engine.getOrCreateMachine(
         'machine-1',
         { host: 'localhost', platform: 'linux', happyCliVersion: '0.1.0' },
-        { status: 'running', pid, startedAt },
+        runnerState,
         NAMESPACE,
     )
 }
@@ -29,6 +40,12 @@ function addInactiveSession(
     tag: string,
     metadata: Record<string, unknown>,
 ): string {
+    const id = addSession(engine, tag, metadata)
+    engine.handleSessionEnd({ sid: id, time: Date.now() })
+    return id
+}
+
+function addSession(engine: SyncEngine, tag: string, metadata: Record<string, unknown>): string {
     const session = engine.getOrCreateSession(
         tag,
         {
@@ -42,8 +59,23 @@ function addInactiveSession(
         { requests: {}, completedRequests: {} },
         NAMESPACE,
     )
-    engine.handleSessionEnd({ sid: session.id, time: Date.now() })
     return session.id
+}
+
+function withClock<T>(now: number, run: () => T): T {
+    const originalNow = Date.now
+    Date.now = () => now
+    try {
+        return run()
+    } finally {
+        Date.now = originalNow
+    }
+}
+
+function sweep(engine: SyncEngine, now: number): void {
+    withClock(now, () => {
+        (engine as unknown as { expireInactive(): void }).expireInactive()
+    })
 }
 
 async function waitForCalls(calls: string[], expected: number): Promise<void> {
@@ -242,10 +274,123 @@ describe('cold session auto-restore', () => {
             await waitForCalls(calls, 1)
 
             addMachine(engine, 456, 2_000)
+            expect(engine.getMachine('machine-1')?.runnerState?.pid).toBe(456)
             engine.handleMachineAlive({ machineId: 'machine-1', time: Date.now() })
             await Bun.sleep(20)
 
             expect(calls).toHaveLength(1)
+        } finally {
+            engine.stop()
+        }
+    })
+
+    it('restores recently lost sessions when the runner returns and leaves other chats alone', async () => {
+        const engine = createEngine()
+        try {
+            addMachine(engine)
+            const intent = { lifecycleState: 'running', startedBy: 'runner', restoreOnRestart: true }
+            const base = Date.now()
+            const old = withClock(base - 120_000, () => addInactiveSession(engine, 'old', intent))
+            const calls: string[] = []
+            engine.resumeSession = async sessionId => {
+                calls.push(sessionId)
+                return { type: 'success', sessionId }
+            }
+            engine.handleMachineAlive({ machineId: 'machine-1', time: base })
+            await waitForCalls(calls, 1)
+            expect(calls).toEqual([old])
+
+            const [lost, survived, working, stopped, parked] = withClock(base, () => {
+                const lost = addSession(engine, 'lost', intent)
+                const survived = addSession(engine, 'survived', intent)
+                const working = addSession(engine, 'working', intent)
+                const stopped = addSession(engine, 'stopped-during-outage', intent)
+                const parked = addInactiveSession(engine, 'parked', { ...intent, lifecycleState: 'parked' })
+                addInactiveSession(engine, 'ended-while-runner-was-online', intent)
+                for (const sid of [lost, survived, working, stopped]) {
+                    engine.handleSessionAlive({ sid, time: base, thinking: sid === working })
+                }
+                return [lost, survived, working, stopped, parked]
+            })
+            sweep(engine, base + 31_000)
+            expect(engine.getMachine('machine-1')?.active).toBe(true)
+            expect(engine.getSession(lost)?.active).toBe(false)
+            sweep(engine, base + 46_000)
+            expect(engine.getMachine('machine-1')?.active).toBe(false)
+            engine.markSessionExplicitlyStopped(stopped)
+
+            const reconnectedAt = base + 120_000
+            withClock(reconnectedAt, () => {
+                // In production the runner state update can set active=true before its heartbeat.
+                addMachine(engine, 456, reconnectedAt)
+                engine.handleSessionAlive({ sid: survived, time: reconnectedAt })
+                engine.handleMachineAlive({ machineId: 'machine-1', time: reconnectedAt })
+            })
+            sweep(engine, reconnectedAt)
+            await waitForCalls(calls, 2)
+            expect(calls).toEqual([old, lost])
+            expect(engine.getSession(working)?.active).toBe(true)
+            await Bun.sleep(0)
+
+            const graceExpiredAt = base + 301_000
+            withClock(graceExpiredAt, () => {
+                engine.handleSessionAlive({ sid: survived, time: graceExpiredAt })
+                engine.handleMachineAlive({ machineId: 'machine-1', time: graceExpiredAt })
+            })
+            sweep(engine, graceExpiredAt)
+            await waitForCalls(calls, 3)
+            await Bun.sleep(20)
+            expect(calls).toEqual([old, lost, working])
+            expect(engine.getSession(survived)?.active).toBe(true)
+            expect(engine.getSession(parked)?.metadata?.lifecycleState).toBe('parked')
+        } finally {
+            engine.stop()
+        }
+    })
+
+    it('resumes the same chat through the runner RPC across successive outages', async () => {
+        const engine = createEngine()
+        try {
+            addMachine(engine)
+            const base = Date.now()
+            const old = addInactiveSession(engine, 'startup-only', { lifecycleState: 'running', startedBy: 'runner' })
+            const calls: string[] = []
+            let reconnectedAt = base
+            const runner = (engine as unknown as { rpcGateway: Pick<RpcGateway, 'spawnSession'> }).rpcGateway
+            runner.spawnSession = async (...args) => {
+                const [machineId, , , , , , , , nativeId, , , , sessionId] = args
+                if (!sessionId) throw new Error('Expected the existing HAPI session ID')
+                expect(machineId).toBe('machine-1')
+                expect(nativeId).toBe(engine.getSession(sessionId)?.metadata?.codexSessionId)
+                calls.push(sessionId)
+                withClock(reconnectedAt, () => {
+                    engine.handleSessionAlive({ sid: sessionId, time: reconnectedAt })
+                    engine.handleSessionReady({ sid: sessionId, time: reconnectedAt })
+                })
+                return { type: 'success', sessionId }
+            }
+            engine.handleMachineAlive({ machineId: 'machine-1', time: base })
+            await waitForCalls(calls, 1)
+            const session = addSession(engine, 'successive-outages', { lifecycleState: 'running', startedBy: 'runner' })
+
+            for (const onlineAt of [base + 60_000, base + 120_000]) {
+                withClock(onlineAt, () => {
+                    engine.handleMachineAlive({ machineId: 'machine-1', time: onlineAt })
+                    engine.handleSessionAlive({ sid: session, time: onlineAt })
+                })
+                sweep(engine, onlineAt + 46_000)
+                expect(engine.getSession(session)?.active).toBe(false)
+                reconnectedAt = onlineAt + 50_000
+                withClock(reconnectedAt, () => {
+                    engine.handleMachineAlive({ machineId: 'machine-1', time: reconnectedAt })
+                })
+                const expectedCalls = calls.length + 1
+                sweep(engine, reconnectedAt)
+                await waitForCalls(calls, expectedCalls)
+                expect(engine.getSession(session)?.active).toBe(true)
+                expect(engine.getSession(session)?.metadata?.lifecycleState).toBe('running')
+            }
+            expect(calls).toEqual([old, session, session])
         } finally {
             engine.stop()
         }
