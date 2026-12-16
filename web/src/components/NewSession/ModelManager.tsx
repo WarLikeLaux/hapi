@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { getFlavorLabel } from '@hapi/protocol'
+import { getDeprecatedOpencodeModelReplacement, getFlavorLabel } from '@hapi/protocol'
 import type { ModelPreference } from '@/api/client'
 import { useTranslation } from '@/lib/use-translation'
 import { CODEX_SPEED_LABELS } from '@/components/AssistantChat/codexFastMode'
@@ -107,6 +107,7 @@ function ModelRow(props: {
 export function ModelManager(props: {
     groups: { agent: AgentType; shown: ModelOption[] }[]
     catalog?: { agent: AgentType; options: ModelOption[] }
+    searchCatalogs?: Partial<Record<AgentType, ModelOption[]>>
     preferences: ModelPreference[]
     getAgentModelName: (agent: AgentType, id: string) => string | undefined
     getEffortOptions: (agent: AgentType, id: string) => string[] | undefined
@@ -121,22 +122,25 @@ export function ModelManager(props: {
     const [newId, setNewId] = useState('')
     const [selectedId, setSelectedId] = useState('')
     const catalog = props.catalog
+    const searchTerm = search.trim().toLowerCase()
     const matchingGroups = props.groups.map(({ agent, shown }) => {
         const shownIds = shown.map(option => option.value)
-        const options = agent === catalog?.agent
-            ? [...shown, ...catalog.options].filter((option, index, all) =>
+        const extra = agent === catalog?.agent ? catalog.options : searchTerm ? props.searchCatalogs?.[agent] : undefined
+        const options = extra
+            ? [...shown, ...extra].filter((option, index, all) =>
                 all.findIndex(candidate => candidate.value === option.value) === index)
             : shown
         const visible = options.filter(option => {
             const alias = props.preferences.find(row => row.agent === agent && row.modelId === option.value)?.alias
             const agentName = props.getAgentModelName(agent, option.value)
-            return `${option.label} ${option.value} ${agentName ?? ''} ${alias ?? ''}`.toLowerCase().includes(search.toLowerCase())
+            return `${option.label} ${option.value} ${agentName ?? ''} ${alias ?? ''}`.toLowerCase().includes(searchTerm)
         })
         return { agent, shownIds, options, visible }
     })
     const catalogGroup = matchingGroups.find(group => group.agent === catalog?.agent)
     const available = catalogGroup?.options.filter(option => !catalogGroup.shownIds.includes(option.value)) ?? []
     const candidateId = selectedId === '__custom__' ? newId.trim() : selectedId
+    const canAdd = Boolean(candidateId && (catalog?.agent !== 'opencode' || !getDeprecatedOpencodeModelReplacement(candidateId)))
     const move = (agent: AgentType, shownIds: string[], id: string, direction: -1 | 1) => {
         const index = shownIds.indexOf(id)
         const target = index + direction
@@ -158,8 +162,8 @@ export function ModelManager(props: {
                     })}
                     <option value="__custom__">{t('newSession.models.custom')}</option>
                 </select>
-                <button type="button" disabled={!candidateId} className="rounded-lg border border-[var(--app-border)] px-3 text-xs disabled:opacity-40" onClick={() => {
-                    if (!candidateId) return
+                <button type="button" disabled={!canAdd} className="rounded-lg border border-[var(--app-border)] px-3 text-xs disabled:opacity-40" onClick={() => {
+                    if (!canAdd) return
                     const previous = props.preferences.find(row => row.agent === catalog.agent && row.modelId === candidateId)
                     void props.onSave({ agent: catalog.agent, modelId: candidateId, pinned: true, hidden: false, alias: previous?.alias ?? null, reasoningEffort: previous?.reasoningEffort ?? null, speed: previous?.speed ?? null, showInAll: previous?.showInAll ?? true })
                     setNewId('')

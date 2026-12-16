@@ -1,4 +1,4 @@
-import { getAgyModelChoices, getAgyModelLabel, getClaudeModelChoices, getClaudeModelLabel, isRemovedAgyModel } from '@hapi/protocol'
+import { getAgyModelChoices, getAgyModelLabel, getClaudeModelChoices, getClaudeModelLabel, getDeprecatedOpencodeModelReplacement, isRemovedAgyModel } from '@hapi/protocol'
 import type { ClaudeModelSummary } from '@hapi/protocol/apiTypes'
 import { MODEL_OPTIONS } from '@/components/NewSession/types'
 import { CURSOR_AUTO_MODEL_LABEL } from '@/lib/cursorModelOptions'
@@ -147,6 +147,12 @@ export function getModelOptionsForFlavor(
     if (flavor === 'claude') {
         return getClaudeModelOptions(currentModel, customOptions)
     }
+    if (flavor === 'opencode') {
+        const options = (customOptions ?? []).filter(option => !getDeprecatedOpencodeModelReplacement(option.value))
+        return options.length > 0
+            ? withCurrentModelOption(options, getDeprecatedOpencodeModelReplacement(currentModel) ? null : currentModel)
+            : options
+    }
     if (customOptions && customOptions.length > 0) {
         if (flavor === 'cursor') {
             const normalizedCurrent = normalizeCurrentModel(currentModel)
@@ -159,12 +165,6 @@ export function getModelOptionsForFlavor(
     }
     if (flavor === 'gemini') {
         return getGeminiModelOptions(currentModel)
-    }
-    // OpenCode discovers models dynamically via the listOpencodeModels RPC. Until
-    // those options arrive, render an empty list rather than the Claude fallback —
-    // the latter would surface unrelated Claude models in an OpenCode session.
-    if (flavor === 'opencode') {
-        return []
     }
     // DSH is the same shape: its catalog arrives via the session's ACP model
     // metadata (SessionChat's dshModelOptions). While discovery is pending,

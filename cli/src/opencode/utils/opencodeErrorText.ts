@@ -1,4 +1,4 @@
-import { asString, isObject } from '@hapi/protocol';
+import { asString, getDeprecatedOpencodeModelReplacement, isObject } from '@hapi/protocol';
 
 /**
  * Longest run of provider-authored text this session puts in front of a user.
@@ -123,8 +123,13 @@ const OPENCODE_PROMPT_FAILED_PREFIX = 'OpenCode prompt failed: ';
  * a failure with nothing readable to say renders exactly the sentence it
  * always did.
  */
-export function formatOpencodePromptError(error: unknown): string {
+export function formatOpencodePromptError(error: unknown, currentModel?: string | null): string {
     const message = extractOpencodePromptErrorText(error);
+    const deprecated = message?.match(/^Model ([\w./:-]{1,100}) has been deprecated\. Use ([\w./:-]{1,100}?) instead\.?$/i);
+    if (deprecated) {
+        const replacement = getDeprecatedOpencodeModelReplacement(currentModel) ?? deprecated[2];
+        return `OpenCode prompt failed: ${currentModel ?? deprecated[1]} has been retired. Select ${replacement} in the model picker and resend your message.`;
+    }
     return message
         ? `${OPENCODE_PROMPT_FAILED_PREFIX}${truncateOpencodeProviderText(message)}`
         : OPENCODE_PROMPT_FAILED_FALLBACK;

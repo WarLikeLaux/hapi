@@ -1,4 +1,5 @@
 import { skipToken, useQuery } from '@tanstack/react-query'
+import { getDeprecatedOpencodeModelReplacement } from '@hapi/protocol'
 import type { OpencodeModelsResponse } from '@hapi/protocol/apiTypes'
 import { useMemo } from 'react'
 import type { ApiClient } from '@/api/client'
@@ -6,6 +7,7 @@ import type { OpencodeModelSummary } from '@/types/api'
 import { resolveModelDisplayLabel, getOpencodeModelDisplayName } from '@/lib/modelChipLabel'
 import { queryKeys } from '@/lib/query-keys'
 import { useModelPreferencesQuery } from './useModelPreferencesQuery'
+import { useOpencodeModelsForCwd } from './useOpencodeModelsForCwd'
 
 export function shouldRetryOpencodeModelsQuery(failureCount: number): boolean {
     return failureCount < 3
@@ -37,6 +39,8 @@ export function useOpencodeSessionModels(args: {
     enabled: boolean
     active: boolean
     model?: string | null
+    machineId?: string | null
+    cwd?: string | null
 }) {
     const { api, sessionId } = args
     const enabled = Boolean(args.enabled && api)
@@ -54,12 +58,24 @@ export function useOpencodeSessionModels(args: {
     })
     const { data: preferences } = useModelPreferencesQuery(api, enabled)
     const modelId = args.model?.trim() || (catalogEnabled ? catalog?.currentModelId ?? null : null)
-    const availableModels = catalogEnabled ? catalog?.availableModels ?? EMPTY_MODELS : EMPTY_MODELS
+    // An attached ACP session may keep its startup list for the life of the
+    // process. Use the runner's periodically refreshed catalog for choices.
+    const projectCatalog = useOpencodeModelsForCwd({
+        api,
+        machineId: args.machineId,
+        cwd: args.cwd,
+        enabled: catalogEnabled,
+    })
+    const availableModels = !catalogEnabled ? EMPTY_MODELS
+        : projectCatalog.hasCatalog ? projectCatalog.availableModels
+        : catalog?.availableModels ?? EMPTY_MODELS
     return useMemo(() => {
         const saved = new Map(preferences?.preferences
             .filter((row) => row.agent === 'opencode')
             .map((row) => [row.modelId, row]))
-        const available = new Map(availableModels.map((entry) => [entry.modelId, entry]))
+        const available = new Map(availableModels
+            .filter(entry => !getDeprecatedOpencodeModelReplacement(entry.modelId))
+            .map(entry => [entry.modelId, entry]))
         const labelFor = (id: string) => resolveModelDisplayLabel(getOpencodeModelDisplayName(id, available.get(id)?.name), saved.get(id)?.alias)
 
         const options: Array<{ value: string; label: string }> = []
@@ -76,7 +92,7 @@ export function useOpencodeSessionModels(args: {
             }
         }
         const label = modelId ? labelFor(modelId) : null
-        if (modelId && label && !options.some((option) => option.value === modelId)) {
+        if (modelId && label && !getDeprecatedOpencodeModelReplacement(modelId) && !options.some((option) => option.value === modelId)) {
             options.unshift({ value: modelId, label })
         }
         return { modelId, label, options, pinnedIds: [...pins] }

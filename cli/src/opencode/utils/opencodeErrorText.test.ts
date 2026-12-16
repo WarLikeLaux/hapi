@@ -25,6 +25,15 @@ describe('truncateOpencodeProviderText', () => {
 });
 
 describe('formatOpencodePromptError', () => {
+    it('tells the user how to switch a retired Go model and resend', () => {
+        const model = 'opencode-go/muse-ember-1.1-free';
+        const error = new Error('Internal error: Model muse-ember-1.1-free has been deprecated. Use muse-ember-1.1 instead.');
+
+        expect(formatOpencodePromptError(error, model)).toBe(
+            'OpenCode prompt failed: opencode-go/muse-ember-1.1-free has been retired. Select opencode-go/muse-ember-1.1 in the model picker and resend your message.'
+        );
+    });
+
     it('states the provider reason the ACP transport already delivered', () => {
         const error = new Error('Internal error: Rate limit exceeded: free-models-per-day. Add credits to unlock 1000 free models.');
 

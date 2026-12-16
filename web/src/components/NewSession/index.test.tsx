@@ -2465,6 +2465,42 @@ describe('NewSession launch preferences', () => {
         expect(screen.getByText('Muse Spark 1.3', { exact: true })).toBeVisible()
     })
 
+    it('searches refreshed OpenCode models under All agents and ignores a retired pin', async () => {
+        mocks.useRealCatalogHooks = true
+        mocks.directoryExists = true
+        const retired = 'opencode-go/muse-ember-1.1-free'
+        const replacement = 'opencode-go/muse-ember-1.1'
+        mocks.modelPreferences = [{ agent: 'opencode', modelId: retired, pinned: true, alias: 'Retired Ember' }]
+        const getMachineOpencodeModelsForCwd = vi.fn()
+            .mockResolvedValueOnce({ success: true, availableModels: [{ modelId: retired }] })
+            .mockResolvedValue({ success: true, availableModels: [
+                { modelId: retired },
+                { modelId: replacement, name: 'OpenCode Go / Muse Ember 1.1' },
+            ] })
+        const catalogApi = {
+            ...api,
+            getMachineOpencodeModelsForCwd,
+            getMachineOpencodeModelVariants: async () => ({ success: true, variants: {} }),
+        } as unknown as ApiClient
+        const client = new QueryClient()
+        const view = render(<QueryClientProvider client={client}>
+            <NewSession initialAgent="opencode" api={catalogApi} machines={[machine]} initialMachineId={machine.id}
+                initialDirectory={'C:\\repo'} onSuccess={mocks.onSuccess} onCancel={() => {}} />
+        </QueryClientProvider>)
+        fireEvent.click(await screen.findByRole('button', { name: 'Manage models' }))
+        fireEvent.change(screen.getByRole('textbox', { name: 'Search models' }), { target: { value: 'ember' } })
+        await waitFor(() => expect(getMachineOpencodeModelsForCwd).toHaveBeenCalledTimes(1))
+        expect(screen.queryByText('Retired Ember')).not.toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: 'Add OpenCode Go / Muse Ember 1.1' })).not.toBeInTheDocument()
+
+        await act(async () => { await client.invalidateQueries() })
+
+        expect(await screen.findByRole('button', { name: 'Add OpenCode Go / Muse Ember 1.1' })).toBeVisible()
+        expect(screen.queryByText('Retired Ember')).not.toBeInTheDocument()
+        view.unmount()
+        client.clear()
+    })
+
     it('launches DeepSeek V4.1 Flash from the quick pick even when the discovered catalog omits it', async () => {
         savePreferredAgent('opencode')
         mocks.spawnSession.mockResolvedValue({ type: 'success', sessionId: 'deepseek-session' })

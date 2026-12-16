@@ -26,6 +26,12 @@ export const DEFAULT_GEMINI_MODEL: GeminiModelPreset = 'gemini-2.5-pro'
 
 export const MUSE_SPARK_MODEL_ID = 'opencode-go/muse-spark-1.3-contributor'
 
+/** OpenCode Zen still serves its own Muse Ember Free model under opencode/. */
+export function getDeprecatedOpencodeModelReplacement(model: string | null | undefined): string | undefined {
+    if (model === 'opencode-go/muse-ember-1.1-free') return 'opencode-go/muse-ember-1.1'
+    return undefined
+}
+
 /** Launch defaults apply only when no effort was explicitly selected. */
 export function getDefaultOpencodeReasoningEffort(model: string | null | undefined): string | undefined {
     if (model === MUSE_SPARK_MODEL_ID) return 'medium'
