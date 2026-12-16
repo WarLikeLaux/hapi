@@ -1,7 +1,7 @@
 import { safeCopyToClipboard } from '@/lib/clipboard'
 import { useProjectPreferences } from '@/hooks/useProjectPreferences'
 import { SessionItemActions } from '@/components/SessionItemActions'
-import { SESSION_LIST_ITEM_CLASS } from '@/components/SessionRowLayout'
+import { SESSION_LIST_ITEM_CLASS, SessionWorkingIcon } from '@/components/SessionRowLayout'
 import type { SessionGroup as ChatGroup } from '@hapi/protocol'
 import { SessionGroupRows } from '@/components/SessionGroups'
 import { presentSessionGroup, type GroupSection } from '@/lib/sessionGroups'
@@ -49,7 +49,7 @@ function PinnedSectionIcon(props: { className?: string }) {
 }
 
 function SectionActivityIcon({ section }: { section: string }) {
-    if (section === 'working-section') return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5 shrink-0 text-[var(--app-badge-success-text)]" aria-hidden="true"><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48 2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48 2.83-2.83" /></svg>
+    if (section === 'working-section') return <SessionWorkingIcon />
     if (section === 'active-section') return <svg viewBox="0 0 24 24" fill="currentColor" className="h-3.5 w-3.5 shrink-0 text-[var(--app-link)]" aria-hidden="true"><circle cx="12" cy="12" r="6" /></svg>
     return null
 }
