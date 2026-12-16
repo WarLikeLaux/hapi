@@ -26,6 +26,7 @@ import { MermaidDiagram } from '@/components/assistant-ui/mermaid-diagram'
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard'
 import { useCodeWrap, useCodeWrapToggle } from '@/hooks/useCodeWrap'
 import { CopyIcon, CheckIcon, WrapIcon } from '@/components/icons'
+import { CodeCopyButton } from '@/components/CodeCopyButton'
 import { useTranslation } from '@/lib/use-translation'
 import { useOptionalHappyChatContext } from '@/components/AssistantChat/context'
 import {
@@ -409,7 +410,6 @@ export function UriConfirmProvider({ children }: { children: ReactNode }) {
 
 function CodeHeader(props: CodeHeaderProps) {
     const { t } = useTranslation()
-    const { copied, copy } = useCopyToClipboard()
     const { codeWrap, setCodeWrap } = useCodeWrapToggle()
     const language = props.language && props.language !== 'unknown' ? props.language : 'text'
 
@@ -432,23 +432,7 @@ function CodeHeader(props: CodeHeaderProps) {
                 >
                     <WrapIcon className="h-3.5 w-3.5" />
                 </button>
-                <button
-                    type="button"
-                    data-hapi-code-copy="true"
-                    data-hapi-copy-label={t('code.copy')}
-                    data-hapi-copied-label={t('message.copied')}
-                    data-hapi-share-export-exclude="true"
-                    onClick={() => copy(props.code)}
-                    className="rounded-md p-1 text-[var(--app-code-header-fg)] transition-colors hover:bg-[var(--app-code-copy-hover-bg)] hover:text-[var(--app-fg)]"
-                    title={t('code.copy')}
-                >
-                    <span data-hapi-copy-default="true" className={copied ? 'hidden' : ''}>
-                        <CopyIcon className="h-3.5 w-3.5" />
-                    </span>
-                    <span data-hapi-copy-success="true" className={copied ? '' : 'hidden'}>
-                        <CheckIcon className="h-3.5 w-3.5" />
-                    </span>
-                </button>
+                <CodeCopyButton code={props.code} />
             </div>
         </div>
     )

@@ -12,6 +12,7 @@ import {
     type KeyboardEvent as ReactKeyboardEvent,
     type PointerEvent as ReactPointerEvent,
 } from 'react'
+import { formatResponseQuoteInsertion } from '@/lib/response-quote'
 import { createPortal } from 'react-dom'
 import {
     COMPOSER_MENTION_MIRROR_CHAR,
@@ -36,6 +37,7 @@ import type { SessionSummary } from '@/types/api'
 
 export type RichComposerInputHandle = {
     focus: () => void
+    appendResponseQuote: (excerpt: string) => void
     /**
      * Re-read the contenteditable → serialize session chips to
      * `[title](/sessions/<id>)` and push into composer state. Call before
@@ -874,6 +876,20 @@ export const RichComposerInput = forwardRef<RichComposerInputHandle, Props>(func
         focus: () => {
             rootRef.current?.focus()
         },
+        appendResponseQuote: (excerpt) => {
+            const root = rootRef.current
+            if (!root || disabled || composingRef.current) return
+            const segments = segmentsFromEditor(root)
+            const mirror = mirrorComposerSegments(segments)
+            const end = { start: mirror.length, end: mirror.length }
+            const result = insertSegmentsInComposerSegments(segments, end, [
+                { type: 'text', text: formatResponseQuoteInsertion(mirror, excerpt) },
+            ])
+            recordUndo(segments, end)
+            root.focus({ preventScroll: true })
+            commitSegments(root, result.segments, result.selection)
+            onEdit?.()
+        },
         flushSerializedText: () => {
             const root = rootRef.current
             if (!root) return value
@@ -911,7 +927,7 @@ export const RichComposerInput = forwardRef<RichComposerInputHandle, Props>(func
             const serialized = commitSegments(root, result.segments, result.selection)
             return { text: serialized, selection: result.selection }
         },
-    }), [commitSegments, onMirrorChange, onValueChange, recordUndo, value])
+    }), [commitSegments, disabled, onEdit, onMirrorChange, onValueChange, recordUndo, value])
 
     useEffect(() => () => {
         if (tooltipTimerRef.current) clearTimeout(tooltipTimerRef.current)

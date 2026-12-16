@@ -106,6 +106,7 @@ export default {
   'loading.messages': '加载消息…',
   'loading.machines': '加载机器…',
   'message.copy': '复制',
+  'message.commentOnSelection': '评论',
   'message.copied': '已复制',
   'message.info': '消息详情',
   'message.fork': '分叉',

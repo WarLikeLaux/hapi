@@ -836,6 +836,7 @@ function SessionChatInner(props: SessionChatProps) {
         props.session.metadata?.startingMode === 'pty' && props.session.active
     const normalizedCacheRef = useRef<Map<string, { source: DecryptedMessage; normalized: NormalizedMessage | null }>>(new Map())
     const focusComposerRef = useRef<(() => void) | null>(null)
+    const appendResponseQuoteRef = useRef<((excerpt: string) => void) | null>(null)
     const blocksByIdRef = useRef<Map<string, ChatBlock>>(new Map())
     const visibleGroupsRef = useRef<ToolGroupBlock[]>([])
     const visibleGroupsModeRef = useRef(toolGroupingMode)
@@ -2493,6 +2494,9 @@ function SessionChatInner(props: SessionChatProps) {
                         onRefresh={props.onRefresh}
                         onRetryMessage={props.onRetryMessage}
                         onContinuePlan={() => focusComposerRef.current?.()}
+                        onCommentOnSelection={props.isSending || isParking || isScratchlistParking || outlineOpen
+                            ? undefined
+                            : excerpt => appendResponseQuoteRef.current?.(excerpt)}
                         historyActionPending={forkFlow.loading || historyActionPending}
                         onForkConversation={controlledByUser && !sessionInactive ? undefined : onForkConversation}
                         onRewindConversation={controlledByUser ? undefined : onRewindConversation}
@@ -2610,6 +2614,7 @@ function SessionChatInner(props: SessionChatProps) {
 
                         <HappyComposer
                         focusInputRef={focusComposerRef}
+                        appendResponseQuoteRef={appendResponseQuoteRef}
                         key={`composer-${props.session.id}`}
                         sessionId={props.session.id}
                         canRestoreAttachments={props.session.active}

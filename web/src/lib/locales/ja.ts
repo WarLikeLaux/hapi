@@ -9,6 +9,7 @@ export default {
   'loading.messages': 'メッセージを読み込み中…',
   'loading.machines': 'マシンを読み込み中…',
   'message.copy': 'コピー',
+  'message.commentOnSelection': 'コメントする',
   'message.copied': 'コピーしました',
   'message.info': 'メッセージの詳細',
   'message.fork': 'フォーク',
