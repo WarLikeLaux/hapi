@@ -19,6 +19,7 @@ export { InvalidExternalRefsError } from './externalRefErrors'
 const QUEUED_MESSAGE_THINKING_GRACE_MS = 15_000
 const READY_RECOVERY_MESSAGE_LIMIT = 2_000
 const TURN_RECOVERY_WINDOW_MS = 10 * 60_000
+export const SESSION_INACTIVITY_TIMEOUT_MS = 30_000
 // tiann/hapi#919: metadata writers (renameSession, clearSessionArchiveMetadata,
 // restoreSessionArchiveMetadata) retry on version-mismatch with a fresh cache
 // snapshot. Cap retries so genuine concurrent contention still surfaces to the
@@ -1351,7 +1352,6 @@ export class SessionCache {
     }
 
     expireInactive(now: number = Date.now()): string[] {
-        const sessionTimeoutMs = 30_000
         // Thinking sessions get a longer offline grace: turns routinely outlive brief
         // transport blackouts on the runner host (outbound messages are buffered and
         // flushed on reconnect), so expiring them on the plain keepalive timeout flips
@@ -1362,7 +1362,7 @@ export class SessionCache {
 
         for (const session of this.sessions.values()) {
             if (!session.active) continue
-            const timeoutMs = session.thinking ? thinkingSessionTimeoutMs : sessionTimeoutMs
+            const timeoutMs = session.thinking ? thinkingSessionTimeoutMs : SESSION_INACTIVITY_TIMEOUT_MS
             if (now - session.activeAt <= timeoutMs) continue
             const wasThinking = session.thinking
             session.active = false

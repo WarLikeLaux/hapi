@@ -11,6 +11,7 @@ type MachineAlivePayload = {
 }
 
 const METADATA_RETRY_ATTEMPTS = 5
+export const MACHINE_INACTIVITY_TIMEOUT_MS = 45_000
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -232,19 +233,21 @@ export class MachineCache {
         }
     }
 
-    expireInactive(now: number = Date.now()): void {
-        const machineTimeoutMs = 45_000
+    expireInactive(now: number = Date.now()): Machine[] {
+        const expired: Machine[] = []
 
         for (const machine of this.machines.values()) {
             if (!machine.active) continue
-            if (now - machine.activeAt <= machineTimeoutMs) continue
+            if (now - machine.activeAt <= MACHINE_INACTIVITY_TIMEOUT_MS) continue
             machine.active = false
+            expired.push(machine)
             this.publisher.emit({
                 type: 'machine-updated',
                 machineId: machine.id,
                 data: { active: false } satisfies MachinePatch
             })
         }
+        return expired
     }
 }
 

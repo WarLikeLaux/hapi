@@ -41,7 +41,7 @@ import { SessionReceiptService } from './sessionReceiptService'
 
 import { isUserInputMessage } from '../store/sessionUserActivity'
 import { EventPublisher, type SyncEventListener } from './eventPublisher'
-import { MachineCache, type Machine } from './machineCache'
+import { MachineCache, MACHINE_INACTIVITY_TIMEOUT_MS, type Machine } from './machineCache'
 import { MessageService, type RetryIndeterminateMessageResult } from './messageService'
 import { createTitleSuggestionService, type TitleSuggestionService } from './titleSuggestion'
 import { createInputTranslationService, type InputTranslationService } from './inputTranslation'
@@ -85,7 +85,7 @@ import {
     type RpcReadFileResponse,
     type RpcUploadFileResponse
 } from './rpcGateway'
-import { resolveConfirmedDshIdentity, SessionCache } from './sessionCache'
+import { resolveConfirmedDshIdentity, SessionCache, SESSION_INACTIVITY_TIMEOUT_MS } from './sessionCache'
 import { ArchiveCleanupError } from './archiveCleanupError'
 import { extractMessageEventType } from '../notifications/eventParsing'
 import { SessionEnumerationCache } from './sessionEnumerationCache'
@@ -116,6 +116,12 @@ export class SessionStopUnconfirmedError extends Error {
 
 type PiResumeAttempt = NonNullable<NonNullable<Session['metadata']>['piResumeAttempt']>
 type PtyResumeAttempt = NonNullable<NonNullable<Session['metadata']>['ptyResumeAttempt']>
+type RunnerOutage = {
+    /** Last activity of each session around the loss of this runner. */
+    sessions: Map<string, number>
+    restoreAfter?: number
+    restoring?: boolean
+}
 const SESSION_ACTIVE_WAIT_TIMEOUT_MS = 60_000
 const AUTO_RESTORE_DELAY_MS = 5_000
 const AUTO_RESTORE_STALE_RECHECK_MS = 31_000
@@ -307,6 +313,9 @@ export class SyncEngine {
     private readonly autoRestoreAttemptedMachineIds = new Set<string>()
     /** Delayed restores give surviving session clients time to reconnect first. */
     private readonly autoRestoreTimers = new Map<string, NodeJS.Timeout>()
+    private readonly runnerOutages = new Map<string, RunnerOutage>()
+    /** Keep session timeout evidence until the slower machine timeout can identify an outage. */
+    private readonly recentSessionExpirations = new Map<string, { activeAt: number; expiresAt: number }>()
     private readonly upgradingMachineIds = new Set<string>()
     private stopped = false
     private readonly autoRestoreSessions: boolean
@@ -471,6 +480,8 @@ export class SyncEngine {
             clearTimeout(timer)
         }
         this.autoRestoreTimers.clear()
+        this.runnerOutages.clear()
+        this.recentSessionExpirations.clear()
         if (this.jobWakeRequeueTimer) {
             clearTimeout(this.jobWakeRequeueTimer)
             this.jobWakeRequeueTimer = null
@@ -1238,6 +1249,7 @@ export class SyncEngine {
     }
 
     handleSessionEnd(payload: { sid: string; time: number; reason?: SessionEndReason }): void {
+        this.recentSessionExpirations.delete(payload.sid)
         const before = this.sessionCache.getSession(payload.sid)
         if (before?.metadata?.opencodeClearOperation?.state === 'reserved' && payload.reason !== 'cleared') {
             const operation = before.metadata.opencodeClearOperation
@@ -2031,6 +2043,10 @@ export class SyncEngine {
             this.receiptService?.retryPending()
         }
         this.scheduleColdSessionRestore(payload.machineId)
+        const outage = this.runnerOutages.get(payload.machineId)
+        if (nowActive && outage) {
+            outage.restoreAfter ??= Date.now() + this.autoRestoreDelayMs
+        }
         void this.upgradeIdleSessionProcesses(payload.machineId)
     }
 
@@ -2162,6 +2178,61 @@ export class SyncEngine {
         return !session.active && this.hasColdRestoreIntent(session, machine)
     }
 
+    private rememberRunnerOutage(machine: Machine): void {
+        const timer = this.autoRestoreTimers.get(machine.id)
+        if (timer) {
+            clearTimeout(timer)
+            this.autoRestoreTimers.delete(machine.id)
+        }
+        // Before the initial restore pass, the Hub startup recovery already covers this machine.
+        if (!this.autoRestoreAttemptedMachineIds.has(machine.id)) {
+            this.autoRestoreGenerationByMachineId.delete(machine.id)
+            return
+        }
+
+        const sessions = new Map(this.runnerOutages.get(machine.id)?.sessions)
+        // Session liveness expires before runner liveness. Include sessions with
+        // heartbeats close to the last runner heartbeat even if they already expired.
+        const cutoff = machine.activeAt - SESSION_INACTIVITY_TIMEOUT_MS
+        for (const session of this.sessionCache.getSessionsByNamespace(machine.namespace)) {
+            const metadata = session.metadata
+            if (metadata?.machineId !== machine.id || metadata.restoreOnRestart === false || session.activeAt < cutoff) continue
+
+            const expired = this.recentSessionExpirations.get(session.id)
+            const shutDownWithRunner = metadata.lifecycleState === 'archived'
+                && metadata.archivedBy === 'cli'
+                && metadata.archiveReason === 'Hub restart'
+                && (metadata.lifecycleStateSince ?? 0) >= cutoff
+            if (session.active || expired?.activeAt === session.activeAt || shutDownWithRunner) {
+                sessions.set(session.id, session.activeAt)
+            }
+        }
+        if (sessions.size > 0) this.runnerOutages.set(machine.id, { sessions })
+    }
+
+    private async restoreRunnerOutage(machine: Machine, generation: string, outage: RunnerOutage): Promise<void> {
+        outage.restoring = true
+        try {
+            const candidates: Session[] = []
+            for (const [id, activeAt] of outage.sessions) {
+                const session = this.sessionCache.getSessionByNamespace(id, machine.namespace)
+                if (!session || session.activeAt !== activeAt || !this.hasColdRestoreIntent(session, machine)) {
+                    outage.sessions.delete(id)
+                } else if (!session.active) {
+                    candidates.push(session)
+                }
+                // Sessions that are still marked active keep their normal expiry
+                // grace. A reconnect changes activeAt and removes them from recovery.
+            }
+            await this.restoreInactiveRunnerSessions(machine, generation, candidates, outage)
+        } finally {
+            outage.restoring = false
+            if (outage.sessions.size === 0 && this.runnerOutages.get(machine.id) === outage) {
+                this.runnerOutages.delete(machine.id)
+            }
+        }
+    }
+
     private async restoreColdSessions(
         machineId: string,
         generation: string,
@@ -2170,9 +2241,8 @@ export class SyncEngine {
         const machine = this.machineCache.getMachine(machineId)
         if (!machine?.active || this.getRunnerGeneration(machine) !== generation) return
 
-        // Cold restoration belongs to the Hub startup, not to every later
-        // runner restart. Once a valid generation reaches the restore pass,
-        // do not resurrect old sessions again during this Hub process.
+        // Only the startup pass considers all eligible sessions. A later
+        // runner recovery is scoped to the sessions observed around its outage.
         this.autoRestoreAttemptedMachineIds.add(machineId)
 
         // A Hub restart may reload a stale active bit. Surviving session clients
@@ -2195,16 +2265,24 @@ export class SyncEngine {
             this.autoRestoreTimers.set(machineId, timer)
         }
 
-        const candidates = sessions
-            .filter((session) => this.isColdRestoreCandidate(session, machine))
-            .sort((a, b) => b.updatedAt - a.updatedAt)
+        await this.restoreInactiveRunnerSessions(
+            machine, generation, sessions.filter((session) => this.isColdRestoreCandidate(session, machine))
+        )
+    }
 
+    private async restoreInactiveRunnerSessions(
+        machine: Machine, generation: string, candidates: Session[], outage?: RunnerOutage,
+    ): Promise<void> {
+        const machineId = machine.id
+        candidates.sort((a, b) => b.updatedAt - a.updatedAt)
         for (const candidate of candidates) {
             const currentMachine = this.machineCache.getMachine(machineId)
-            if (!currentMachine?.active || this.getRunnerGeneration(currentMachine) !== generation) return
+            if (this.stopped || !currentMachine?.active || this.getRunnerGeneration(currentMachine) !== generation
+                || (outage && this.runnerOutages.get(machineId) !== outage)) return
 
             const current = this.sessionCache.getSessionByNamespace(candidate.id, machine.namespace)
             if (!current || !this.isColdRestoreCandidate(current, currentMachine)) continue
+            if (outage && outage.sessions.get(current.id) !== current.activeAt) continue
             try {
                 // Existing Antigravity history cannot be resumed without its
                 // native id. Empty sessions can still start fresh, and an
@@ -2232,6 +2310,8 @@ export class SyncEngine {
                     machineId,
                     message: error instanceof Error ? error.message : String(error),
                 })
+            } finally {
+                outage?.sessions.delete(current.id)
             }
         }
     }
@@ -2272,8 +2352,8 @@ export class SyncEngine {
         }
     }
 
-    private expireInactive(): void {
-        const expired = this.sessionCache.expireInactive()
+    private expireInactive(now: number = Date.now()): void {
+        const expired = this.sessionCache.expireInactive(now)
         // A session that just went away may be one somebody waits on; the
         // expiry does not pass through handleRealtimeEvent, so say it here.
         for (const id of expired) {
@@ -2286,10 +2366,30 @@ export class SyncEngine {
             .filter((s): s is NonNullable<typeof s> => s != null)
             .sort((a, b) => (b.activeAt - a.activeAt) || (b.updatedAt - a.updatedAt))
         for (const session of sorted) {
+            const machineId = session.metadata?.machineId
+            if (machineId && this.autoRestoreAttemptedMachineIds.has(machineId)) {
+                this.recentSessionExpirations.set(session.id, {
+                    activeAt: session.activeAt,
+                    // The slow liveness sweep must have a chance to see the expiry.
+                    expiresAt: now + MACHINE_INACTIVITY_TIMEOUT_MS + SESSION_INACTIVITY_TIMEOUT_MS
+                })
+            }
             this.markSteerDispatchesUncertain(session)
             this.triggerDedupIfNeeded(session.id)
         }
-        this.machineCache.expireInactive?.()
+        for (const [id, expiration] of this.recentSessionExpirations) {
+            if (expiration.expiresAt <= now) this.recentSessionExpirations.delete(id)
+        }
+        for (const machine of this.machineCache.expireInactive?.(now) ?? []) {
+            this.rememberRunnerOutage(machine)
+        }
+        for (const [machineId, outage] of this.runnerOutages) {
+            if (outage.restoring || outage.restoreAfter === undefined || outage.restoreAfter > now) continue
+            const machine = this.machineCache.getMachine(machineId)
+            if (!machine?.active) continue
+            const generation = this.getRunnerGeneration(machine)
+            if (generation) void this.restoreRunnerOutage(machine, generation, outage)
+        }
         // Clear lifecycle markers written by older hubs.
         this.sessionCache.reconcileKeepaliveIdle()
         // Piggybacked on the inactivity tick; not a logical part of expireInactive
