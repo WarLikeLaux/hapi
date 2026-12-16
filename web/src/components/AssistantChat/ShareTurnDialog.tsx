@@ -98,7 +98,8 @@ function getPreviewCodeBody(control: HTMLElement): HTMLElement | null {
     const block = control.closest<HTMLElement>('[data-hapi-code-block="true"]')
     if (block) return block.querySelector<HTMLElement>('[data-hapi-code-body="true"]')
     const header = control.closest<HTMLElement>('[data-hapi-code-header="true"]')
-    const body = header?.nextElementSibling
+    const footer = control.closest<HTMLElement>('[data-hapi-code-footer="true"]')
+    const body = header?.nextElementSibling ?? footer?.previousElementSibling
     return body instanceof HTMLElement && body.matches('[data-hapi-code-body="true"]') ? body : null
 }
 
@@ -909,11 +910,13 @@ export function ShareTurnDialog(props: ShareTurnDialogProps) {
                 copyButton.querySelector('[data-hapi-copy-default="true"]')?.classList.add('hidden')
                 copyButton.querySelector('[data-hapi-copy-success="true"]')?.classList.remove('hidden')
                 copyButton.title = copyButton.dataset.hapiCopiedLabel ?? copyButton.title
+                copyButton.setAttribute('aria-label', copyButton.title)
                 window.setTimeout(() => {
                     if (!copyButton.isConnected) return
                     copyButton.querySelector('[data-hapi-copy-default="true"]')?.classList.remove('hidden')
                     copyButton.querySelector('[data-hapi-copy-success="true"]')?.classList.add('hidden')
                     copyButton.title = copyButton.dataset.hapiCopyLabel ?? copyButton.title
+                    copyButton.setAttribute('aria-label', copyButton.title)
                 }, 1500)
             }).catch(() => undefined)
             return

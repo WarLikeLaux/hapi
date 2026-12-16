@@ -1,9 +1,9 @@
 import { type CSSProperties, type ReactNode } from 'react'
-import { useCopyToClipboard } from '@/hooks/useCopyToClipboard'
+import { CODE_COPY_FOOTER_MIN_LINES, CodeCopyButton, CodeCopyFooter } from '@/components/CodeCopyButton'
 import { useCodeWrapToggle } from '@/hooks/useCodeWrap'
 import { useShikiHighlightedLines, splitCodeLines } from '@/lib/shiki'
 import { getCodeGutterTrack } from '@/lib/code-gutter'
-import { CopyIcon, CheckIcon, WrapIcon } from '@/components/icons'
+import { WrapIcon } from '@/components/icons'
 import { useTranslation } from '@/lib/use-translation'
 
 const DEFAULT_COLLAPSE_LINE_THRESHOLD = 18
@@ -48,7 +48,6 @@ export function CodeBlock(props: {
     // inline preview) must pass false to avoid nesting interactive elements
     // (invalid HTML / hydration violation). Default on for standalone use.
     const showWrapToggle = props.showWrapToggle ?? true
-    const { copied, copy } = useCopyToClipboard()
     const { codeWrap, setCodeWrap } = useCodeWrapToggle()
     const highlightedLines = useShikiHighlightedLines(props.code, props.language)
     const isCollapsed = Boolean(props.collapseLongContent) && shouldCollapseCode(
@@ -118,28 +117,7 @@ export function CodeBlock(props: {
                             <WrapIcon className="h-3.5 w-3.5" />
                         </button>
                     ) : null}
-                    {showCopyButton ? (
-                        <button
-                            type="button"
-                            data-hapi-code-copy="true"
-                            data-hapi-copy-label={t('code.copy')}
-                            data-hapi-copied-label={t('message.copied')}
-                            data-hapi-share-export-exclude="true"
-                            onClick={(event) => {
-                                event.stopPropagation()
-                                copy(props.code)
-                            }}
-                            className="rounded-md p-1 text-[var(--app-code-header-fg)] transition-colors hover:bg-[var(--app-code-copy-hover-bg)] hover:text-[var(--app-fg)]"
-                            title={t('code.copy')}
-                        >
-                            <span data-hapi-copy-default="true" className={copied ? 'hidden' : ''}>
-                                <CopyIcon className="h-3.5 w-3.5" />
-                            </span>
-                            <span data-hapi-copy-success="true" className={copied ? '' : 'hidden'}>
-                                <CheckIcon className="h-3.5 w-3.5" />
-                            </span>
-                        </button>
-                    ) : null}
+                    {showCopyButton && <CodeCopyButton code={props.code} />}
                 </div>
             </div>
 
@@ -174,6 +152,8 @@ export function CodeBlock(props: {
                     })}
                 </pre>
             </div>
+            {showCopyButton && !isCollapsed && !props.scrollY && codeLines.length >= CODE_COPY_FOOTER_MIN_LINES
+                && <CodeCopyFooter code={props.code} />}
             {isCollapsed ? (
                 <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center bg-gradient-to-t from-[var(--app-code-bg)] via-[var(--app-code-bg)]/94 to-transparent px-2 pb-2 pt-10">
                     <span className="rounded-full bg-[var(--app-chat-user-chip-bg)] px-2 py-0.5 text-[10px] text-[var(--app-hint)] shadow-none">

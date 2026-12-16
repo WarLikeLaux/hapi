@@ -55,6 +55,7 @@ import { FloatingOverlay } from '@/components/ChatInput/FloatingOverlay'
 import { ChoiceLabel } from '@/components/NewSession/ChoiceLabel'
 import { Autocomplete } from '@/components/ChatInput/Autocomplete'
 import type { AgentActivity } from '@/lib/agentActivity'
+import { formatResponseQuoteInsertion } from '@/lib/response-quote'
 import { getSessionSpeedLabel } from '@/lib/sessionFastMode'
 import { resolveModelDisplayLabel, modelChipText } from '@/lib/modelChipLabel'
 import { StatusBar, type StatusBarInputTranslation } from '@/components/AssistantChat/StatusBar'
@@ -350,6 +351,7 @@ function CompactChoices({ options, disabled, limitDesktop = false, primaryOption
 export function HappyComposer(props: {
     sessionId?: string
     focusInputRef?: MutableRefObject<(() => void) | null>
+    appendResponseQuoteRef?: MutableRefObject<((excerpt: string) => void) | null>
     onUploadDraftSnapshot?: (text: string, attachments: AttachmentDraftInput[]) => void
     canRestoreAttachments?: boolean
     disabled?: boolean
@@ -1064,6 +1066,23 @@ export function HappyComposer(props: {
         if (richMentionsEnabled) richInputRef.current?.focus()
         else textareaRef.current?.focus()
     }, [richMentionsEnabled])
+
+    useImperativeHandle(props.appendResponseQuoteRef, () => excerpt => {
+        if (controlsDisabled) return
+        if (richMentionsEnabled) {
+            richInputRef.current?.appendResponseQuote(excerpt)
+            return
+        }
+        const input = textareaRef.current
+        if (!input) return
+        const text = input.value + formatResponseQuoteInsertion(input.value, excerpt)
+        const selection = { start: text.length, end: text.length }
+        handleUserEdit()
+        api.composer().setText(text)
+        setInputState({ text, selection })
+        input.focus({ preventScroll: true })
+        // The controlled textarea moves its caret to the end when React writes the new value.
+    }, [api, controlsDisabled, handleUserEdit, richMentionsEnabled])
 
     const focusComposerForTyping = useCallback(() => {
         if (richMentionsEnabled) richInputRef.current?.focus()

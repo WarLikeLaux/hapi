@@ -114,7 +114,7 @@ function ResponsePartsGroup({ groupKey, indices, children }: PropsWithChildren<{
     if (groupKey === 'compaction') return <CompactionGroup indices={indices}>{children}</CompactionGroup>
     if (groupKey === 'reasoning') return <ReasoningGroup startIndex={indices[0]} endIndex={indices.at(-1)}>{children}</ReasoningGroup>
     return groupKey === 'response-text'
-        ? <div className="happy-assistant-bubble flex min-w-0 max-w-full flex-col gap-2">{children}</div>
+        ? <div data-hapi-response-text className="happy-assistant-bubble flex min-w-0 max-w-full flex-col gap-2">{children}</div>
         : <>{children}</>
 }
 

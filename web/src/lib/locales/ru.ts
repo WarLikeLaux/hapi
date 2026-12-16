@@ -24,6 +24,7 @@ export default {
   'loading.messages': 'Загрузка сообщений…',
   'loading.machines': 'Загрузка машин…',
   'message.copy': 'Копировать',
+  'message.commentOnSelection': 'Прокомментировать',
   'message.copied': 'Скопировано',
   'message.info': 'Сведения о сообщении',
   'message.fork': 'Форк',

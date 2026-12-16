@@ -26,6 +26,7 @@ import { ShareTurnDialog } from '@/components/AssistantChat/ShareTurnDialog'
 import { useSessionModelLabel } from '@/hooks/useSessionModelLabel'
 import type { SessionCodexModelOption } from '@/lib/sessionModelLabel'
 import { getSessionTitle } from '@/lib/sessionTitle'
+import { ResponseSelectionAction } from '@/components/AssistantChat/ResponseSelectionAction'
 import { getSessionSpeedLabel } from '@/lib/sessionFastMode'
 import type { OlderLoadOutcome } from '@/lib/message-window-store'
 import { useSessionHeaderMetadata } from '@/hooks/useSessionHeaderMetadata'
@@ -552,6 +553,7 @@ export function ConversationOutlinePanel(props: {
 }
 
 export function HappyThread(props: {
+    onCommentOnSelection?: (excerpt: string) => void
     api: ApiClient
     session: Session
     codexModelOption?: SessionCodexModelOption
@@ -2195,6 +2197,10 @@ export function HappyThread(props: {
                         </div>
                     </div>
                 </ThreadPrimitive.Viewport>
+                {props.onCommentOnSelection && <ResponseSelectionAction
+                    viewportRef={viewportRef}
+                    onComment={props.onCommentOnSelection}
+                />}
                 <NewMessagesIndicator count={props.unseenCount} onClick={scrollToBottom} />
                 {shouldRenderScrollToBottomButton(showScrollToBottom, props.unseenCount) ? (
                     <ScrollToBottomButton onClick={scrollToBottom} />

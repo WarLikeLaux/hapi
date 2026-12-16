@@ -109,6 +109,31 @@ function LineBreakDeletionHarness() {
 }
 
 describe('RichComposerInput session mention pill', () => {
+    it('appends a multiline response quote after an existing mention and puts the caret after the quote', () => {
+        function QuoteHarness() {
+            const [value, setValue] = useState('See [Project](/sessions/sid-1)')
+            const ref = useRef<RichComposerInputHandle>(null)
+            return (
+                <>
+                    <button type="button" onClick={() => ref.current?.appendResponseQuote('First line\n\nSecond line')}>
+                        Comment
+                    </button>
+                    <RichComposerInput ref={ref} value={value} onValueChange={setValue} onMirrorChange={() => {}} />
+                </>
+            )
+        }
+
+        render(<QuoteHarness />)
+        const editor = screen.getByTestId('rich-composer-input')
+        fireEvent.click(screen.getByRole('button', { name: 'Comment' }))
+
+        const suffix = '\n\n> First line\n>\n> Second line\n\n'
+        expect(serializeComposerSegments(segmentsFromEditor(editor))).toBe('See [Project](/sessions/sid-1)' + suffix)
+        expect(screen.getByText('@Project')).toBeInTheDocument()
+        expect(editor).toHaveFocus()
+        expect(selectionOffset(editor)).toBe('See '.length + 1 + suffix.length)
+    })
+
     it('renders the mention pill with working text ellipsis clipping', () => {
         render(<MentionHarness />)
 

@@ -1,8 +1,9 @@
 import type { ComponentPropsWithoutRef } from 'react'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { cleanup, render } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { I18nProvider } from '@/lib/i18n-context'
 import { SyntaxHighlighter } from '@/components/assistant-ui/shiki-highlighter'
+import * as clipboard from '@/lib/clipboard'
 
 // `SyntaxHighlighter` never actually uses `components.Pre`/`components.Code`
 // (it renders its own markup directly), but the prop is required by
@@ -26,6 +27,29 @@ afterEach(() => cleanup())
 describe('SyntaxHighlighter wrap toggle', () => {
     beforeEach(() => {
         window.localStorage.clear()
+    })
+
+    it('adds one footer at 18 lines and copies the full block from it', async () => {
+        const copy = vi.spyOn(clipboard, 'safeCopyToClipboard').mockResolvedValue()
+        try {
+            const shortCode = Array.from({ length: 17 }, (_, index) => `line ${index + 1}`).join('\n')
+            const longCode = shortCode + '\nlast line'
+            const { container } = render(
+                <I18nProvider>
+                    <SyntaxHighlighter code={shortCode} language="text" components={{ Pre: StubPre, Code: StubCode }} />
+                    <SyntaxHighlighter code={longCode} language="text" components={{ Pre: StubPre, Code: StubCode }} />
+                </I18nProvider>
+            )
+
+            const footers = container.querySelectorAll<HTMLElement>('[data-hapi-code-footer]')
+            expect(footers).toHaveLength(1)
+            expect(footers[0].previousElementSibling).toHaveAttribute('data-hapi-code-body', 'true')
+            fireEvent.click(within(footers[0]).getByRole('button', { name: 'Copy' }))
+            expect(copy).toHaveBeenCalledWith(longCode)
+            expect(await screen.findByRole('button', { name: 'Copied' })).toBeVisible()
+        } finally {
+            copy.mockRestore()
+        }
     })
 
     it('renders the code inside a <pre> element for preformatted semantics', () => {

@@ -3,6 +3,7 @@ import type { CSSProperties, ReactNode } from 'react'
 import { useShikiHighlightedLines, splitCodeLines } from '@/lib/shiki'
 import { getCodeGutterTrack } from '@/lib/code-gutter'
 import { useCodeWrap } from '@/hooks/useCodeWrap'
+import { CODE_COPY_FOOTER_MIN_LINES, CodeCopyFooter } from '@/components/CodeCopyButton'
 
 // `@assistant-ui/react-markdown`'s DefaultCodeBlock renders this component
 // (not `Pre`) for every fenced code block that declares a language — i.e.
@@ -29,32 +30,35 @@ export function SyntaxHighlighter(props: SyntaxHighlighterProps) {
         : { whiteSpace: 'pre' as const }
 
     return (
-        <div data-hapi-code-body="true" className={`aui-md-codeblock min-w-0 w-full max-w-full overflow-y-hidden rounded-b-xl bg-[var(--app-code-bg)] ${codeWrap ? '' : 'overflow-x-auto'}`}>
-            <pre
-                data-hapi-code-grid="true"
-                className={`shiki m-0 grid ${codeWrap ? 'w-full' : 'w-max min-w-full'} text-sm font-mono`}
-                style={codeGridStyle}
-            >
-                {codeLines.map((line, index) => {
-                    // py lives on the first/last row cells (not the container)
-                    // so the gutter background reaches the top and bottom edges.
-                    const rowPad = `${index === 0 ? 'pt-3' : ''} ${index === codeLines.length - 1 ? 'pb-3' : ''}`
-                    return (
-                        <span key={index} className="contents">
-                            <span
-                                data-line-number
-                                aria-hidden="true"
-                                className={`select-none bg-[var(--app-code-header-bg)] px-3 text-right text-[var(--app-hint)]/70 ${rowPad}`}
-                            >
-                                {index + 1}
+        <>
+            <div data-hapi-code-body="true" className={`aui-md-codeblock min-w-0 w-full max-w-full overflow-y-hidden rounded-b-xl [&:has(+[data-hapi-code-footer])]:rounded-b-none bg-[var(--app-code-bg)] ${codeWrap ? '' : 'overflow-x-auto'}`}>
+                <pre
+                    data-hapi-code-grid="true"
+                    className={`shiki m-0 grid ${codeWrap ? 'w-full' : 'w-max min-w-full'} text-sm font-mono`}
+                    style={codeGridStyle}
+                >
+                    {codeLines.map((line, index) => {
+                        // py lives on the first/last row cells (not the container)
+                        // so the gutter background reaches the top and bottom edges.
+                        const rowPad = `${index === 0 ? 'pt-3' : ''} ${index === codeLines.length - 1 ? 'pb-3' : ''}`
+                        return (
+                            <span key={index} className="contents">
+                                <span
+                                    data-line-number
+                                    aria-hidden="true"
+                                    className={`select-none bg-[var(--app-code-header-bg)] px-3 text-right text-[var(--app-hint)]/70 ${rowPad}`}
+                                >
+                                    {index + 1}
+                                </span>
+                                <span data-code-cell className={`pl-4 pr-4 ${rowPad}`} style={codeCellStyle}>
+                                    {line}
+                                </span>
                             </span>
-                            <span data-code-cell className={`pl-4 pr-4 ${rowPad}`} style={codeCellStyle}>
-                                {line}
-                            </span>
-                        </span>
-                    )
-                })}
-            </pre>
-        </div>
+                        )
+                    })}
+                </pre>
+            </div>
+            {codeLines.length >= CODE_COPY_FOOTER_MIN_LINES && <CodeCopyFooter code={props.code} />}
+        </>
     )
 }
