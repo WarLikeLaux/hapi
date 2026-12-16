@@ -2433,6 +2433,7 @@ export function NewSession(props: {
             {!props.editor && projectManagerOpen ? <div className="pt-3">
                 {projectPreferences.loading ? <p role="status" className="px-3 py-2 text-xs text-[var(--app-hint)]">{t('newSession.projects.loading')}</p> : projectPreferences.error ? <p role="alert" className="px-3 py-2 text-xs text-red-600">{t('newSession.projects.loadError')} <button type="button" className="underline" onClick={() => void projectPreferences.retry()}>{t('button.retry')}</button></p> : <ProjectManager machineId={machineId} machines={projectPicker.inventory} projects={projectPreferences.projects}
                     knownProjects={projectPicker.projects} api={props.api} save={projectPreferences.save}
+                    onClose={() => setProjectManagerOpen(false)}
                     onSelect={(machine, path) => { handleMachineProjectClick(machine, path); setProjectManagerOpen(false) }} />}
             </div> : null}
             {props.editor && directoryStatusMessage ? <p role="status" className="px-3 py-2 text-xs text-[var(--app-hint)]">{directoryStatusMessage}</p> : null}
@@ -2673,7 +2674,7 @@ export function NewSession(props: {
                 </div>
             ) : null}
 
-            {!props.editor ? <ActionButtons
+            {!props.editor && (!projectManagerOpen || projectPreferences.loading || projectPreferences.error) ? <ActionButtons
                 isPending={isCreating || isPending || isImportingCodexSession || isImportingPiSession || isImportingCursorSession}
                 canCreate={canCreate}
                 isDisabled={isFormDisabled || readingImages}
