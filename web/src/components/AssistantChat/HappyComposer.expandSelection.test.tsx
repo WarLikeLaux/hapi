@@ -4,7 +4,7 @@ import {
     useLocalRuntime,
 } from '@assistant-ui/react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import type { Ref } from 'react'
+import { useRef, type Ref } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { HappyComposer } from './HappyComposer'
 
@@ -76,14 +76,21 @@ const adapter: ChatModelAdapter = {
     async *run() {},
 }
 
-function TestRuntime(props: { withSettings?: boolean }) {
+function TestRuntime(props: { withSettings?: boolean; withQuote?: boolean }) {
     const runtime = useLocalRuntime(adapter)
+    const appendQuote = useRef<((excerpt: string) => void) | null>(null)
     return (
         <AssistantRuntimeProvider runtime={runtime}>
             <HappyComposer
+                appendResponseQuoteRef={appendQuote}
                 agentFlavor={props.withSettings ? 'claude' : undefined}
                 onModelChange={props.withSettings ? () => {} : undefined}
             />
+            {props.withQuote ? (
+                <button type="button" onClick={() => appendQuote.current?.('Selected response')}>
+                    Comment
+                </button>
+            ) : null}
             {props.withSettings ? (
                 <button
                     type="button"
@@ -136,6 +143,27 @@ describe('HappyComposer plain-text expansion', () => {
             expect(nextCollapsedInput.selectionDirection).toBe('backward')
             expect(document.activeElement).toBe(nextCollapsedInput)
         })
+    })
+
+    it('scrolls the textarea after the response quote reaches its controlled value', () => {
+        render(<TestRuntime withQuote />)
+
+        const input = screen.getByRole('textbox') as HTMLTextAreaElement
+        const draft = 'Draft line\n'.repeat(20)
+        const quotedDraft = draft + '\n> Selected response\n\n'
+        fireEvent.change(input, { target: { value: draft } })
+        Object.defineProperty(input, 'scrollHeight', {
+            get: () => input.value === quotedDraft ? 560 : 480,
+        })
+        input.scrollTop = 0
+
+        fireEvent.click(screen.getByRole('button', { name: 'Comment' }))
+
+        expect(input.value).toBe(quotedDraft)
+        expect(input.selectionStart).toBe(quotedDraft.length)
+        expect(input.selectionEnd).toBe(quotedDraft.length)
+        expect(input.scrollTop).toBe(560)
+        expect(input).toHaveFocus()
     })
 
     it('closes settings when clicking outside while preserving inside and trigger interactions', () => {

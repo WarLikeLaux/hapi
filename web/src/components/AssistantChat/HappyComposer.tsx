@@ -19,6 +19,7 @@ import {
     useCallback,
     useEffect,
     useImperativeHandle,
+    useLayoutEffect,
     useMemo,
     useRef,
     useState
@@ -730,6 +731,7 @@ export function HappyComposer(props: {
     }, [props.sendSettlement])
 
     const textareaRef = useRef<HTMLTextAreaElement>(null)
+    const pendingTextareaQuoteRef = useRef<string | null>(null)
     const richInputRef = useRef<RichComposerInputHandle>(null)
     const richComposerFueAnchorRef = useRef<HTMLDivElement>(null)
     const settingsButtonRef = useRef<HTMLButtonElement>(null)
@@ -1077,12 +1079,21 @@ export function HappyComposer(props: {
         if (!input) return
         const text = input.value + formatResponseQuoteInsertion(input.value, excerpt)
         const selection = { start: text.length, end: text.length }
+        pendingTextareaQuoteRef.current = text
         handleUserEdit()
         api.composer().setText(text)
         setInputState({ text, selection })
         input.focus({ preventScroll: true })
-        // The controlled textarea moves its caret to the end when React writes the new value.
     }, [api, controlsDisabled, handleUserEdit, richMentionsEnabled])
+
+    useLayoutEffect(() => {
+        const input = textareaRef.current
+        // Wait for React to write the value and the autosizing textarea to measure it.
+        if (!input || input.value !== pendingTextareaQuoteRef.current) return
+        pendingTextareaQuoteRef.current = null
+        input.setSelectionRange(input.value.length, input.value.length)
+        input.scrollTop = input.scrollHeight
+    }, [inputState.text])
 
     const focusComposerForTyping = useCallback(() => {
         if (richMentionsEnabled) richInputRef.current?.focus()
