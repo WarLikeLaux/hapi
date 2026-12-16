@@ -1905,7 +1905,8 @@ export class ApiClient {
 
     async getSessionOpencodeModels(sessionId: string): Promise<OpencodeModelsResponse> {
         return await this.request<OpencodeModelsResponse>(
-            `/api/sessions/${encodeURIComponent(sessionId)}/opencode-models`
+            `/api/sessions/${encodeURIComponent(sessionId)}/opencode-models`,
+            { cache: 'no-store' }
         )
     }
 
@@ -1937,7 +1938,8 @@ export class ApiClient {
 
     async getMachineOpencodeModelsForCwd(machineId: string, cwd: string): Promise<OpencodeModelsResponse> {
         return await this.request<OpencodeModelsResponse>(
-            `/api/machines/${encodeURIComponent(machineId)}/opencode-models?cwd=${encodeURIComponent(cwd)}`
+            `/api/machines/${encodeURIComponent(machineId)}/opencode-models?cwd=${encodeURIComponent(cwd)}`,
+            { cache: 'no-store' }
         )
     }
 

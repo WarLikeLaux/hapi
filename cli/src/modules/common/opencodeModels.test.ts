@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -42,6 +43,7 @@ describe('listOpencodeModelsForCwd', () => {
 
     afterEach(() => {
         _resetOpencodeModelsCacheForTests()
+        vi.restoreAllMocks()
     })
 
     it('returns success false when cwd is empty', async () => {
@@ -67,7 +69,7 @@ describe('listOpencodeModelsForCwd', () => {
         const result = await listOpencodeModelsForCwd('/home/user/project')
 
         expect(transportCreate).toHaveBeenCalledWith(
-            expect.objectContaining({ command: 'opencode', args: ['acp'] })
+            expect.objectContaining({ command: 'opencode', args: ['acp'], cwd: '/home/user/project' })
         )
         expect(sendRequestMock).toHaveBeenNthCalledWith(
             1,
@@ -163,6 +165,49 @@ describe('listOpencodeModelsForCwd', () => {
         expect(transportCreate.mock.calls.length).toBe(1)
         // Another project's configuration must not reuse this catalog.
         expect((await listOpencodeModelsForCwd('/different/cwd')).success).toBe(false)
+    })
+
+    it('replaces a fresh v1 cache and filters the retired Go ID without filtering Zen', async () => {
+        const cwd = '/persist/ember'
+        const old = 'opencode-go/muse-ember-1.1-free'
+        const replacement = 'opencode-go/muse-ember-1.1'
+        const zen = 'opencode/muse-ember-1.1-free'
+        const dir = join(testHapiHome, 'cache', 'opencode-models')
+        mkdirSync(dir, { recursive: true })
+        writeFileSync(join(dir, `${createHash('sha256').update(cwd).digest('hex')}.json`), JSON.stringify({
+            version: 1,
+            cwd,
+            expiresAt: Date.now() + 30 * 60_000,
+            response: { success: true, availableModels: [{ modelId: old }] }
+        }))
+        sendRequestMock
+            .mockResolvedValueOnce({ protocolVersion: 1 })
+            .mockResolvedValueOnce({
+                configOptions: [{ category: 'model', currentValue: replacement, options: [
+                    { value: old }, { value: zen }, { value: replacement }
+                ] }]
+            })
+
+        const fresh = await listOpencodeModelsForCwd(cwd)
+        expect(fresh.availableModels).toEqual([{ modelId: zen }, { modelId: replacement }])
+        _resetOpencodeModelsCacheForTests()
+        expect(await listOpencodeModelsForCwd(cwd)).toEqual(fresh)
+        expect(transportCreate).toHaveBeenCalledTimes(1)
+    })
+
+    it('discovers a changed catalog after the cache expires', async () => {
+        const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000)
+        sendRequestMock
+            .mockResolvedValueOnce({ protocolVersion: 1 })
+            .mockResolvedValueOnce({ availableModels: [{ modelId: 'provider/previous' }] })
+            .mockResolvedValueOnce({ protocolVersion: 1 })
+            .mockResolvedValueOnce({ availableModels: [{ modelId: 'provider/current' }] })
+
+        const cwd = '/cache/expiry'
+        expect((await listOpencodeModelsForCwd(cwd)).availableModels).toEqual([{ modelId: 'provider/previous' }])
+        now.mockReturnValue(1_000_000 + 5 * 60_000)
+        expect((await listOpencodeModelsForCwd(cwd)).availableModels).toEqual([{ modelId: 'provider/current' }])
+        expect(transportCreate).toHaveBeenCalledTimes(2)
     })
 
     it('coalesces concurrent probes for the same cwd into a single transport spawn', async () => {

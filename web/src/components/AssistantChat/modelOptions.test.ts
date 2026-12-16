@@ -2,6 +2,16 @@ import { describe, expect, it } from 'vitest'
 import { getClaudeLaunchModelOptions, getModelOptionsForFlavor, getNextModelForFlavor } from './modelOptions'
 
 describe('getModelOptionsForFlavor', () => {
+    it('does not reinsert a retired OpenCode model from the current session or catalog', () => {
+        const retired = 'opencode-go/muse-ember-1.1-free'
+        const replacement = { value: 'opencode-go/muse-ember-1.1', label: 'Muse Ember 1.1' }
+        const zen = { value: 'opencode/muse-ember-1.1-free', label: 'Muse Ember 1.1 Free' }
+
+        expect(getModelOptionsForFlavor('opencode', retired, [
+            { value: retired, label: 'Retired' }, replacement, zen
+        ])).toEqual([replacement, zen])
+    })
+
     it('never offers the unsupported default reset in an active AGY session', () => {
         for (const currentModel of [null, 'auto']) {
             const options = getModelOptionsForFlavor('agy', currentModel)

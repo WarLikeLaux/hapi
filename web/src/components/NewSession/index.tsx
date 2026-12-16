@@ -9,7 +9,7 @@ import { ProjectManager } from './ProjectManager'
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { ApiClient } from '@/api/client'
 import type { CodexDuplicateSessionGroup, CodexLocalSessionSummary, Machine, OpencodeLocalSessionSummary, PiLocalSessionSummary, Session } from '@/types/api'
-import { MUSE_SPARK_MODEL_ID, getClaudeModelChoices, getClaudeEffortLevelsForModel, resolveClaudeEffortForModel, getDefaultOpencodeReasoningEffort, isKnownFlavor, isRemovedAgyModel, resolveHapiYoloPermissionMode, type CodexCollaborationMode, type GrokPermissionMode, type PermissionMode, type CopilotAgentMode } from '@hapi/protocol'
+import { MUSE_SPARK_MODEL_ID, getClaudeModelChoices, getClaudeEffortLevelsForModel, resolveClaudeEffortForModel, getDefaultOpencodeReasoningEffort, getDeprecatedOpencodeModelReplacement, isKnownFlavor, isRemovedAgyModel, resolveHapiYoloPermissionMode, type CodexCollaborationMode, type GrokPermissionMode, type PermissionMode, type CopilotAgentMode } from '@hapi/protocol'
 import { CodexServiceTierSchema } from '@hapi/protocol/schemas'
 import { getCodexSpeedOptions, STANDARD_FAST_SPEEDS } from '@/components/AssistantChat/codexFastMode'
 import { formatCodexReasoningEffortLabel } from '@/components/AssistantChat/codexReasoningEffortOptions'
@@ -205,7 +205,7 @@ export function NewSession(props: {
         editorDraft?.modelReasoningEffort ?? continueFrom?.modelReasoningEffort ?? 'default')
     const [opencodeSelectedModel, setOpencodeSelectedModel] = useState<string | null>(() => {
         const selected = editorDraft?.agent === 'opencode' ? editorDraft.model : continueAgent === 'opencode' ? continueFrom?.model : null
-        return selected && selected !== 'auto' ? selected : null
+        return selected && selected !== 'auto' ? getDeprecatedOpencodeModelReplacement(selected) ?? selected : null
     })
     const [serviceTier, setServiceTier] = useState<NewSessionServiceTier>(() => {
         const restored = editorDraft?.serviceTier ?? continueFrom?.serviceTier
@@ -384,7 +384,9 @@ export function NewSession(props: {
         setEffort(draft.effort)
         setModelReasoningEffort(draft.modelReasoningEffort)
         setOpencodeSelectedModel(
-            draft.agent === 'opencode' && draft.model !== 'auto' ? draft.model : null
+            draft.agent === 'opencode' && draft.model !== 'auto'
+                ? getDeprecatedOpencodeModelReplacement(draft.model) ?? draft.model
+                : null
         )
         agyModelPickedByUserRef.current = false
         setAgySelectedModel(
@@ -1688,17 +1690,20 @@ export function NewSession(props: {
         ],
         minimax: [{ value: 'auto', label: MINIMAX_HARDCODED_LABEL }],
     }
+    const opencodeCatalogOptions = opencodeModelsState.availableModels
+        .filter(option => !OPENCODE_HARDCODED_OPTIONS.some(quick => quick.value === option.modelId))
+        .map(option => ({ value: option.modelId, label: opencodeName(option.modelId) }))
     const manageModelOptions = agent === 'opencode'
-        ? [...OPENCODE_HARDCODED_OPTIONS, ...opencodeModelsState.availableModels
-            .filter(option => option.modelId !== OPENCODE_HARDCODED_MODEL_ID)
-            .map(option => ({ value: option.modelId, label: option.name ?? option.modelId }))]
+        ? [...OPENCODE_HARDCODED_OPTIONS, ...opencodeCatalogOptions]
         : agent === 'cursor'
             ? [...(quickModels.cursor ?? []), ...cursorModelsState.availableModels.map(option => ({ value: option.modelId, label: option.name ?? option.modelId }))]
             : agent === 'agy'
                 ? [agyQuickModel, ...agyGroups.filter(group => group.value !== AGY_QUICK_MODEL_ID)]
                 : [...(quickModels[agent] ?? []), ...launchModelOptions.filter(option => agent !== 'codex' || (option.value !== 'auto' && option.value !== 'gpt-6-astra'))]
     for (const preference of modelPreferences.preferences) {
-        if (preference.agent === agent && !manageModelOptions.some(option => option.value === preference.modelId)) {
+        if (preference.agent === agent
+            && !(agent === 'opencode' && getDeprecatedOpencodeModelReplacement(preference.modelId))
+            && !manageModelOptions.some(option => option.value === preference.modelId)) {
             manageModelOptions.push({ value: preference.modelId, label: agent === 'codex' ? codexName(preference.modelId) : preference.modelId })
         }
     }
@@ -1722,7 +1727,8 @@ export function NewSession(props: {
         .filter(flavor => effectiveFilter === 'all' || flavor === effectiveFilter)
         .flatMap(flavor => {
             const defaultName = agentAvailability.agents.find(entry => entry.agent === flavor)?.defaultModelName
-            const savedForFlavor = modelPreferences.preferences.filter(row => row.agent === flavor)
+            const savedForFlavor = modelPreferences.preferences.filter(row => row.agent === flavor
+                && !(flavor === 'opencode' && getDeprecatedOpencodeModelReplacement(row.modelId)))
             const catalogOptions = flavor === agent ? manageModelOptions : flavor === 'agy' ? agyGroups : []
             const choicesForFlavor = [...(quickModels[flavor] ?? [])].filter(option => !savedForFlavor.some(row => row.modelId === option.value && row.hidden))
             for (const preference of savedForFlavor) {
@@ -2619,6 +2625,7 @@ export function NewSession(props: {
                     agent,
                     options: agent === 'opencode' ? manageModelOptions.map(labelManagedOpencodeModel) : manageModelOptions
                 }}
+                searchCatalogs={manageAllModels ? { opencode: opencodeCatalogOptions } : undefined}
                 getAgentModelName={(flavor, id) => {
                     if (flavor === 'codex') return codexModelsState.models.find(model => model.id === id)?.displayName
                     if (flavor === 'opencode') return opencodeCatalogName(id)

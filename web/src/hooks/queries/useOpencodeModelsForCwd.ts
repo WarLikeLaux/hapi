@@ -1,7 +1,16 @@
 import { useQuery } from '@tanstack/react-query'
+import { getDeprecatedOpencodeModelReplacement } from '@hapi/protocol'
+import type { OpencodeModelsResponse } from '@hapi/protocol/apiTypes'
 import type { ApiClient } from '@/api/client'
 import type { OpencodeModelSummary } from '@/types/api'
 import { queryKeys } from '@/lib/query-keys'
+
+function filterOpencodeCatalog(data: OpencodeModelsResponse): OpencodeModelsResponse {
+    return {
+        ...data,
+        availableModels: data.availableModels?.filter(model => !getDeprecatedOpencodeModelReplacement(model.modelId)),
+    }
+}
 
 export function useOpencodeModelsForCwd(args: {
     api: ApiClient | null
@@ -13,6 +22,7 @@ export function useOpencodeModelsForCwd(args: {
     currentModelId: string | null
     isLoading: boolean
     error: string | null
+    hasCatalog: boolean
     refetch: () => void
 } {
     const { api, machineId, cwd } = args
@@ -30,11 +40,16 @@ export function useOpencodeModelsForCwd(args: {
             if (!machineId || !trimmedCwd) {
                 throw new Error('OpenCode models target unavailable')
             }
-            return await api.getMachineOpencodeModelsForCwd(machineId, trimmedCwd)
+            const response = await api.getMachineOpencodeModelsForCwd(machineId, trimmedCwd)
+            if (!response.success) {
+                throw new Error(response.error ?? 'Failed to load OpenCode models')
+            }
+            return response
         },
         enabled,
-        staleTime: 30 * 60_000,
-        gcTime: 24 * 60 * 60_000,
+        select: filterOpencodeCatalog,
+        staleTime: 30_000,
+        refetchInterval: 5 * 60_000,
         retry: false,
     })
 
@@ -42,13 +57,8 @@ export function useOpencodeModelsForCwd(args: {
         availableModels: query.data?.availableModels ?? [],
         currentModelId: query.data?.currentModelId ?? null,
         isLoading: enabled && query.isLoading,
-        error: !enabled ? null : query.data?.success === false
-            ? (query.data.error ?? 'Failed to load OpenCode models')
-            : query.error instanceof Error
-                ? query.error.message
-                : query.error
-                    ? 'Failed to load OpenCode models'
-                    : null,
+        hasCatalog: query.data?.success === true && query.data.availableModels !== undefined,
+        error: enabled ? query.error?.message ?? null : null,
         refetch: () => {
             void query.refetch()
         }

@@ -1,6 +1,6 @@
 import { seedOpencodeModelsCache } from '@/modules/common/opencodeModels';
 import { once } from 'node:events';
-import { getDefaultOpencodeReasoningEffort, isObject } from '@hapi/protocol';
+import { getDefaultOpencodeReasoningEffort, getDeprecatedOpencodeModelReplacement, isObject } from '@hapi/protocol';
 import type React from 'react';
 import { randomUUID } from 'node:crypto';
 import { Buffer } from 'node:buffer';
@@ -511,7 +511,7 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
             }
             return {
                 success: true,
-                availableModels: metadata.availableModels,
+                availableModels: metadata.availableModels.filter(model => !getDeprecatedOpencodeModelReplacement(model.modelId)),
                 currentModelId: metadata.currentModelId
             };
         });
@@ -1303,7 +1303,7 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
      *   before this branch existed and should keep discarding nothing.
      */
     private reportPromptFailure(error: unknown): void {
-        this.surfaceAgentError(formatOpencodePromptError(error));
+        this.surfaceAgentError(formatOpencodePromptError(error, this.currentBackendModel));
     }
 
     private surfaceAgentError(message: string): void {

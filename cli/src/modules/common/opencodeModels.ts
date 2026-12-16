@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { resolveHapiHomeDir } from '@/configuration';
-import { asString, isObject } from '@hapi/protocol';
+import { asString, getDeprecatedOpencodeModelReplacement, isObject } from '@hapi/protocol';
 import type { OpencodeModelsResponse, OpencodeModelSummary } from '@hapi/protocol/apiTypes';
 import { AcpStdioTransport } from '@/agent/backends/acp/AcpStdioTransport';
 import packageJson from '../../../package.json';
@@ -20,7 +20,8 @@ interface CacheEntry {
     response: ListOpencodeModelsForCwdResponse;
 }
 
-const CACHE_TTL_MS = 30 * 60_000;
+const CACHE_VERSION = 2;
+const CACHE_TTL_MS = 5 * 60_000;
 const PROBE_TIMEOUT_MS = 30_000;
 const cache = new Map<string, CacheEntry>();
 const inflight = new Map<string, Promise<ListOpencodeModelsForCwdResponse>>();
@@ -33,7 +34,7 @@ function cachePath(cwd: string): string {
 function readPersistedCache(cwd: string): CacheEntry | null {
     try {
         const stored: unknown = JSON.parse(readFileSync(cachePath(cwd), 'utf8'));
-        if (!isObject(stored) || stored.version !== 1 || stored.cwd !== cwd
+        if (!isObject(stored) || stored.version !== CACHE_VERSION || stored.cwd !== cwd
             || typeof stored.expiresAt !== 'number' || stored.expiresAt <= Date.now()
             || !isObject(stored.response) || stored.response.success !== true) {
             return null;
@@ -53,13 +54,15 @@ function readPersistedCache(cwd: string): CacheEntry | null {
 export function seedOpencodeModelsCache(cwd: string, response: ListOpencodeModelsForCwdResponse): void {
     const trimmed = cwd.trim();
     if (!trimmed || !response.success || !response.availableModels?.length) return;
-    const entry = { expiresAt: Date.now() + CACHE_TTL_MS, response };
+    const availableModels = response.availableModels.filter(model => !getDeprecatedOpencodeModelReplacement(model.modelId));
+    if (!availableModels.length) return;
+    const entry = { expiresAt: Date.now() + CACHE_TTL_MS, response: { ...response, availableModels } };
     cache.set(trimmed, entry);
     const path = cachePath(trimmed);
     const temporaryPath = `${path}.${randomUUID()}.tmp`;
     try {
         mkdirSync(dirname(path), { recursive: true });
-        writeFileSync(temporaryPath, JSON.stringify({ version: 1, cwd: trimmed, ...entry }), { mode: 0o600 });
+        writeFileSync(temporaryPath, JSON.stringify({ version: CACHE_VERSION, cwd: trimmed, ...entry }), { mode: 0o600 });
         renameSync(temporaryPath, path);
     } catch {
         // Persisting is best effort; the current process can still use its catalog.
@@ -74,7 +77,7 @@ function normalizeAvailableModels(rawModels: unknown): OpencodeModelSummary[] {
     for (const entry of rawModels) {
         if (!isObject(entry)) continue;
         const modelId = asString(entry.modelId) ?? asString(entry.value);
-        if (!modelId) continue;
+        if (!modelId || getDeprecatedOpencodeModelReplacement(modelId)) continue;
         const name = asString(entry.name) ?? undefined;
         out.push(name ? { modelId, name } : { modelId });
     }
@@ -134,7 +137,8 @@ function extractModelsFromResponse(response: unknown): {
 async function runOpencodeProbe(cwd: string): Promise<ListOpencodeModelsForCwdResponse> {
     const transport = await AcpStdioTransport.create({
         command: getAgentLaunchCommand('opencode'),
-        args: ['acp']
+        args: ['acp'],
+        cwd
     });
 
     try {
@@ -177,7 +181,7 @@ async function runOpencodeProbe(cwd: string): Promise<ListOpencodeModelsForCwdRe
  * and capturing the `availableModels` / `currentModelId` snapshot from the
  * response. The subprocess is torn down immediately afterwards.
  *
- * Results are cached per cwd in memory and on disk for 30 minutes; concurrent requests for the same
+ * Results are cached per cwd in memory and on disk for five minutes; concurrent requests for the same
  * cwd are coalesced via a single-flight promise so we never spawn more than
  * one probe at a time per cwd.
  */

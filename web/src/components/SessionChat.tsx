@@ -1240,6 +1240,8 @@ function SessionChatInner(props: SessionChatProps) {
         enabled: isOpencode,
         active: props.session.active,
         model: isOpencode ? props.session.model : undefined,
+        machineId: props.session.metadata?.machineId,
+        cwd: props.session.metadata?.path,
     })
     const opencodeEffortEnabled = isOpencode && props.session.active && !controlledByUser
     const opencodeReasoningEffortState = useOpencodeReasoningEffortOptions({

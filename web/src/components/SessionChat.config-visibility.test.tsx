@@ -55,6 +55,7 @@ const api = {
     getMachineClaudeModels: vi.fn(async () => ok({ availableModels: [] })),
     getModelPreferences: vi.fn(async () => ({ preferences: [] })),
     getSessionOpencodeModels: vi.fn(async () => ok({ availableModels: [], currentModelId: null })),
+    getMachineOpencodeModelsForCwd: vi.fn(),
     getSessionOpencodeReasoningEffortOptions: vi.fn(async () => ok({ options: [], currentValue: null })),
     getSessionGrokModels: vi.fn(async () => ok({ availableModels: [], currentModelId: null })),
     getSessionGrokReasoningEffortOptions: vi.fn(async () => ok({ options: [], currentValue: null })),
@@ -181,6 +182,30 @@ it('combines OpenCode session discovery with the user’s model preferences', as
             { value: 'low', name: 'Low' }, { value: 'max', name: 'Max' }
         ])
     })
+})
+
+it('offers the current project catalog in an OpenCode session with a stale ACP catalog', async () => {
+    const retired = 'opencode-go/muse-ember-1.1-free'
+    const replacement = 'opencode-go/muse-ember-1.1'
+    vi.mocked(api.getSessionOpencodeModels).mockResolvedValueOnce({
+        success: true,
+        currentModelId: retired,
+        availableModels: [{ modelId: retired }],
+    })
+    vi.mocked(api.getMachineOpencodeModelsForCwd).mockResolvedValueOnce({
+        success: true,
+        availableModels: [{ modelId: replacement, name: 'OpenCode Go / Muse Ember 1.1' }],
+    })
+    const session = makeSession('opencode', false)
+    session.metadata = { ...session.metadata!, machineId: 'runner', path: '/project' }
+    session.model = retired
+
+    render(shell(session))
+    await waitFor(() => {
+        expect(state.captured?.model).toBe(retired)
+        expect(state.captured?.availableModelOptions).toEqual([{ value: replacement, label: 'OpenCode Go / Muse Ember 1.1' }])
+    })
+    expect(api.getMachineOpencodeModelsForCwd).toHaveBeenCalledWith('runner', '/project')
 })
 
 const FLAVORS = [
