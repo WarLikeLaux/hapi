@@ -55,6 +55,7 @@ import { isMachineSpawnPreallocatedStub, type SessionStopMode } from '../store/s
 import {
     RpcGateway,
     RpcTargetMissingError,
+    SessionUpgradeDeferredError,
     RunnerStopRpcError,
     type FileSearchOptions,
     type RpcCodexModel,
@@ -2703,6 +2704,8 @@ export class SyncEngine {
                     if (result.type !== 'success') throw new Error(result.message)
                     console.log('[session-upgrade] Reloaded session', { sessionId, machineId })
                 } catch (error) {
+                    // A native background task can outlive a turn. Retry on the next machine heartbeat.
+                    if (error instanceof SessionUpgradeDeferredError) continue
                     console.warn('[session-upgrade] Could not reload session', { sessionId, machineId, error })
                 } finally {
                     this.historyActionsInFlight.delete(sessionId)
@@ -5023,7 +5026,7 @@ export class SyncEngine {
         let killPid: number | undefined
         let killProcessStartMarker: string | undefined
         try {
-            const killResult = (await this.rpcGateway.killSession(sessionId, { requireAcknowledgement: upgrading })) ?? {}
+            const killResult = (await this.rpcGateway.killSession(sessionId, { upgrade: upgrading })) ?? {}
             killPid = killResult.pid
             killProcessStartMarker = killResult.processStartMarker
         } catch (error) {

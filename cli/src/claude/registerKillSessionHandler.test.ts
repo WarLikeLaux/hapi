@@ -26,6 +26,26 @@ describe('registerKillSessionHandler (tiann/hapi#914)', () => {
         }
     }
 
+    it('defers automatic upgrades before shutdown side effects and still honors manual stops', async () => {
+        const registry = makeRegistry()
+        const lifecycle = {
+            canUpgrade: vi.fn(async () => false),
+            setArchiveReason: vi.fn(),
+            beforeKill: vi.fn(async () => true),
+            cleanupAndExit: vi.fn(async () => {})
+        }
+        registerKillSessionHandler(registry as never, lifecycle)
+        const handler = registry.handlers.get(RPC_METHODS.KillSession)!
+        expect(await handler({ upgrade: true })).toMatchObject({ success: false, upgradeDeferred: true })
+        expect(lifecycle.setArchiveReason).not.toHaveBeenCalled()
+        expect(lifecycle.beforeKill).not.toHaveBeenCalled()
+        expect(lifecycle.cleanupAndExit).not.toHaveBeenCalled()
+
+        expect(await handler({ upgrade: false })).toMatchObject({ success: true })
+        expect(lifecycle.canUpgrade).toHaveBeenCalledOnce()
+        expect(lifecycle.cleanupAndExit).toHaveBeenCalledOnce()
+    })
+
     it('stamps archiveReason=User terminated before triggering cleanupAndExit', async () => {
         const registry = makeRegistry()
         const lifecycle = {

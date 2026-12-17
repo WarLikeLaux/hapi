@@ -482,6 +482,7 @@ function createSessionStub(
         client,
         queue,
         runtimeGate: new OpenCodeRuntimeGate(),
+        nativeUpgradeCheck: null as (() => Promise<boolean>) | null,
         takeDequeuedRuntimeRelease: () => undefined,
         sessionId: null as string | null,
         thinking: false,
@@ -658,6 +659,34 @@ describe('opencodeRemoteLauncher inline model switch', () => {
                 'request-2': { status: 'canceled', reason: 'Session terminated' }
             }
         });
+    });
+
+    it('guards idle v2 upgrades with the current native session until remote teardown', async () => {
+        harness.detectedVersion = 'v2';
+        harness.servePid = 999;
+        harness.discoveredPort = 41234;
+        harness.discoveredPassword = 'test';
+        const { session } = createSessionStub([], { keepOpen: true });
+        let busy = true;
+        vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+            if (url.endsWith('/api/session/active')) return Response.json({ data: {} });
+            if (url.includes('/api/shell?') && busy) {
+                return Response.json({ data: [{ id: 'sh_1', metadata: { sessionID: 'acp-session-1' } }] });
+            }
+            return Response.json({ data: [] });
+        }));
+        const run = opencodeRemoteLauncher(session as never);
+        try {
+            await vi.waitFor(() => expect(session.nativeUpgradeCheck).toBeTypeOf('function'));
+            expect(await session.nativeUpgradeCheck!()).toBe(false);
+            busy = false;
+            expect(await session.nativeUpgradeCheck!()).toBe(true);
+        } finally {
+            session.queue.close();
+            vi.unstubAllGlobals();
+            await run;
+        }
+        expect(session.nativeUpgradeCheck).toBeNull();
     });
 
     it('sends usage and response timing for the completed OpenCode prompt', async () => {

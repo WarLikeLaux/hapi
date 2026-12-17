@@ -210,6 +210,7 @@ export async function runOpencode(opts: {
 
     lifecycle.registerProcessHandlers();
     registerKillSessionHandler(session.rpcHandlerManager, { ...lifecycle, machineId: bootstrap.machineId,
+        canUpgrade: async () => await sessionWrapperRef.current?.canUpgrade() ?? false,
         beforeKill: async (lease) => await sessionWrapperRef.current?.localHistoryPublisher?.prepare(lease) ?? true
     }, session);
     registerLocalHandoffHandler({ registerHandler: (method, handler) => {

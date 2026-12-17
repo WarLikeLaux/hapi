@@ -55,6 +55,7 @@ import {
 } from './utils/opencodeEventStream';
 import { OpencodePermissionHandler } from './utils/permissionHandler';
 import { presentQuestionToolCall } from './utils/opencodeQuestion';
+import { isOpencodeIdleForUpgrade } from './utils/opencodeUpgrade';
 import { OpencodeV2Steering } from './utils/OpencodeV2Steering';
 import type { OpencodeSteerCancelHandler } from './utils/opencodeV2Steer';
 import { isAcpIndeterminateError } from '@/agent/backends/acp/AcpStdioTransport';
@@ -702,6 +703,12 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
         // Incoming prompts wait on the startup fence until ACP is ready.
         // Leave the fence in place if history still needs reconciliation.
         if (!this.shouldExit) {
+            const api = this.v2RestInfo;
+            session.nativeUpgradeCheck = async () => {
+                if (!isV2) return true;
+                if (!api) return false;
+                return isOpencodeIdleForUpgrade({ ...api, directory: session.path, sessionId: acpSessionId });
+            };
             try {
                 if (!session.client.getMetadata()?.opencodeRewind
                     && !readOpenCodeRewindIntent(join(configuration.happyHomeDir, 'opencode-rewind'), session.client.sessionId)) {
@@ -1141,6 +1148,7 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
      * comment on RemoteLauncherBase for exactly when this fires.
      */
     protected onLeavingRemote(): void {
+        this.session.nativeUpgradeCheck = null;
         this.closeSteerWindow();
         if (this.useV2AcpUpdates) this.backend?.setAvailableCommandsUpdateListener(null);
         this.options.onCompactAvailabilityChange?.(false);

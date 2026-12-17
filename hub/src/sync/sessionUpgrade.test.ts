@@ -13,6 +13,7 @@ import { SyncEngine } from './syncEngine'
 describe('upgrading session processes', () => {
     it.each([
         [true, 'success'],
+        [false, 'defer once'],
         [false, 'success'],
         [true, 'spawn failed'],
         [false, 'spawn failed'],
@@ -21,6 +22,7 @@ describe('upgrading session processes', () => {
         const store = new Store(':memory:')
         const registry = new RpcRegistry()
         const rpcCalls: Array<{ method: string; params: unknown }> = []
+        let deferUpgrade = outcome === 'defer once'
         const stalePid = 100
         const currentPid = 200
         const machineId = 'machine'
@@ -108,6 +110,10 @@ describe('upgrading session processes', () => {
                         return (params as SessionProcessIdentity[]).map(process => process.pid).filter(pid => pid === stalePid)
                     }
                     if (request.method.endsWith(':' + RPC_METHODS.KillSession)) {
+                        if (deferUpgrade) {
+                            deferUpgrade = false
+                            return { success: false, upgradeDeferred: true }
+                        }
                         if (flushArchive) updateCliMetadata('archived')
                         return { success: true }
                     }
@@ -154,10 +160,20 @@ describe('upgrading session processes', () => {
 
             engine.handleSessionIdle(stale.id, Date.now())
             engine.handleMachineAlive({ machineId, time: Date.now() })
+            if (outcome === 'defer once') {
+                await Bun.sleep(0)
+                expect(deferUpgrade).toBe(false)
+                expect(engine.getSession(stale.id)?.active).toBe(true)
+                expect(rpcCalls.at(-1)).toEqual({
+                    method: `${stale.id}:${RPC_METHODS.KillSession}`, params: { upgrade: true },
+                })
+                rpcCalls.length = 0
+                engine.handleMachineAlive({ machineId, time: Date.now() })
+            }
             await Promise.race([upgradeAttempted, Bun.sleep(1_000).then(() => { throw new Error('Expected a CLI upgrade attempt') })])
             await Bun.sleep(0)
             expect(rpcCalls.filter(call => call.method.endsWith(':' + RPC_METHODS.KillSession))).toEqual([
-                { method: `${stale.id}:${RPC_METHODS.KillSession}`, params: { requireAcknowledgement: true } },
+                { method: `${stale.id}:${RPC_METHODS.KillSession}`, params: { upgrade: true } },
             ])
             expect(engine.getSession(current.id)?.active).toBe(true)
             expect((await readWorkspace()).group).toEqual(group)
@@ -182,7 +198,7 @@ describe('upgrading session processes', () => {
                     freshGeneration: true,
                 },
             })
-            expect(engine.getSession(stale.id)?.active).toBe(outcome === 'success')
+            expect(engine.getSession(stale.id)?.active).toBe(outcome === 'success' || outcome === 'defer once')
             expect(workspaceBeforeSpawn?.group).toEqual(group)
             const sessionBeforeSpawn = workspaceBeforeSpawn?.sessions.find(session => session.id === stale.id)
             expect(sessionBeforeSpawn?.active).toBe(false)

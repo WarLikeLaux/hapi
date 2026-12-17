@@ -95,6 +95,8 @@ export class RunnerStopRpcError extends Error {
     }
 }
 
+export class SessionUpgradeDeferredError extends Error {}
+
 /**
  * tiann/hapi#916: thrown by {@link RpcGateway.rpcCall} when the target CLI is
  * unreachable (handler not registered or socket disconnected). Callers can
@@ -252,7 +254,7 @@ export class RpcGateway {
     }
 
     async killSession(sessionId: string, options: {
-        requireAcknowledgement?: boolean; prepareOnly?: boolean; expectedMachineId?: string; expectedPid?: number; expectedProcessStartMarker?: string; preparationLease?: SessionStopPreparationLease
+        upgrade?: boolean; prepareOnly?: boolean; expectedMachineId?: string; expectedPid?: number; expectedProcessStartMarker?: string; preparationLease?: SessionStopPreparationLease
     } = {}): Promise<{ pid?: number; machineId?: string; processStartMarker?: string; preparationLease?: SessionStopPreparationLease }> {
         let method: string = RPC_METHODS.KillSession
         if (options.prepareOnly) {
@@ -262,7 +264,10 @@ export class RpcGateway {
             method = getSessionStopPreparationMethod(options.expectedMachineId, options.expectedPid)
         }
         const result = await this.sessionRpc(sessionId, method, options)
-        if (options.requireAcknowledgement && (!isObject(result) || result.success !== true)) {
+        if (options.upgrade && isObject(result) && result.success === false && result.upgradeDeferred === true) {
+            throw new SessionUpgradeDeferredError()
+        }
+        if (options.upgrade && (!isObject(result) || result.success !== true)) {
             throw new Error('The session did not acknowledge stopping for the CLI update')
         }
         if (result && typeof result === 'object' && ('error' in result || ('success' in result && result.success === false))) {
