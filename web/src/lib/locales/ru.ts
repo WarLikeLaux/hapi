@@ -630,6 +630,7 @@ export default {
   'newSession.manage': 'Управление',
   'newSession.models.title': 'Модели',
   'newSession.model': 'Модель',
+  'newSession.effortUnavailable': 'Не удалось загрузить уровни',
   'newSession.effort': 'Уровень рассуждений',
   'newSession.model.optional': 'необязательно',
   'newSession.model.default': 'По умолчанию',

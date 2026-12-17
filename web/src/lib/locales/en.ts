@@ -957,6 +957,7 @@ export default {
   'newSession.models.noResults': 'No models found',
   'newSession.models.loadFailed': 'Could not load model preferences',
   'newSession.models.saveFailed': 'Could not save model preference',
+  'newSession.effortUnavailable': 'Could not load effort levels',
   'newSession.effort': 'Effort',
   'newSession.model.loading': 'Loading models…',
   'newSession.model.loadOptions': 'Other',

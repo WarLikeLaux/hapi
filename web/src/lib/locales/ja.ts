@@ -573,6 +573,7 @@ export default {
   'newSession.manage': '管理',
   'newSession.models.title': 'モデル',
   'newSession.model': 'モデル',
+  'newSession.effortUnavailable': '推論強度を読み込めませんでした',
   'newSession.effort': '推論強度',
   'newSession.model.optional': '任意',
   'newSession.model.default': 'デフォルト',

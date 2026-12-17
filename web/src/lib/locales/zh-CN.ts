@@ -909,6 +909,7 @@ export default {
   'newSession.models.noResults': '未找到模型',
   'newSession.models.loadFailed': '无法加载模型偏好设置',
   'newSession.models.saveFailed': '无法保存模型偏好设置',
+  'newSession.effortUnavailable': '无法加载推理强度',
   'newSession.effort': '推理强度',
   'newSession.model.loading': '正在加载模型…',
   'newSession.model.loadOptions': '其他',
