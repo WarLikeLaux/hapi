@@ -47,6 +47,7 @@ import {
     useSessionFilesPanelAvailable,
 } from '@/components/SessionFilesPanel'
 import { useMessages } from '@/hooks/queries/useMessages'
+import { useProjectPreferences } from '@/hooks/useProjectPreferences'
 import { useMachines } from '@/hooks/queries/useMachines'
 import { useMachineLabels } from '@/hooks/useMachineLabels'
 import { useMentionInactiveCollapsed } from '@/hooks/useMentionInactiveCollapsed'
@@ -985,6 +986,7 @@ function SessionPage() {
     // Mentionable sessions must have conversation content (#1506).
     const { sessions: allSessions, historyDeferred, loadHistory } = useSessions(api)
     const { mentionInactiveCollapsed, setMentionInactiveCollapsed } = useMentionInactiveCollapsed()
+    const { aliasFor } = useProjectPreferences(api)
     const { machines: mentionMachines } = useMachines(api, true)
     const mentionMachineLabelsById = useMachineLabels(mentionMachines)
     // Same fallbacks as share picker / SessionList search.
@@ -1013,6 +1015,7 @@ function SessionPage() {
                 query: search,
                 excludeId: sessionId,
                 resolveMachineLabel: resolveMentionMachineLabel,
+                aliasFor,
                 inactiveCollapsed: mentionInactiveCollapsed,
                 inactiveLabel: t('richComposer.inactiveSessions'),
                 toggleInactive: () => {
@@ -1066,6 +1069,7 @@ function SessionPage() {
         setMentionInactiveCollapsed,
         t,
         resolveMentionMachineLabel,
+        aliasFor,
         getSkillSuggestions,
         getSlashSuggestions,
     ])

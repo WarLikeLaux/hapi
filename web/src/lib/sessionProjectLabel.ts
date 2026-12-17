@@ -1,4 +1,30 @@
-import { getPathDisplayName } from '@/utils/path'
+import type { ProjectPreference } from '@/api/client'
+import { basename, getPathDisplayName } from '@/utils/path'
+
+export function defaultProjectPreference(machineId: string, path: string): ProjectPreference {
+    return { machineId, path, alias: null, section: 'auto', priority: false, isDefault: false }
+}
+
+export function projectName(project: { path: string; alias?: string | null }, fallback?: string): string {
+    return project.alias?.trim() || (fallback ?? basename(project.path))
+}
+
+export type ProjectAliasLookup = (
+    machineId: string | null | undefined, path: string
+) => string | undefined
+
+export function createProjectLookup(projects: readonly ProjectPreference[]) {
+    const byMachine = new Map<string, Map<string, ProjectPreference>>()
+    for (const project of projects) {
+        const paths = byMachine.get(project.machineId) ?? new Map<string, ProjectPreference>()
+        paths.set(project.path, project)
+        byMachine.set(project.machineId, paths)
+    }
+    const projectFor = (machineId: string | null | undefined, path: string) =>
+        machineId ? byMachine.get(machineId)?.get(path) : undefined
+    const aliasFor: ProjectAliasLookup = (machineId, path) => projectFor(machineId, path)?.alias?.trim() || undefined
+    return { projectFor, aliasFor }
+}
 
 export type SessionProjectMetadata = {
     path?: string | null
@@ -15,9 +41,9 @@ export function getSessionProjectPath(metadata: SessionProjectMetadata | null | 
     return metadata?.path?.trim() || null
 }
 
-/** Match the compact project labels used by the session sidebar. */
-export function getSessionProjectLabel(directory: string): string {
-    return getPathDisplayName(directory)
+/** Keep the parent directory in shared turns when the project has no alias. */
+export function getSessionProjectLabel(directory: string, alias?: string): string {
+    return projectName({ path: directory, alias }, getPathDisplayName(directory))
 }
 
 export type ProjectGroupTitleInput = {

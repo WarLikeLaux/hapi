@@ -1,3 +1,5 @@
+import { useMemo } from 'react'
+import { createProjectLookup } from '@/lib/sessionProjectLabel'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient, ProjectIdentity, ProjectPreference } from '@/api/client'
 import { clearMessageWindow } from '@/lib/message-window-store'
@@ -15,6 +17,9 @@ export function useProjectPreferences(api: ApiClient | null) {
         enabled: Boolean(api),
         staleTime: 30_000,
     })
+    const projects = query.data?.projects ?? emptyProjects
+    const { projectFor, aliasFor } = useMemo(() => createProjectLookup(projects), [projects])
+
     async function save(projects: ProjectPreference[]) {
         if (!api) throw new Error('API unavailable')
         const result = await api.saveProjectPreferences(projects)
@@ -39,5 +44,5 @@ export function useProjectPreferences(api: ApiClient | null) {
         void client.invalidateQueries({ queryKey: queryKeys.sessions })
     }
 
-    return { removeProject, projects: query.data?.projects ?? emptyProjects, loading: Boolean(api) && query.isLoading, error: query.error, retry: query.refetch, save }
+    return { removeProject, projects, projectFor, aliasFor, loading: Boolean(api) && query.isLoading, error: query.error, retry: query.refetch, save }
 }

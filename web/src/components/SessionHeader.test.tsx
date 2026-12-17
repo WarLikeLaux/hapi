@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '@/types/api'
 import type { ApiClient } from '@/api/client'
+import { queryKeys } from '@/lib/query-keys'
 import { I18nProvider } from '@/lib/i18n-context'
 import { AppContextTestProvider } from '@/test/app-context'
 import { ToastProvider, useToast } from '@/lib/toast-context'
@@ -61,7 +62,7 @@ function renderHeader(session: Session, extra?: { serviceTier?: string | null; t
     )
 }
 
-function renderHeaderWithApi(session: Session, api: ApiClient, client = new QueryClient()) {
+function renderHeaderWithApi(session: Session, api: ApiClient | null, client = new QueryClient()) {
     return render(
         <QueryClientProvider client={client}>
             <ToastProvider>
@@ -100,6 +101,63 @@ describe('resolveSessionHeaderMachineLabel', () => {
 })
 
 describe('SessionHeader', () => {
+    it('updates both project badges live and restores the folder name when the alias is removed', async () => {
+        const path = '/home/warlikelaux/code/teletypeapp-api'
+        const client = new QueryClient()
+        const update = (alias: string | null) => client.setQueryData(queryKeys.projectPreferences, {
+            projects: [
+                { machineId: 'other', path, alias: 'Other machine' },
+                { machineId: 'r3', path: '/another/teletypeapp-api', alias: 'Other folder' },
+                { machineId: 'r3', path, alias },
+            ]
+        })
+        update(null)
+        renderHeaderWithApi(baseSession({
+            model: 'gpt-6.3-astra',
+            metadata: { path, machineId: 'r3', host: 'R3', flavor: 'codex' },
+        }), null, client)
+        const badge = screen.getByTestId('session-header-project')
+        const color = badge.style.getPropertyValue('--session-project-bg')
+        expect(badge.textContent).toBe('teletypeapp-api')
+        expect(badge).toHaveAttribute('title', path)
+        expect(screen.queryByTestId('session-header-mobile-project')).toBeNull()
+
+        for (const alias of ['Rem', 'Renamed']) {
+            act(() => { update(alias) })
+            await waitFor(() => expect(badge.textContent).toBe(alias))
+            const mobile = screen.getByTestId('session-header-mobile-project')
+            expect(mobile.textContent).toBe(alias)
+            expect(screen.getByTestId('session-header-mobile-model')).toBeInTheDocument()
+            for (const label of [badge, mobile]) {
+                expect(label).toHaveAttribute('title', path)
+                expect(label.style.getPropertyValue('--session-project-bg')).toBe(color)
+            }
+        }
+
+        act(() => { update(null) })
+        await waitFor(() => expect(badge.textContent).toBe('teletypeapp-api'))
+        expect(screen.queryByTestId('session-header-mobile-project')).toBeNull()
+        expect(badge).toHaveAttribute('title', path)
+    })
+
+    it('resolves a worktree by the base project and keeps the slot path in session details', () => {
+        const basePath = '/work/api'
+        const path = '/work/api-wt1'
+        const client = new QueryClient()
+        client.setQueryData(queryKeys.projectPreferences, { projects: [
+            { machineId: 'r3', path: basePath, alias: 'Rem' },
+            { machineId: 'r3', path, alias: 'Slot' },
+        ] })
+        renderHeaderWithApi(baseSession({ metadata: {
+            path, machineId: 'r3', host: 'R3',
+            worktree: { basePath, worktreePath: path, branch: 'fix', name: 'wt1' },
+        } }), null, client)
+        expect(screen.getByTestId('session-header-project')).toHaveTextContent('Rem')
+        expect(screen.getByTestId('session-header-project')).toHaveAttribute('title', basePath)
+        fireEvent.click(screen.getByTestId('session-header-mobile-details'))
+        expect(screen.getByRole('dialog')).toHaveTextContent(path)
+    })
+
     it('opens the exact worktree folder in Code with readable slashes from the header and menu', () => {
         renderHeader(baseSession({ metadata: { path: '/repo worktrees/feature #1', host: 'machine' } }))
         const href = 'https://code.local/?folder=/repo%20worktrees/feature%20%231'

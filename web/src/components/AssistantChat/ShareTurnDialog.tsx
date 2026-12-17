@@ -1044,7 +1044,7 @@ export function ShareTurnDialog(props: ShareTurnDialogProps) {
                                                 {item.showText !== false ? item.text : null}
                                             </span>
                                         ) : (
-                                            <span key={item.key} className={item.key === 'fastMode' ? 'text-[#34C759]' : undefined}>
+                                            <span key={item.key} title={item.title} className={item.key === 'fastMode' ? 'text-[#34C759]' : undefined}>
                                                 {item.text}
                                             </span>
                                         ))}

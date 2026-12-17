@@ -38,6 +38,24 @@ function makeSession(overrides: Partial<SessionSummary> & { id: string }): Sessi
 }
 
 describe('search field match helpers', () => {
+    it('matches both the alias and the original project for the right machine and worktree', () => {
+        const basePath = '/code/teletypeapp-api'
+        const path = '/slots/wt1'
+        const aliasFor = (id: string | null | undefined, directory: string) =>
+            id === 'r3' && directory === basePath ? 'Rem' : undefined
+        const sessions = ['r3', 'other'].map(machineId => makeSession({
+            id: machineId, metadata: { machineId, path, worktree: {
+                basePath, worktreePath: path, name: 'wt1', branch: 'fix',
+            } },
+        }))
+        for (const query of ['rem', 'R*m', 'Rem teletypeapp-api']) {
+            expect(buildSessionSearchScoreIndex(sessions, query, () => '', aliasFor).matchedIds).toEqual(new Set(['r3']))
+            expect(sessionMatchesQuery(sessions[0], query, '', aliasFor)).toBe(true)
+            expect(sessionMatchesQuery(sessions[1], query, '', aliasFor)).toBe(false)
+        }
+        expect(buildSessionSearchScoreIndex(sessions, 'teletypeapp-api', () => '', aliasFor).matchedIds.size).toBe(2)
+    })
+
     it('includes mid-token substrings so as-you-type still works', () => {
         expect(searchFieldIncludesQuery('homelab', 'home')).toBe(true)
         expect(searchFieldIncludesQuery('session-search-rank', 'sess')).toBe(true)

@@ -1,7 +1,7 @@
 import { useMinuteTick } from '@/hooks/useMinuteTick'
 import { useGroupPin } from '@/hooks/useGroupPin'
 import { isSessionBusy, toSessionSummary } from '@hapi/protocol'
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useIsMutating, useQueryClient } from '@tanstack/react-query'
 import type { Session } from '@/types/api'
 import type { ApiClient } from '@/api/client'
@@ -27,11 +27,11 @@ import { useSessionModelLabel } from '@/hooks/useSessionModelLabel'
 import { useTranslation } from '@/lib/use-translation'
 import { AgentFlavorIcon } from '@/components/AgentFlavorIcon'
 import { MachineDeviceIcon } from '@/components/MachineDeviceIcon'
-import { getProjectLabelHue } from '@/components/SessionRowSummary'
-import { basename } from '@/utils/path'
+import { SessionProjectBadge } from '@/components/SessionRowSummary'
+import { useProjectPreferences } from '@/hooks/useProjectPreferences'
 import { getSessionSpeedLabel } from '@/lib/sessionFastMode'
 import { getSessionTitle } from '@/lib/sessionTitle'
-import { getSessionProjectLabel, getSessionProjectPath } from '@/lib/sessionProjectLabel'
+import { projectName, getSessionProjectPath } from '@/lib/sessionProjectLabel'
 import { useToast } from '@/lib/toast-context'
 import { queryKeys } from '@/lib/query-keys'
 import { markCodexSessionsImported } from '@/lib/codexImportedSessions'
@@ -211,6 +211,12 @@ export function SessionHeader(props: {
     const { session, api, onSessionDeleted, onSessionReopened } = props
     const groupPin = useGroupPin(api, session.id)
     const title = useMemo(() => getSessionTitle(session), [session])
+    const { preferences: headerMetadata } = useSessionHeaderMetadata()
+    const { projectFor } = useProjectPreferences(api)
+    const projectDirectory = getSessionProjectPath(session.metadata) || session.metadata?.path?.trim() || null
+    const project = projectDirectory ? projectFor(session.metadata?.machineId, projectDirectory) : undefined
+    const projectAlias = project?.alias?.trim()
+    const projectLabel = projectDirectory ? projectName({ path: projectDirectory, alias: projectAlias }) : null
     // On mobile, give a long title the top row and share the second row
     // between the summary and actions. Measure natural text/button widths
     // so switching rows cannot feed back into the fit calculation.
@@ -255,10 +261,8 @@ export function SessionHeader(props: {
         observer.observe(titleEl)
         observer.observe(buttonsEl)
         return () => observer.disconnect()
-    }, [title])
-    const projectPath = getSessionProjectPath(session.metadata)
+    }, [title, projectAlias, headerMetadata.project])
     const worktreeBranch = session.metadata?.worktree?.branch?.trim() || null
-    const { preferences: headerMetadata } = useSessionHeaderMetadata()
     const gitBranchScope = `${session.metadata?.machineId ?? session.id}:${session.metadata?.path ?? session.id}`
     const liveGitBranch = useSessionGitBranch(api, session.id, session.active, Boolean(api), gitBranchScope)
     const createMergeRequestUrl = useSessionGitLabCreateMergeRequestUrl(
@@ -313,11 +317,6 @@ export function SessionHeader(props: {
         [session, machineLabelsById]
     )
     const showMachine = headerMetadata.machine && machineLabel !== null
-    const projectDirectory = session.metadata?.worktree?.basePath?.trim()
-        || session.metadata?.path?.trim()
-        || null
-    const projectLabel = projectDirectory ? basename(projectDirectory) : null
-    const projectHue = projectDirectory ? getProjectLabelHue(projectDirectory) : null
     const codexModelOption = props.codexModelOption
     const modelChip = !modelLabel ? null
         : agentFlavor === 'opencode' ? modelLabel.value
@@ -562,6 +561,11 @@ export function SessionHeader(props: {
         setMenuOpen((open) => !open)
     }
 
+    const mobileProject = headerMetadata.project && projectAlias && projectDirectory ? (
+        <SessionProjectBadge label={projectAlias} path={projectDirectory} colorHue={project?.colorHue}
+            testId="session-header-mobile-project" className="max-w-[35%] shrink-0 text-xs" />
+    ) : null
+
     // The summary stays in the text column, either inside the title group
     // or in its own grid cell beside the actions on the second row.
     const renderMobileSummary = (layout: 'under-title' | 'inline') => (mobileSummary ? (
@@ -615,30 +619,21 @@ export function SessionHeader(props: {
                         type="button"
                         ref={mobileTitleRef}
                         data-testid="session-header-mobile-details"
-                        className="block w-full min-w-0 truncate rounded text-left font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--app-link)] sm:hidden"
+                        className="flex w-full min-w-0 items-center gap-2 rounded text-left font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--app-link)] sm:hidden"
                         aria-haspopup="dialog"
                         onClick={() => setDetailsOpen(true)}
                     >
-                        {title}
+                        <span className="truncate">{title}</span>
+                        {mobileProject}
                     </button>
                     {isParking ? <span role="status" className="block text-xs text-[var(--app-hint)] sm:hidden">{t('dialog.park.confirming')}</span> : null}
                     <div className="hidden min-w-0 flex-1 sm:block">
                         <div className="truncate font-semibold">{title}</div>
                         <div className="hidden flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[var(--app-hint)] sm:flex">
                             {isParking ? <span role="status">{t('dialog.park.confirming')}</span> : null}
-                            {projectLabel && projectHue !== null ? (
-                                <span
-                                    data-testid="session-header-project"
-                                    className="inline-flex max-w-[12rem] items-center truncate rounded-[5px] border border-[var(--session-project-border)] bg-[var(--session-project-bg)] px-1.5 py-px font-medium leading-tight text-[var(--session-project-fg)]"
-                                    style={{
-                                        '--session-project-fg': `light-dark(hsl(${projectHue} 78% 27%), hsl(${projectHue} 95% 88%))`,
-                                        '--session-project-bg': `light-dark(hsl(${projectHue} 92% 89%), hsl(${projectHue} 68% 30%))`,
-                                        '--session-project-border': `light-dark(hsl(${projectHue} 70% 72%), hsl(${projectHue} 68% 45%))`,
-                                    } as CSSProperties}
-                                    title={projectDirectory ?? projectLabel}
-                                >
-                                    {projectLabel}
-                                </span>
+                            {projectLabel && projectDirectory ? (
+                                <SessionProjectBadge label={projectLabel} path={projectDirectory} colorHue={project?.colorHue}
+                                    testId="session-header-project" className="max-w-[12rem]" />
                             ) : null}
                             {showMachine ? (
                                 <span data-testid="session-header-machine" className="inline-flex min-w-0 max-w-[12rem] items-center gap-1" title={machineLabel}>

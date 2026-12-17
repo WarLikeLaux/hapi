@@ -1147,7 +1147,14 @@ export const ProjectIdentitySchema = z.object({
     path: z.string().trim().min(1).max(4096).refine(path => path.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(path) || path.startsWith('\\\\')),
 })
 
+// Only canvas thumbnails, never external URLs or SVG. The prefix includes PNG's
+// signature and IHDR with the exact dimensions (80 × 80).
+export const ProjectAvatarSchema = z.string().max(36_000)
+    .regex(/^data:image\/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFAAAABQ[A-Za-z0-9+/]+={0,2}$/)
+
 export const ProjectPreferenceSchema = ProjectIdentitySchema.extend({
+    avatarDataUrl: ProjectAvatarSchema.nullable().optional(),
+    colorHue: z.number().int().min(0).max(359).nullable().optional(),
     alias: z.string().trim().max(80).nullable(),
     section: z.enum(['auto', 'work', 'recent']),
     priority: z.boolean(),

@@ -33,6 +33,7 @@ import { useSessionHeaderMetadata } from '@/hooks/useSessionHeaderMetadata'
 import { useMachines } from '@/hooks/queries/useMachines'
 import { useMachineLabels } from '@/hooks/useMachineLabels'
 import { resolveSessionHeaderMachineLabel } from '@/components/SessionHeader'
+import { useProjectPreferences } from '@/hooks/useProjectPreferences'
 import { getSessionProjectLabel, getSessionProjectPath } from '@/lib/sessionProjectLabel'
 import { formatRelativeTime } from '@/lib/relativeTime'
 import { formatSessionHeaderTimestamp } from '@/lib/sessionHeaderTimestamp'
@@ -629,12 +630,13 @@ export function HappyThread(props: {
     const shareTitle = shareTurn ? getSessionTitle(props.session) : ''
     const shareRelativeTimeTick = useMinuteTick(headerMetadata.lastActive && shareDialogOpen)
     const shareModelLabel = useSessionModelLabel({ session: props.session, api: props.api, codexModelOption: props.codexModelOption })
+    const { aliasFor } = useProjectPreferences(props.api)
     const shareMetadataItems = useMemo(() => {
         const agentFlavor = props.session.metadata?.flavor ?? null
         const agentLabel = agentFlavor?.trim() || null
         const machineLabel = resolveSessionHeaderMachineLabel(props.session, machineLabelsById)
         const projectPath = getSessionProjectPath(props.session.metadata)
-        const projectLabel = projectPath ? getSessionProjectLabel(projectPath) : null
+        const projectLabel = projectPath ? getSessionProjectLabel(projectPath, aliasFor(props.session.metadata?.machineId, projectPath)) : null
         const modelLabel = shareModelLabel
         const reasoningLabel = getShareTurnReasoningLabel(
             agentFlavor,
@@ -651,7 +653,8 @@ export function HappyThread(props: {
 
         return selectShareTurnMetadata(headerMetadata, {
             agent: agentLabel ? { text: agentLabel, flavor: agentFlavor } : undefined,
-            project: projectLabel ? {
+            project: projectPath && projectLabel ? {
+                title: projectPath,
                 text: `${headerMetadata.showLabels ? `${t('session.item.project')}: ` : ''}${projectLabel}`,
             } : undefined,
             machine: machineLabel ? {
@@ -673,7 +676,7 @@ export function HappyThread(props: {
                 text: `${headerMetadata.showLabels ? `${t('session.item.worktree')}: ` : ''}${worktreeBranch}`,
             } : undefined,
         })
-    }, [headerMetadata, locale, machineLabelsById, props.serviceTier, props.session, shareDialogOpen, shareRelativeTimeTick, shareModelLabel, t])
+    }, [aliasFor, headerMetadata, locale, machineLabelsById, props.serviceTier, props.session, shareDialogOpen, shareRelativeTimeTick, shareModelLabel, t])
     const { toolCardDisplayMode } = useToolCardDisplayMode()
     const { terminalToolDisplayMode } = getToolCardDisplayPresentation(toolCardDisplayMode)
     const hubSettingsQuery = useQuery({

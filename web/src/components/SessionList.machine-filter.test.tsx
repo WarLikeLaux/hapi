@@ -191,6 +191,7 @@ describe('SessionList machine filter', () => {
         const mint = within(screen.getByRole('button', { name: /^Mint chat/ }))
         const teemo = within(screen.getByRole('button', { name: /^Teemo chat/ }))
         expect(mint.getByTestId('session-project-label').textContent).toBe('Work projects')
+        expect(mint.getByTestId('session-project-label')).toHaveAttribute('title', `Work projects — ${path}`)
         expect(teemo.getByTestId('session-project-label').textContent).toBe('code')
     })
 

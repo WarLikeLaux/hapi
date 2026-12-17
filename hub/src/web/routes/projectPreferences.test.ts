@@ -35,6 +35,39 @@ describe('project preferences', () => {
         } finally { rmSync(dir, { recursive: true, force: true }) }
     })
 
+    it('persists badge and thumbnail changes, rejects foreign images and publishes each save', async () => {
+        const store = new Store(':memory:')
+        const engine = new SyncEngine(store, {} as never, new RpcRegistry(), { broadcast() {} } as never)
+        try {
+            const app = new Hono<WebAppEnv>()
+            app.use('/api/*', createAuthMiddleware(secret))
+            app.route('/api', createProjectPreferenceRoutes(store, () => engine))
+            const events: string[] = []
+            engine.subscribe(event => {
+                if (event.type === 'project-preferences-updated') events.push(event.namespace)
+            })
+            const auth = await headers('default')
+            const url = '/api/project-preferences'
+            const project = { machineId: 'r3', path: '/code/api', alias: 'Rem', section: 'auto', priority: false, isDefault: false } as const
+            const save = (patch: object) => app.request(url, {
+                method: 'PUT', headers: auth, body: JSON.stringify([{ ...project, ...patch }]),
+            })
+            // Transparent 80 x 80 canvas.
+            const avatarDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFAAAABQCAYAAACOEfKtAAABK0lEQVR4AezcMQ7CQBAEQYv/P5p4w1U78OmKbINGUB5Sfo9XEgCY+J4HIMAoEHMLBBgFYm6BAKNAzC0QYBSIuQUCjAIxv3GBkWzmAKfH+gK4JpsBwOmxvgCuyWYAcHqsL4BrshkAnB7rC+CabAYAp8f6ArgmmwHA6bG+AK7JZnAI4PzQX7oAxqcBEGAUiLkFAowCMbdAgFEg5hYIMArE3AIBRoGYW+BnAeMHOyW3wPikAAKMAjG3QIBRIOYWCDAKxNwCAUaBmFsgwCgQcwt8EzC+15W5BcbHDhBgFIi5BQKMAjG3QIBRIOYWCDAKxNwCAUaBmF+/wOjn39sAVoHY+wkDjAIxt0CAUSDmFggwCsTcAgFGgZhbIMAoEPMTFxi/8rs5wOgJEGAUiPkfAAD//+alV6wAAAAGSURBVAMAI4AAoUQB40AAAAAASUVORK5CYII='
+            const appearance = { avatarDataUrl, colorHue: 0 }
+            expect((await save(appearance)).status).toBe(200)
+            for (const patch of [{ colorHue: 360 }, { colorHue: -1 }, { avatarDataUrl: 'https://example.org/a.png' },
+                { avatarDataUrl: 'data:image/svg+xml;base64,abc' }, { avatarDataUrl: avatarDataUrl + 'a'.repeat(36000) }]) {
+                expect((await save(patch)).status).toBe(400)
+            }
+            expect(await (await app.request(url, { headers: auth })).json()).toEqual({ projects: [{ ...project, ...appearance }] })
+            expect(await (await app.request(url + '/inventory', { headers: auth })).text()).not.toContain('base64')
+            expect((await save({ avatarDataUrl: null, colorHue: null })).status).toBe(200)
+            expect(store.projectPreferences.list('default')).toEqual([{ ...project, avatarDataUrl: null, colorHue: null }])
+            expect(events).toEqual(['default', 'default'])
+        } finally { engine.stop(); store.close() }
+    })
+
     it('persists ordered projects independently of sessions and isolates namespaces', async () => {
         const store = new Store(':memory:')
         try {

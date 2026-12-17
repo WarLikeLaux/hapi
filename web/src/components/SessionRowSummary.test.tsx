@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SessionSummary } from '@/types/api'
 import { I18nProvider } from '@/lib/i18n-context'
 import { getProjectLabelHue, getSessionActivityTime, SessionRowSummary } from './SessionRowSummary'
+import { defaultProjectPreference } from '@/lib/sessionProjectLabel'
 import { markCodexSessionsImported } from '@/lib/codexImportedSessions'
 import { configureSessionReadState, markSessionSeen, markSessionUnread } from '@/lib/sessionLastSeen'
 
@@ -110,6 +111,22 @@ describe('SessionRowSummary background status', () => {
         expect(projectLabel).toHaveClass('bg-[var(--session-project-bg)]')
         expect(projectLabel).toHaveClass('rounded-[5px]')
         expect(projectLabel.parentElement).toHaveClass('text-[var(--app-hint)]')
+    })
+
+    it('overlays the agent only for a custom avatar and respects a zero hue', () => {
+        const path = '/demo/status'
+        const avatarDataUrl = 'data:image/png;base64,test'
+        const row = (avatar: string | null) => <I18nProvider>
+            <SessionRowSummary session={makeSummary()} projectPath={path} projectLabel="Rem"
+                project={{ ...defaultProjectPreference('r3', path), avatarDataUrl: avatar, colorHue: 0 }} />
+        </I18nProvider>
+        const { container, rerender } = render(row(avatarDataUrl))
+        const image = container.querySelector('img')
+        expect(image).toHaveAttribute('src', avatarDataUrl)
+        expect(image?.nextElementSibling).toHaveClass('absolute', '-bottom-0.5', '-right-0.5')
+        expect(screen.getByTestId('session-project-label').style.getPropertyValue('--session-project-bg')).toContain('hsl(0 ')
+        rerender(row(null))
+        expect(container.querySelector('img')).toBeNull()
     })
 
     it('assigns stable distinct colors from full project paths', () => {

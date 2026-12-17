@@ -32,10 +32,10 @@ export function ProjectDirectory(props: {
         .filter(path => !hiddenPaths.has(path)).slice(0, 1000), [workPaths, recentPaths, suggestedPaths, hiddenPaths])
     const { pathExistence } = useMachinePathsExists(props.api, props.machine?.id ?? null, allPaths)
     const verifiedPaths = useMemo(() => allPaths.filter(path => pathExistence[path]), [allPaths, pathExistence])
-    const suggest = useDirectoryAutocomplete(props.api, props.machine, verifiedPaths, hiddenPaths)
+    const suggest = useDirectoryAutocomplete(props.api, props.machine, verifiedPaths, hiddenPaths, preferences.aliasFor)
     const [suggestions, selectedIndex, up, down, clear] = useActiveSuggestions(focused && !suppressed && !props.disabled ? props.value : null, suggest)
     function select(path: string) { setSuppressed(true); clear(); props.onChange(path) }
-    return <DirectorySection aliases={Object.fromEntries(preferences.projects.filter(p => p.machineId === props.machine?.id && p.alias).map(p => [p.path, p.alias!]))} label={props.label} directory={props.value} suggestions={suggestions} selectedIndex={selectedIndex}
+    return <DirectorySection projectForPath={path => preferences.projectFor(props.machine?.id, path)} label={props.label} directory={props.value} suggestions={suggestions} selectedIndex={selectedIndex}
         isDisabled={props.disabled} workPaths={props.compact ? [] : workPaths.filter(path => pathExistence[path] === true)}
         recentPaths={props.compact ? [] : recentPaths.filter(path => pathExistence[path] === true)}
         showShortcutHint={Boolean(props.machine?.metadata?.workspaceRoots?.length) && !props.compact && !preferences.loading}

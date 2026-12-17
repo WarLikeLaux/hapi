@@ -67,6 +67,17 @@ describe('directory filesystem suggestions', () => {
         ])
     })
 
+    it('finds a verified project by alias or folder while keeping its real selection value', async () => {
+        const path = '/code/teletypeapp-api'
+        const machine = { id: 'm1' } as Machine
+        const { result } = renderHook(() => useDirectoryAutocomplete(
+            { listMachineDirectory: vi.fn() }, machine, [path], new Set(), () => 'Rem'
+        ))
+        for (const query of ['rem', 'teletypeapp']) {
+            expect(await result.current(query)).toEqual([{ key: path, text: path, title: path, label: 'Rem' }])
+        }
+    })
+
     it('finds an unvisited folder by name and keeps its absolute path', async () => {
         const listMachineDirectory = vi.fn<ApiClient['listMachineDirectory']>().mockResolvedValue({
             success: true,

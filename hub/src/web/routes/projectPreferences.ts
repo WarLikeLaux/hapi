@@ -28,7 +28,8 @@ function defaultPreference({ machineId, path }: ProjectIdentity): ProjectPrefere
     return { machineId, path, alias: null, section: 'auto', priority: false, isDefault: false }
 }
 
-function projectView(preference: ProjectPreference) {
+// Inventory and shortcut responses are also used as agent tool results.
+function projectView({ avatarDataUrl: _avatar, ...preference }: ProjectPreference) {
     return {
         ...preference,
         name: preference.alias || preference.path.split(/[/\\]/).filter(Boolean).at(-1) || preference.path,

@@ -6,6 +6,7 @@ export type ShareTurnMetadataKey = Exclude<keyof SessionHeaderMetadataPreference
 export type ShareTurnMetadataItem = {
     key: ShareTurnMetadataKey
     text: string
+    title?: string
     flavor?: string | null
     showIcon?: boolean
     showText?: boolean

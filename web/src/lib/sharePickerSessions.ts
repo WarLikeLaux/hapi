@@ -1,3 +1,4 @@
+import type { ProjectAliasLookup } from './sessionProjectLabel'
 import type { SessionSummary } from '@/types/api'
 import { DEFAULT_SESSION_PREVIEW_LIMIT } from '@/hooks/useSessionPreviewLimit'
 import {
@@ -21,6 +22,7 @@ export function filterSharePickerSessions(
     query: string,
     resolveMachineLabel: SharePickerMachineLabelResolver,
     previewLimit: number = DEFAULT_SESSION_PREVIEW_LIMIT,
+    aliasFor?: ProjectAliasLookup,
 ): SessionSummary[] {
     const normalizedQuery = normalizeSearch(query)
     const sorted = sortByUpdatedAtDesc(sessions)
@@ -29,7 +31,7 @@ export function filterSharePickerSessions(
         return sorted.filter((session) => sessionMatchesQuery(
             session,
             normalizedQuery,
-            resolveMachineLabel(session.metadata?.machineId ?? null),
+            resolveMachineLabel(session.metadata?.machineId ?? null), aliasFor,
         ))
     }
 

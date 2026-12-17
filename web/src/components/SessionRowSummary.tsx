@@ -1,3 +1,4 @@
+import type { ProjectPreference } from '@/api/client'
 import { SessionRowLayout, SessionWorkingIcon } from '@/components/SessionRowLayout'
 import { useMemo, useSyncExternalStore, type CSSProperties } from 'react'
 import type { SessionSummary } from '@/types/api'
@@ -57,7 +58,7 @@ const ATTENTION_DOT_CLASS = {
     unread: 'bg-[var(--app-link)]',
 } as const
 
-const PROJECT_LABEL_HUES = [0, 30, 50, 90, 135, 170, 190, 210, 230, 260, 290, 325] as const
+export const PROJECT_LABEL_HUES = [0, 30, 50, 90, 135, 170, 190, 210, 230, 260, 290, 325] as const
 
 export function getProjectLabelHue(projectIdentity: string): number {
     let hash = 2_166_136_261
@@ -71,6 +72,31 @@ export function getProjectLabelHue(projectIdentity: string): number {
     hash ^= hash >>> 17
     hash += hash << 5
     return PROJECT_LABEL_HUES[(hash >>> 0) % PROJECT_LABEL_HUES.length]
+}
+
+export function SessionProjectBadge({ label, path, testId, className, colorHue, title = path }: {
+    title?: string
+    colorHue?: number | null
+    label: string
+    path?: string
+    testId: string
+    className: string
+}) {
+    const hue = colorHue ?? getProjectLabelHue(path ?? label)
+    return (
+        <span
+            data-testid={testId}
+            title={title}
+            className={`${className} truncate rounded-[5px] border border-[var(--session-project-border)] bg-[var(--session-project-bg)] px-1.5 py-px font-medium leading-tight text-[var(--session-project-fg)]`}
+            style={{
+                '--session-project-fg': `light-dark(hsl(${hue} 78% 27%), hsl(${hue} 95% 88%))`,
+                '--session-project-bg': `light-dark(hsl(${hue} 92% 89%), hsl(${hue} 68% 30%))`,
+                '--session-project-border': `light-dark(hsl(${hue} 70% 72%), hsl(${hue} 68% 45%))`,
+            } as CSSProperties}
+        >
+            {label}
+        </span>
+    )
 }
 
 function getTodoProgress(session: SessionSummary): { completed: number; total: number } | null {
@@ -154,6 +180,7 @@ export function SessionRowSummary(props: {
     inRunningSection?: boolean
     /** Short project name shown under the title (pinned "in progress" rows). */
     projectLabel?: string
+    project?: ProjectPreference
     /** Full project path retained as hover/long-press context for a compact label. */
     projectPath?: string
     /** Machine name shown beside the project in mixed-machine lists. */
@@ -184,9 +211,6 @@ export function SessionRowSummary(props: {
     const projectTitle = projectPath && projectLabel
         ? `${projectLabel} — ${projectPath}`
         : projectLabel
-    const projectLabelHue = projectLabel
-        ? getProjectLabelHue(projectPath ?? projectLabel)
-        : undefined
     const sessionName = getSessionTitle(s)
     const worktreeLabel = getWorktreeSessionLabel(s)
     const todoProgress = getTodoProgress(s)
@@ -229,7 +253,14 @@ export function SessionRowSummary(props: {
             className={className}
             active={s.active || props.isParking === true}
             title={sessionName}
-            avatar={<span className="contents" aria-hidden="true"><AgentFlavorIcon flavor={s.metadata?.flavor} className="h-full w-full" avatar /></span>}
+            avatar={props.project?.avatarDataUrl ? (
+                <span aria-hidden="true" className="relative block size-full">
+                    <img src={props.project.avatarDataUrl} alt="" className="size-full rounded-full object-cover" />
+                    <span className="absolute -bottom-0.5 -right-0.5 flex size-[17px] items-center justify-center rounded-full bg-[var(--app-bg)] p-[2px]">
+                        <AgentFlavorIcon flavor={s.metadata?.flavor} className="h-full w-full" avatar />
+                    </span>
+                </span>
+            ) : <span className="contents" aria-hidden="true"><AgentFlavorIcon flavor={s.metadata?.flavor} className="h-full w-full" avatar /></span>}
             titleIndicator={attention?.kind === 'background' && nestedTooltips && attentionId ? (
                 <SessionAttentionIndicator
                     attention={attention}
@@ -333,17 +364,8 @@ export function SessionRowSummary(props: {
             {projectLabel || machineLabel || branchLabel ? (
                 <div className="flex min-w-0 items-center gap-2 text-xs text-[var(--app-hint)]" title={[projectTitle, machineLabel, branchLabel].filter(Boolean).join(' · ')}>
                     {projectLabel ? (
-                        <span
-                            data-testid="session-project-label"
-                            className="min-w-0 max-w-full truncate rounded-[5px] border border-[var(--session-project-border)] bg-[var(--session-project-bg)] px-1.5 py-px font-medium leading-tight text-[var(--session-project-fg)]"
-                            style={{
-                                '--session-project-fg': `light-dark(hsl(${projectLabelHue} 78% 27%), hsl(${projectLabelHue} 95% 88%))`,
-                                '--session-project-bg': `light-dark(hsl(${projectLabelHue} 92% 89%), hsl(${projectLabelHue} 68% 30%))`,
-                                '--session-project-border': `light-dark(hsl(${projectLabelHue} 70% 72%), hsl(${projectLabelHue} 68% 45%))`,
-                            } as CSSProperties}
-                        >
-                            {projectLabel}
-                        </span>
+                        <SessionProjectBadge label={projectLabel} path={projectPath} title={projectTitle} colorHue={props.project?.colorHue}
+                            testId="session-project-label" className="min-w-0 max-w-full" />
                     ) : null}
                     {machineLabel ? (
                         <span data-testid="session-machine-label" className="inline-flex min-w-0 max-w-[55%] shrink-0 items-center gap-1" title={machineLabel}>

@@ -97,6 +97,13 @@ export default {
   "batch.launchCount": "启动 {count} 个聊天",
 
   // Loading states
+  'project.uploadAvatar': '上传头像',
+  'project.replaceAvatar': '更换',
+  'project.removeAvatar': '删除头像',
+  'project.invalidAvatar': '请选择不超过 10 MB 的 PNG、JPEG 或 WebP 图片。',
+  'project.color': '标签颜色',
+  'project.auto': '自动',
+  'project.swatch': '颜色 {n}',
   'loading': '加载中…',
   'authorizing': '认证中…',
   'loading.session': '加载会话…',

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '@/api/client'
 import type { Machine, MachineDirectoryEntry } from '@/types/api'
+import { useProjectPreferences } from '@/hooks/useProjectPreferences'
+import { projectName } from '@/lib/sessionProjectLabel'
 import { queryKeys } from '@/lib/query-keys'
 import { useTranslation } from '@/lib/use-translation'
 import { SelectControl } from '@/components/ui/select-control'
@@ -165,12 +167,14 @@ export function getSortedWorkspaceDirectories(
     entries: MachineDirectoryEntry[],
     currentPath: string | null,
     pinnedPathSet: Set<string>,
-    searchQuery: string
+    searchQuery: string,
+    aliasForPath?: (path: string) => string | undefined
 ): MachineDirectoryEntry[] {
     const query = searchQuery.trim().toLocaleLowerCase()
     return entries
         .filter(entry => entry.type === 'directory')
-        .filter(entry => !query || entry.name.toLocaleLowerCase().includes(query))
+        .filter(entry => !query || entry.name.toLocaleLowerCase().includes(query)
+            || (currentPath && aliasForPath?.(joinPath(currentPath, entry.name))?.toLocaleLowerCase().includes(query)))
         .sort((a, b) => {
             if (!currentPath) return a.name.localeCompare(b.name)
             const aPinned = pinnedPathSet.has(normalizeDirectoryPath(joinPath(currentPath, a.name)))
@@ -308,9 +312,11 @@ export function WorkspaceBrowser(props: {
             .filter(pin => pin.machineId === machineId)
             .map(pin => normalizeDirectoryPath(pin.path))
     ), [machineId, workspacePinsQuery.data?.pins])
+    const { aliasFor } = useProjectPreferences(api)
+    const aliasForPath = useCallback((path: string) => aliasFor(machineId, path), [aliasFor, machineId])
     const directories = useMemo(() => {
-        return getSortedWorkspaceDirectories(directoryQuery.data ?? [], currentPath ?? null, pinnedPathSet, searchQuery)
-    }, [currentPath, directoryQuery.data, pinnedPathSet, searchQuery])
+        return getSortedWorkspaceDirectories(directoryQuery.data ?? [], currentPath ?? null, pinnedPathSet, searchQuery, aliasForPath)
+    }, [currentPath, directoryQuery.data, pinnedPathSet, searchQuery, aliasForPath])
     const atRoot = currentPath && selectedRoot && isSameDirectory(currentPath, selectedRoot)
     const error = directoryQuery.error?.message ?? pinError
 
@@ -411,10 +417,11 @@ export function WorkspaceBrowser(props: {
                                 {i > 0 && <span className="text-[var(--app-hint)]">/</span>}
                                 <button
                                     type="button"
+                                    title={crumb.path}
                                     onClick={() => openDirectory(crumb.path)}
                                     className={`hover:underline ${i === breadcrumbs.length - 1 ? 'text-[var(--app-fg)] font-medium' : 'text-[var(--app-hint)]'}`}
                                 >
-                                    {crumb.label}
+                                    {projectName({ path: crumb.path, alias: aliasForPath(crumb.path) }, crumb.label)}
                                 </button>
                             </span>
                         ))}
@@ -482,6 +489,7 @@ export function WorkspaceBrowser(props: {
                             >
                                 <button
                                     type="button"
+                                    title={entryPath}
                                     onClick={() => openDirectory(entryPath)}
                                     className="flex min-w-0 flex-1 items-center gap-2 py-2 pl-2 text-left"
                                 >
@@ -490,7 +498,9 @@ export function WorkspaceBrowser(props: {
                                 ) : (
                                     <FolderIcon className="h-4 w-4 text-[var(--app-link)] shrink-0" />
                                 )}
-                                <span className="flex-1 text-sm text-[var(--app-fg)] truncate">{entry.name}</span>
+                                <span className="flex-1 text-sm text-[var(--app-fg)] truncate">
+                                    {projectName({ path: entryPath, alias: aliasForPath(entryPath) }, entry.name)}
+                                </span>
                                 {entry.isGitRepo && (
                                     <span className="text-[10px] px-1.5 py-0.5 rounded bg-orange-500/10 text-orange-500 font-medium shrink-0">git</span>
                                 )}
