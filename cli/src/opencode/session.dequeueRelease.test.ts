@@ -48,3 +48,21 @@ describe('OpencodeSession dequeue admission', () => {
         expect(gate.isRuntimeActive()).toBe(false);
     });
 });
+
+describe('OpencodeSession automatic replacement', () => {
+    it('rechecks the runtime and launcher after the native read', async () => {
+        const { session, gate } = makeSession();
+        session.mode = 'remote';
+        expect(await session.canUpgrade()).toBe(false);
+        session.nativeUpgradeCheck = async () => true;
+        expect(await session.canUpgrade()).toBe(true);
+
+        const pending = session.canUpgrade();
+        const release = gate.enterRuntime();
+        expect(await pending).toBe(false);
+        release();
+        const leaving = session.canUpgrade();
+        session.nativeUpgradeCheck = null;
+        expect(await leaving).toBe(false);
+    });
+});

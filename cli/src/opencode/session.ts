@@ -18,6 +18,16 @@ export class OpencodeSession extends AgentSessionBase<OpencodeMode> {
     localLaunchFailure: LocalLaunchFailure | null = null;
     localHistoryPublisher: LocalHistoryPublisher | null = null;
     readonly runtimeGate: OpenCodeRuntimeGate;
+    nativeUpgradeCheck: (() => Promise<boolean>) | null = null;
+
+    async canUpgrade(): Promise<boolean> {
+        const check = this.nativeUpgradeCheck;
+        const idle = () => this.mode === 'remote' && !this.thinking && this.queue.size() === 0
+            && !this.runtimeGate.isRuntimeActive() && !this.runtimeGate.isBlocked();
+        // A prompt, mode switch or new launcher may race the native read.
+        return !!check && idle() && await check() && this.nativeUpgradeCheck === check && idle();
+    }
+
     private dequeueRelease: (() => void) | undefined;
     takeDequeuedRuntimeRelease(): (() => void) | undefined {
         const release = this.dequeueRelease; this.dequeueRelease = undefined; return release;

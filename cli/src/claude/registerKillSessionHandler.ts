@@ -5,6 +5,8 @@ import { getProcessStartMarker } from '@/utils/process';
 import { monotonicTimeMs } from '@/utils/time';
 
 interface KillSessionRequest {
+    /** Automatic replacement of an idle CLI after a deployment. */
+    upgrade?: boolean;
     /** Runner owns process-tree termination after preparation is acknowledged. */
     prepareOnly?: boolean;
     expectedPid?: number;
@@ -15,6 +17,7 @@ interface KillSessionRequest {
 
 interface KillSessionResponse {
     success: boolean;
+    upgradeDeferred?: boolean;
     message: string;
     /** OS pid of this CLI — hub uses it to confirm exit via StopSession when maps miss. */
     pid: number;
@@ -27,14 +30,15 @@ interface KillSessionResponse {
 /**
  * tiann/hapi#914: callers can pass either a bare `cleanupAndExit` closure
  * (legacy) or an options object that lets the kill-RPC stamp an explicit
- * `archiveReason` before the lifecycle teardown runs. The hub only sends
- * KillSession when the operator clicked Archive in the UI, so this RPC is
- * the authoritative "user-terminated" signal; out-of-band SIGTERM from a
- * hub-restart cascade no longer collides with the default archive reason.
+ * `archiveReason` before the lifecycle teardown runs. The hub also uses
+ * KillSession for idle upgrades, which can be deferred before stamping
+ * the archive reason. An out-of-band SIGTERM retains the default reason.
  */
 export interface KillSessionLifecycle {
     cleanupAndExit: () => Promise<void>;
     setArchiveReason?: (reason: string) => void;
+    /** Check native work before any shutdown side effects. User stops bypass this. */
+    canUpgrade?: () => Promise<boolean>;
     /** Complete queued publications before the hub starts runner termination. */
     beforeKill?: (lease?: SessionStopPreparationLease) => Promise<boolean | void>;
     /** Immutable bootstrap identity, independent of later session metadata. */
@@ -74,6 +78,10 @@ export function registerKillSessionHandler(
         if (request?.prepareOnly === true && (!lease?.id || !Number.isFinite(lease.expiresAt)
             || lease.expiresAt <= monotonicTimeMs() || lease.expiresAt > monotonicTimeMs() + DEFAULT_RPC_TIMEOUT_MS)) {
             throw new Error('Session shutdown preparation lease is invalid or expired');
+        }
+
+        if (request?.upgrade && lifecycle.canUpgrade && !await lifecycle.canUpgrade()) {
+            return { success: false, upgradeDeferred: true, pid: process.pid, message: 'Session is not ready for upgrade' };
         }
 
         // tiann/hapi#914: stamp the archive reason from the RPC path so the
