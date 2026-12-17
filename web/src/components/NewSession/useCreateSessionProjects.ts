@@ -1,6 +1,6 @@
 import { defaultProjectPreference } from '@/lib/sessionProjectLabel'
 import { useMemo } from 'react'
-import { useQueries } from '@tanstack/react-query'
+import { useQueries, useQuery } from '@tanstack/react-query'
 import type { ApiClient, ProjectPreference } from '@/api/client'
 import { getSessionUserActivityAt } from '@/components/SessionList'
 import { useMachineLabels } from '@/hooks/useMachineLabels'
@@ -52,6 +52,18 @@ export function useCreateSessionProjects(
     machinesLoading: boolean,
 ) {
     const labels = useMachineLabels(machines)
+    // The machines endpoint only returns online runners. A new browser may not have cached their names yet.
+    const needsLabel = (machineId?: string) => machineId && !labels[machineId]
+    const { data: savedLabels } = useQuery({
+        queryKey: ['project-machine-labels'],
+        enabled: enabled && !machinesLoading && Boolean(
+            options.projects?.some(project => needsLabel(project.machineId))
+            || sessions.some(session => needsLabel(session.metadata?.machineId))
+        ),
+        queryFn: ({ signal }) => api.getProjectMachineLabels(signal),
+        staleTime: 60_000,
+        retry: false,
+    })
     const inventory = useMemo(() => {
         if (!enabled) return []
         const groups = new Map<string, { machineId: string; online: boolean; sessions: SessionSummary[]; configured: ProjectPreference[] }>()
@@ -80,7 +92,7 @@ export function useCreateSessionProjects(
                 const path = session.metadata!.path.trim()
                 activity.set(path, Math.max(activity.get(path) ?? 0, getSessionUserActivityAt(session) || 0))
             }
-            const host = labels[machineId] ?? machineId.slice(0, 8)
+            const host = labels[machineId] ?? savedLabels?.[machineId] ?? machineId.slice(0, 8)
             const paths = [...new Set([...workPaths, ...recentPaths, ...configuredByPath.keys()])].sort()
             const rows = paths.map(path => ({
                 ...(configuredByPath.get(path) ?? defaultProjectPreference(machineId, path)),
@@ -90,7 +102,7 @@ export function useCreateSessionProjects(
             }))
             return { machineId, host, online, paths, rows, workPaths, recentPaths }
         })
-    }, [enabled, machines, sessions, options.workAliases, options.projectOverrides, options.projects, labels])
+    }, [enabled, machines, sessions, options.workAliases, options.projectOverrides, options.projects, labels, savedLabels])
 
     const checks = useQueries({
         queries: inventory.map(group => ({
@@ -114,6 +126,7 @@ export function useCreateSessionProjects(
             retry: false,
         })),
     })
+    const configuredOrder = new Map((options.projects ?? []).map((project, index) => [projectKey(project.machineId, project.path), index]))
     const projects: CreateSessionProject[] = []
     const working: CreateSessionProject[] = []
     const recent: CreateSessionProject[] = []
@@ -125,18 +138,19 @@ export function useCreateSessionProjects(
             return [row.path, { ...row, status }]
         }))
         projects.push(...byPath.values())
+        if (check.isLoading || (!group.online && machinesLoading)) continue
         for (const [paths, list] of [[group.workPaths, working], [group.recentPaths, recent]] as const) {
             for (const path of paths) {
                 const row = byPath.get(path)!
-                if (row.status === 'available' || (row.status === 'offline' && row.priority)) list.push(row)
+                // Going offline keeps the whole list visible. Online history still requires a verified path.
+                if (row.status === 'available' || row.status === 'offline' || configuredOrder.has(row.key)) list.push(row)
             }
         }
     }
-    const priority = new Map((options.projects ?? []).map((project, index) => [projectKey(project.machineId, project.path), index]))
     const sinceYesterday = Date.now() - 24 * 60 * 60 * 1000
     const comparePinsAndActivity = (a: CreateSessionProject, b: CreateSessionProject) =>
         compareProjectOrder(a, b) ||
-        (a.priority ? priority.get(a.key)! - priority.get(b.key)! : 0) ||
+        (a.priority ? configuredOrder.get(a.key)! - configuredOrder.get(b.key)! : 0) ||
         Number(b.activity > sinceYesterday) - Number(a.activity > sinceYesterday)
     working.sort(comparePinsAndActivity)
     recent.sort((a, b) => comparePinsAndActivity(a, b) || b.activity - a.activity)

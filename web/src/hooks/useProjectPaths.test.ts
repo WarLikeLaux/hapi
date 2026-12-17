@@ -65,7 +65,7 @@ describe('getProjectPaths', () => {
         expect(getProjectPaths(sessions, null)).toEqual({ workPaths: [], recentPaths: [] })
     })
 
-    it('shows a project after its first chat and removes it after the last unless the user pinned it', () => {
+    it('keeps saved paths after the last chat and drops unsaved ones', () => {
         const path = '/repo/moved'
         const sessions = [session('first', path)]
         expect(getProjectPaths(sessions, 'm1').recentPaths).toEqual([path])
@@ -73,9 +73,29 @@ describe('getProjectPaths', () => {
 
         const saved = { machineId: 'm1', path, alias: 'Moved', section: 'recent', priority: false, isDefault: true } as const
         expect(getProjectPaths(sessions, 'm1', { projects: [saved] }).recentPaths).toEqual([path])
-        expect(getProjectPaths([], 'm1', { projects: [saved] }).recentPaths).toEqual([])
+        expect(getProjectPaths([], 'm1', { projects: [saved] }).recentPaths).toEqual([path])
         expect(getProjectPaths([], 'm1', { projects: [{ ...saved, priority: true }] }).recentPaths).toEqual([path])
         expect(getProjectPaths(sessions, 'm1', { projects: [{ ...saved, priority: true, isDefault: false, hidden: true }] }).recentPaths).toEqual([])
+    })
+
+    it('keeps visible unpinned shortcuts beyond the work limit and resolves auto even without history', () => {
+        const base = { machineId: 'm1', alias: null, priority: false, section: 'auto', isDefault: false } as const
+        expect(getProjectPaths([], 'm1', {
+            workAliases: ['corp'],
+            projectOverrides: { '/code/override': 'work' },
+            projects: [
+                { ...base, path: '/code/panel', section: 'work' },
+                { ...base, path: '/code/corp', section: 'recent' },
+                { ...base, path: '/code/corp-api' },
+                { ...base, path: '/code/override' },
+                { ...base, path: '/code/studrabot' },
+                { ...base, path: '/code/hidden', hidden: true },
+                { ...base, path: '/code/other', machineId: 'm2' },
+            ],
+        }, 1)).toEqual({
+            workPaths: ['/code/panel', '/code/corp-api', '/code/override'],
+            recentPaths: ['/code/corp', '/code/studrabot'],
+        })
     })
 
     it('splits paths by work classification using the work alias list', () => {

@@ -49,8 +49,8 @@ interface PathStats {
 /**
  * Distinct project directories on the selected machine, split into a "Working"
  * row (work-context paths, ordered by chat count) and a "Recent" row
- * (everything else, ordered by recent activity). Visible projects qualify
- * after their first chat. Only pins stay in the picker with zero chats.
+ * (everything else, ordered by recent activity). Saved paths stay in the picker
+ * without chats. History-only paths disappear with their last chat.
  */
 export function getProjectPaths(
     sessions: readonly SessionSummary[],
@@ -87,10 +87,7 @@ export function getProjectPaths(
     }
     const preferences = new Map(configured.map(project => [project.path, project]))
     const classified = [...statsByPath.entries()]
-        .filter(([path, stats]) => {
-            const preference = preferences.get(path)
-            return !preference?.hidden && (stats.totalSessions > 0 || preference?.priority)
-        })
+        .filter(([path]) => !preferences.get(path)?.hidden)
         .map(([path, stats]) => ({
             path,
             stats,

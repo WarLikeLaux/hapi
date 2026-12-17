@@ -1673,6 +1673,15 @@ export class ApiClient {
         })
     }
 
+    async getProjectMachineLabels(signal?: AbortSignal): Promise<Record<string, string>> {
+        const { machines } = await this.request<{ machines: { machineId: string; machine: string }[] }>(
+            '/api/project-preferences/inventory?checkFolders=false', { signal }
+        )
+        return Object.fromEntries(machines
+            .filter(({ machineId, machine }) => machine && machine !== machineId)
+            .map(({ machineId, machine }) => [machineId, machine]))
+    }
+
     async getProjectPreferences(): Promise<{ projects: ProjectPreference[] }> {
         return await this.request('/api/project-preferences')
     }

@@ -435,6 +435,7 @@ const secondMachine = {
 const api = {
     sendMessage: mocks.sendMessage,
     checkMachinePathsExists: mocks.checkProjectPaths,
+    getProjectMachineLabels: async () => ({ [secondMachine.id]: 'LENOVO' }),
     getModelPreferences: async () => ({ preferences: mocks.modelPreferences }),
     saveModelPreference: mocks.saveModelPreference,
     reorderModelPreferences: mocks.reorderModelPreferences
@@ -801,6 +802,39 @@ describe('NewSession launch preferences', () => {
         expect(groupName.compareDocumentPosition(projects) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     })
 
+    it('shows zero-chat shortcuts on mobile and saves their tap order without changing pins or hidden paths', async () => {
+        mocks.narrowViewport = true
+        const base = { machineId: machine.id, alias: null, section: 'work', priority: false, isDefault: false } as const
+        const pin = { ...base, path: '/code/pin', priority: true }
+        const panel = { ...base, path: '/code/panel', alias: 'Panel', colorHue: 42 }
+        const widget = { ...base, path: '/code/widget' }
+        const hidden = { ...base, path: '/code/hidden', hidden: true }
+        const suno = { ...base, path: '/code/suno', section: 'recent' } as const
+        const auto = { ...base, path: '/code/studrabot', section: 'auto' } as const
+        mocks.projectPreferences = [pin, panel, widget, hidden, suno, auto]
+        const page = () => render(<NewSession api={api} machines={[machine]} initialMachineId={machine.id}
+            onSuccess={mocks.onSuccess} onCancel={() => {}} />)
+        const chips = (list: string) => within(screen.getByRole('group', { name: 'newSession.' + list + ':' })).getAllByRole('button')
+        const chip = (path: string) => screen.getByRole('button', { name: path + ' · Current machine' })
+        const first = page()
+        const reorder = await screen.findByRole('button', { name: 'newSession.projects.reorder' })
+        expect(chips('working')).toEqual([chip(pin.path), chip(panel.path), chip(widget.path)])
+        expect(chips('recent')).toEqual([chip(suno.path), chip(auto.path)])
+        expect(chip(panel.path)).toHaveTextContent('Panel')
+        expect(chip(panel.path).getAttribute('style')).toContain('hsl(42 ')
+        fireEvent.click(reorder)
+        for (const project of [panel, widget, suno, auto]) expect(chip(project.path)).toBeEnabled()
+        fireEvent.click(chip(widget.path))
+        fireEvent.click(chip(panel.path))
+        await waitFor(() => expect(mocks.saveProjects).toHaveBeenCalledOnce())
+        mocks.projectPreferences = mocks.saveProjects.mock.calls[0][0]
+        expect(mocks.projectPreferences).toEqual([pin, { ...panel, manualOrder: 1 }, { ...widget, manualOrder: 0 }, hidden, suno, auto])
+        first.unmount()
+        page()
+        await screen.findByRole('button', { name: 'newSession.projects.reorder' })
+        expect(chips('working')).toEqual([chip(pin.path), chip(widget.path), chip(panel.path)])
+    })
+
     it('moves chips across machines, keeps pins first and restores automatic activity order', async () => {
         const path = '/code/same'
         const pin = { machineId: machine.id, path: '/code/pin', alias: 'A', section: 'recent', priority: true, isDefault: true } as const
@@ -891,32 +925,64 @@ describe('NewSession launch preferences', () => {
         })))
     })
 
-    it('filters confirmed missing and unverified paths independently by host and keeps offline priority projects disabled', async () => {
+    it('shows grey offline chips with a saved machine name on a fresh browser, including history', async () => {
+        mocks.sessions = [{ id: 'history', metadata: { path: '/rig', machineId: secondMachine.id } }] as SessionSummary[]
+        mocks.projectPreferences = [
+            { machineId: secondMachine.id, path: '/lab', alias: 'Home', section: 'recent', priority: false, isDefault: false },
+            { machineId: secondMachine.id, path: '/hidden', alias: null, section: 'recent', priority: false, isDefault: false, hidden: true },
+        ]
+        render(<NewSession api={api} machines={[machine]} initialMachineId={machine.id}
+            initialDirectory="/local" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
+        const projects = within(screen.getByRole('region', { name: 'newSession.projects.title' }))
+        for (const [path, name] of [['/rig', 'rig'], ['/lab', 'Home']]) {
+            const chip = await projects.findByRole('button', { name: path + ' · LENOVO · newSession.projects.offline' })
+            expect(chip).toBeDisabled()
+            expect(chip).toHaveAttribute('data-offline')
+            expect(chip.textContent).toBe(name + 'LENOVO')
+            expect(chip.querySelector('[data-machine-device="laptop"]')).toBeVisible()
+            fireEvent.click(chip)
+        }
+        expect(projects.queryByRole('button', { name: /hidden/ })).toBeNull()
+        expect(screen.getByRole('textbox', { name: 'newSession.directory' })).toHaveValue('/local')
+    })
+
+    it('labels unavailable shortcuts per host and allows reordering offline without launching', async () => {
         const path = 'C:\\work\\desk'
         const missing = 'C:\\work\\old'
         const unknown = 'C:\\work\\no-access'
+        const outside = '/outside'
         const configured = { alias: null, isDefault: false, section: 'work' } as const
+        mocks.sessions = [{ id: 'history', metadata: { path: '/history', machineId: secondMachine.id } }] as SessionSummary[]
         mocks.projectPreferences = [
             { ...configured, machineId: machine.id, path, priority: true },
             { ...configured, machineId: secondMachine.id, path, priority: true },
-            { ...configured, machineId: secondMachine.id, path: missing, priority: true },
-            { ...configured, machineId: secondMachine.id, path: unknown, priority: true },
+            { ...configured, machineId: secondMachine.id, path: missing, priority: false },
+            { ...configured, machineId: secondMachine.id, path: unknown, priority: false },
+            { ...configured, machineId: secondMachine.id, path: outside, priority: false },
         ]
         mocks.checkProjectPaths.mockImplementation(async (id: string) => id === secondMachine.id
-            ? { exists: { [path]: true, [missing]: false, [unknown]: false }, missingPaths: [missing] }
+            ? { exists: { [path]: true, '/history': true, [missing]: false, [unknown]: false }, missingPaths: [missing], outsideWorkspaceRoots: [outside] }
             : { exists: { [path]: true } })
         const props = { api, initialMachineId: machine.id, onSuccess: mocks.onSuccess, onCancel: () => {} }
         const { rerender } = render(<NewSession {...props} machines={[machine, secondMachine]} />)
         const working = screen.getByRole('region', { name: 'newSession.projects.title' })
         const remote = await within(working).findByRole('button', { name: `${path} · New machine` })
         expect(within(working).getByRole('button', { name: `${path} · Current machine` })).toBeVisible()
-        expect(within(working).queryByRole('button', { name: new RegExp('old|no-access') })).toBeNull()
+        expect(within(working).getByRole('button', { name: '/history · New machine' })).toBeEnabled()
+        expect(within(working).getByRole('button', { name: outside + ' · New machine · newSession.projects.outside' })).toBeDisabled()
+        expect(within(working).getByRole('button', { name: missing + ' · New machine · newSession.projects.missing' })).toBeDisabled()
+        expect(within(working).getByRole('button', { name: unknown + ' · New machine · newSession.projects.unchecked' })).toBeDisabled()
         fireEvent.click(remote)
 
         rerender(<NewSession {...props} machines={[machine]} />)
         expect(await within(working).findByRole('button', { name: `${path} · New machine · newSession.projects.offline` })).toBeDisabled()
         expect(screen.getByRole('textbox', { name: 'newSession.directory' })).toHaveValue(path)
         expect(screen.getByTestId('create')).toBeDisabled()
+        expect(within(working).getByRole('button', { name: '/history · New machine · newSession.projects.offline' })).toBeDisabled()
+        const offline = within(working).getByRole('button', { name: missing + ' · New machine · newSession.projects.offline' })
+        expect(offline).toBeDisabled()
+        fireEvent.click(within(working).getByRole('button', { name: 'newSession.projects.reorder' }))
+        expect(offline).toBeEnabled()
     })
 
     it('uses the shared machine for every chat in a batch', async () => {
