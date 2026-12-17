@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { projectName } from '@/lib/sessionProjectLabel'
 import { useTranslation } from '@/lib/use-translation'
+import { useManagerPanel } from './ManagerNavigation'
 import { ProjectMachineBadge } from './ProjectManagerControls'
 import type { CreateSessionProject } from './useCreateSessionProjects'
 
@@ -16,6 +17,7 @@ export function ProjectDeleteDialog({ project, api, onDelete, onClose }: {
 }) {
     const { t } = useTranslation()
     const [pending, setPending] = useState(false)
+    useManagerPanel(true, () => { if (!pending) onClose() })
     const identity = { machineId: project.machineId, path: project.path }
     const preview = useQuery({
         queryKey: ['project-delete-preview', identity.machineId, identity.path],

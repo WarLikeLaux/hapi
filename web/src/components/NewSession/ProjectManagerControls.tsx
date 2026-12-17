@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/
 import { projectName } from '@/lib/sessionProjectLabel'
 import { useTranslation } from '@/lib/use-translation'
 import { basename } from '@/utils/path'
+import { useManagerPanel, keepOpenForBack } from './ManagerNavigation'
 import type { CreateSessionProject, ProjectPathStatus } from './useCreateSessionProjects'
 
 export const projectControl = 'min-h-9 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-2.5 text-xs text-[var(--app-fg)] focus-visible:outline-2 focus-visible:outline-[var(--app-link)] disabled:opacity-40'
@@ -49,14 +50,16 @@ export function ProjectFolderStatus({ status }: { status: ProjectPathStatus }) {
     const { t } = useTranslation()
     const { icon: Icon, tone, label } = folderStatus[status]
     const description = t(`newSession.projects.${label}`)
-    return <Popover.Root>
+    const [open, setOpen] = useState(false)
+    useManagerPanel(open, () => setOpen(false))
+    return <Popover.Root open={open} onOpenChange={setOpen}>
         <Popover.Trigger asChild>
             <button type="button" className={projectIconButton} aria-label={description} title={description}>
                 <span className={tone} aria-hidden="true"><Icon /></span>
             </button>
         </Popover.Trigger>
         <Popover.Portal>
-            <Popover.Content aria-label={description} align="start" sideOffset={4} collisionPadding={12} className={`${popoverSurface} max-w-64 px-3 py-2 text-xs`}>
+            <Popover.Content onInteractOutside={keepOpenForBack} aria-label={description} align="start" sideOffset={4} collisionPadding={12} className={`${popoverSurface} max-w-64 px-3 py-2 text-xs`}>
                 {description}
             </Popover.Content>
         </Popover.Portal>
@@ -79,6 +82,7 @@ export function ProjectActions(props: ProjectActionsProps) {
     const { t } = useTranslation()
     const { project, busy } = props
     const [open, setOpen] = useState(false)
+    useManagerPanel(open, () => { if (!busy) setOpen(false) })
     const name = projectName(project)
     const label = `${t('newSession.projects.actions')} · ${name} · ${project.host}`
     const trigger = <button type="button" aria-label={label} title={t('newSession.projects.actions')}
@@ -101,7 +105,7 @@ export function ProjectActions(props: ProjectActionsProps) {
     return <Popover.Root open={open} onOpenChange={next => { if (!busy) setOpen(next) }}>
         <Popover.Trigger asChild>{trigger}</Popover.Trigger>
         <Popover.Portal>
-            <Popover.Content aria-label={label} align="end" sideOffset={4} collisionPadding={12}
+            <Popover.Content onInteractOutside={keepOpenForBack} aria-label={label} align="end" sideOffset={4} collisionPadding={12}
                 className={`${popoverSurface} max-h-[var(--radix-popover-content-available-height)] w-80 overflow-y-auto p-2`}>
                 {content}
             </Popover.Content>
@@ -113,6 +117,7 @@ function ProjectActionList({ project, busy, onChange, onClose, onSelect, onDelet
     const { t } = useTranslation()
     const [alias, setAlias] = useState<string | null>(null)
     const [saveError, setSaveError] = useState(false)
+    useManagerPanel(alias !== null, () => { if (!busy) setAlias(null) })
     const available = project.status === 'available'
 
     async function save(change: Promise<boolean>, close = false) {

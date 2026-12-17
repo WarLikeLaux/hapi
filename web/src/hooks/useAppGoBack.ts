@@ -37,6 +37,10 @@ export function useAppGoBack(): () => void {
     return useCallback(() => {
         // Use explicit path navigation for consistent behavior across all environments
         if (pathname === '/sessions/new') {
+            if (router.history.location.state.sessionManager) {
+                router.history.back()
+                return
+            }
             navigate({
                 to: '/sessions',
                 ...PRESERVE_SESSION_SIDEBAR_SCROLL,

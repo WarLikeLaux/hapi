@@ -1,5 +1,8 @@
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
+import { useAppGoBack } from '@/hooks/useAppGoBack'
+import { ManagerNavigation } from './ManagerNavigation'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { act, fireEvent, render as renderWithTestingLibrary, screen, waitFor, within } from '@testing-library/react'
 import { useMemo, type ReactNode } from 'react'
 import { createProjectLookup } from '@/lib/sessionProjectLabel'
@@ -1210,6 +1213,66 @@ describe('NewSession launch preferences', () => {
         expect(create.parentElement).not.toHaveClass('flex-wrap')
         fireEvent.click(manage)
         expect(onManage).toHaveBeenCalledOnce()
+    })
+
+    it.each([
+        ['models', 'header'], ['projects', 'header'],
+        ['models', 'browser'], ['projects', 'browser'],
+    ])('returns from %s with %s Back without losing the launch draft', async (manager, back) => {
+        mocks.narrowViewport = true
+        const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+        onTestFinished(() => scroll.mockRestore())
+        const history = createMemoryHistory({ initialEntries: ['/sessions', '/sessions/new?directory=seed'] })
+        const root = createRootRoute()
+        const route = createRoute({
+            getParentRoute: () => root, path: '/sessions/new',
+            component: function CreatePage() {
+                const goBack = useAppGoBack()
+                return <ManagerNavigation>
+                    <button onClick={goBack}>Back</button>
+                    <SessionComposer api={api} machines={[machine]} initialMachineId={machine.id}
+                        initialDirectory="C:\repo" onSuccess={mocks.onSuccess} onCancel={vi.fn()} />
+                </ManagerNavigation>
+            },
+        })
+        const router = createRouter({ routeTree: root.addChildren([route]), history })
+        render(<RouterProvider router={router} />)
+        await screen.findByRole('button', { name: 'Manage models' })
+        const group = () => screen.getByRole('textbox', { name: /^groups\.name/ })
+        const prompt = () => screen.getByRole('textbox', { name: 'newSession.initialPrompt' })
+        const directory = () => screen.getByRole('textbox', { name: 'newSession.directory' })
+        const button = (name: string) => screen.getByRole('button', { name })
+        fireEvent.change(group(), { target: { value: 'Compare' } })
+        fireEvent.change(prompt(), { target: { value: 'Review the diff' } })
+        fireEvent.change(directory(), { target: { value: 'C:\\work' } })
+        fireEvent.click(screen.getByRole('radio', { name: 'Codex' }))
+        fireEvent.click(button('GPT-6.1 Sol'))
+        fireEvent.click(button('High'))
+        fireEvent.click(button('misc.fastModeStandard'))
+        fireEvent.click(button('Manage'))
+        await screen.findByRole('textbox', { name: 'Search models' })
+        if (manager === 'projects') {
+            fireEvent.click(screen.getByRole('tab', { name: 'newSession.projects.title' }))
+            await screen.findByRole('region', { name: 'newSession.projects.all' })
+        } else {
+            const alias = screen.getByRole('textbox', { name: 'Alias for GPT-6.1 Sol' })
+            fireEvent.change(alias, { target: { value: 'Review model' } })
+            fireEvent.blur(alias)
+            await waitFor(() => expect(mocks.saveModelPreference).toHaveBeenCalled())
+            fireEvent.click(screen.getByRole('radio', { name: 'Antigravity' }))
+            expect(screen.getByRole('radio', { name: 'Antigravity' })).toBeChecked()
+        }
+        expect(screen.queryByRole('textbox', { name: 'newSession.initialPrompt' })).toBeNull()
+        if (back === 'header') fireEvent.click(button('Back'))
+        else act(() => history.back())
+        await waitFor(() => expect(group()).toHaveValue('Compare'))
+        expect(history.location.href).toBe('/sessions/new?directory=seed')
+        expect(prompt()).toHaveValue('Review the diff')
+        expect(directory()).toHaveValue('C:\\work')
+        expect(screen.getByRole('radio', { name: 'Codex' })).toBeChecked()
+        for (const name of [manager === 'models' ? 'Review model' : 'GPT-6.1 Sol', 'High', 'misc.fastModeStandard']) {
+            expect(button(name)).toHaveAttribute('aria-pressed', 'true')
+        }
     })
 
     it('switches mobile management tabs and closes back to the group draft', async () => {

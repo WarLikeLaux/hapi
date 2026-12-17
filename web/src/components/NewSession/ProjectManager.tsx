@@ -9,6 +9,7 @@ import { compareProjectOrder } from '@/hooks/useProjectPaths'
 import { useNarrowViewport } from '@/hooks/useNarrowViewport'
 import { projectName } from '@/lib/sessionProjectLabel'
 import { useTranslation } from '@/lib/use-translation'
+import { useManagerPanel, keepOpenForBack } from './ManagerNavigation'
 import { ProjectDeleteDialog } from './ProjectDeleteDialog'
 import { ProjectActions, ProjectFolderStatus, ProjectGlyph, ProjectMachineBadge, projectControl, projectIconButton } from './ProjectManagerControls'
 import { defaultProjectPreference, moveProject, projectKey, type CreateSessionProject } from './useCreateSessionProjects'
@@ -63,6 +64,12 @@ export function ProjectManager(props: {
     const [confirmation, setConfirmation] = useState<readonly CreateSessionProject[] | null>(null)
     const [deleteTarget, setDeleteTarget] = useState<CreateSessionProject | null>(null)
     const narrow = useNarrowViewport()
+    const [filtersOpen, setFiltersOpen] = useState(false)
+    useManagerPanel(showAdd, () => { if (!busy) setShowAdd(false) })
+    useManagerPanel(hidden, () => setHidden(false))
+    useManagerPanel(bulk, () => { if (!busy) setBulk(false) })
+    useManagerPanel(filtersOpen, () => setFiltersOpen(false))
+    useManagerPanel(Boolean(confirmation), () => { if (!busy) setConfirmation(null) })
 
     const configured = new Map(props.projects.map((project, index) => [projectKey(project.machineId, project.path), index]))
     const priority = props.projects.filter(project => project.priority && !project.hidden).sort(compareProjectOrder)
@@ -143,7 +150,7 @@ export function ProjectManager(props: {
                         : addTarget && <Button type="button" size="sm" variant="outline" className={`${textButton} gap-1.5`} aria-expanded={showAdd} onClick={() => setShowAdd(!showAdd)}>
                             <PlusIcon />{t('newSession.projects.addPath')}
                         </Button>}
-                    {props.onClose ? <button type="button" aria-label={t('newSession.projects.close')} title={t('newSession.projects.close')}
+                    {props.onClose ? <button type="button" data-manager-back aria-label={t('newSession.projects.close')} title={t('newSession.projects.close')}
                         className={projectIconButton} disabled={busy} onClick={props.onClose}><CloseIcon /></button> : null}
                 </div>
             </div>
@@ -168,7 +175,7 @@ export function ProjectManager(props: {
                         <input type="search" aria-label={t('newSession.projects.search')} placeholder={t('newSession.projects.search')} value={search}
                             onChange={event => setSearch(event.target.value)} className="min-h-9 min-w-0 flex-1 bg-transparent text-sm text-[var(--app-fg)] outline-none" />
                     </div>
-                    <Popover.Root>
+                    <Popover.Root open={filtersOpen} onOpenChange={setFiltersOpen}>
                         <Popover.Trigger asChild>
                             <button type="button" className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-r-lg border-l border-[var(--app-divider)] px-2.5 text-xs text-[var(--app-hint)] transition-colors hover:bg-[var(--app-secondary-bg)] hover:text-[var(--app-fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)] aria-expanded:text-[var(--app-link)]">
                                 <ProjectGlyph><path d="M4 7h16M7 12h10m-7 5h4" /></ProjectGlyph>
@@ -177,7 +184,7 @@ export function ProjectManager(props: {
                             </button>
                         </Popover.Trigger>
                         <Popover.Portal>
-                            <Popover.Content aria-label={t('newSession.projects.filters')} align="end" sideOffset={4} collisionPadding={12}
+                            <Popover.Content onInteractOutside={keepOpenForBack} aria-label={t('newSession.projects.filters')} align="end" sideOffset={4} collisionPadding={12}
                                 className="z-50 grid w-56 gap-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-dialog-bg)] p-3 text-xs shadow-xl">
                                 <label className="grid gap-1 text-[var(--app-hint)]">
                                     {t('newSession.machine')}

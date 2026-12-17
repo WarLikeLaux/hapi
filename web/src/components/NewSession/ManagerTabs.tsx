@@ -41,7 +41,7 @@ export function ManagerTabs(props: {
                 </button>
             })}
         </div>
-        <button type="button" aria-label={t('button.close')} disabled={props.busy} onClick={() => props.onChange(null)}
+        <button type="button" data-manager-back aria-label={t('button.close')} disabled={props.busy} onClick={() => props.onChange(null)}
             className="flex size-11 shrink-0 items-center justify-center rounded-lg text-[var(--app-hint)] hover:bg-[var(--app-secondary-bg)] disabled:opacity-50">
             <CloseIcon className="size-5" />
         </button>
