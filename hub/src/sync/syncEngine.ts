@@ -24,6 +24,7 @@ import { FORK_PREVIEW_TAIL_ROWS, type ForkBoundary, type ForkBoundaryErrorCode, 
 import type { UsageQueryAgent, UsageQueryAgentSettings, UsageQueryResult, UsageQuerySettingsResponse, UsageQueryTemplate } from '@hapi/protocol/usageQuery'
 import type { SessionStopPreparationLease } from '@hapi/protocol/rpcMethods'
 import type { ListLocalSessionsRpcResponse, LocalSessionFlavor } from '@hapi/protocol/localTranscript'
+import type { ProjectPreference } from '../store/projectPreferenceStore'
 import type { StoredMessage } from '../store/types'
 import type { HapiSessionExportResult } from '@hapi/protocol/sessionExport'
 import type { RpcRegistry } from '../socket/rpcRegistry'
@@ -99,6 +100,14 @@ import {
 } from '../config/autoBridgeTransientModelErrors'
 import { getConfiguration } from '../configuration'
 import { getSettingsFile, readSettingsOrThrowCached } from '../config/settings'
+
+type ProjectIdentity = Pick<ProjectPreference, 'machineId' | 'path'>
+
+export class ProjectDeletionConflict extends Error {
+    constructor(readonly code: 'project_deletion_changed' | 'project_deletion_blocked', message: string, cause?: unknown) {
+        super(message, { cause })
+    }
+}
 
 export class SessionBusyError extends Error {
     constructor() {
@@ -4937,6 +4946,71 @@ export class SyncEngine {
         if (group && session) this.publishGroupsChanged(session.namespace)
         this.releaseSessionEnumerations(sessionId)
         this.receiptService?.forgetSession(sessionId)
+    }
+
+    private projectDeletionPlan(namespace: string, project: ProjectIdentity) {
+        const sessionIds = this.store.sessions.getSessionsByNamespace(namespace)
+            .filter(session => {
+                const metadata = session.metadata as Session['metadata']
+                return metadata?.machineId === project.machineId
+                    && typeof metadata.path === 'string' && metadata.path.trim() === project.path
+            })
+            .map(session => session.id)
+            .sort()
+        const activeIds = sessionIds.filter(sessionId => this.getSession(sessionId)?.active)
+        const revision = createHash('sha256')
+            .update(JSON.stringify([namespace, project.machineId, project.path, sessionIds, activeIds]))
+            .digest('hex')
+        return { sessionIds, activeIds, revision }
+    }
+
+    previewProjectDeletion(namespace: string, project: ProjectIdentity) {
+        const { sessionIds, activeIds, revision } = this.projectDeletionPlan(namespace, project)
+        return { sessionCount: sessionIds.length, activeCount: activeIds.length, revision }
+    }
+
+    async deleteProject(namespace: string, project: ProjectIdentity, revision: string) {
+        const plan = this.projectDeletionPlan(namespace, project)
+        const changed = () => new ProjectDeletionConflict('project_deletion_changed', 'The project sessions changed. Review them again.')
+        if (plan.revision !== revision) throw changed()
+
+        const assertDeletable = (sessionIds: string[]) => {
+            for (const id of sessionIds) {
+                try {
+                    this.assertSessionDeletable(id)
+                    if (this.getPrimaryAttachedJob(id)) throw new Error('A project session has a running attached job.')
+                } catch (error) {
+                    const message = error instanceof Error ? error.message : 'A project session cannot be deleted yet.'
+                    throw new ProjectDeletionConflict('project_deletion_blocked', message, error)
+                }
+            }
+        }
+        assertDeletable(plan.sessionIds)
+
+        if (plan.activeIds.length) {
+            const stops = await Promise.allSettled(plan.activeIds.map(id => this.archiveSession(id)))
+            const failed = stops.find(stop => stop.status === 'rejected')
+            if (failed) throw new ProjectDeletionConflict('project_deletion_blocked', 'Could not stop all active project sessions.', failed.reason)
+
+            const current = this.projectDeletionPlan(namespace, project)
+            if (current.activeIds.length || current.sessionIds.length !== plan.sessionIds.length
+                || current.sessionIds.some((id, index) => id !== plan.sessionIds[index])) throw changed()
+            assertDeletable(current.sessionIds)
+        }
+
+        const groupsChanged = plan.sessionIds.some(id => this.groups.forSession(namespace, id))
+        this.sessionCache.deleteSessions(plan.sessionIds, () => {
+            const preferences = this.store.projectPreferences.list(namespace)
+            const next = preferences.filter(item => item.machineId !== project.machineId || item.path !== project.path)
+            if (next.length !== preferences.length) this.store.projectPreferences.save(namespace, next)
+        })
+        if (groupsChanged) this.publishGroupsChanged(namespace)
+        for (const id of plan.sessionIds) {
+            this.releaseSessionEnumerations(id)
+            this.receiptService?.forgetSession(id)
+        }
+
+        return { projects: this.store.projectPreferences.list(namespace), deletedSessionIds: plan.sessionIds }
     }
 
     async applySessionConfig(

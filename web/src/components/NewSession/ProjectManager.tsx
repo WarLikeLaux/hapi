@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import * as Popover from '@radix-ui/react-popover'
-import type { ApiClient, ProjectPreference } from '@/api/client'
+import type { ApiClient, ProjectIdentity, ProjectPreference } from '@/api/client'
 import { CloseIcon, PlusIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { useNarrowViewport } from '@/hooks/useNarrowViewport'
 import { useTranslation } from '@/lib/use-translation'
+import { ProjectDeleteDialog } from './ProjectDeleteDialog'
 import { ProjectActions, ProjectFolderStatus, ProjectGlyph, ProjectMachineBadge, projectControl, projectIconButton, projectName } from './ProjectManagerControls'
 import { defaultProjectPreference, projectKey, type CreateSessionProject } from './useCreateSessionProjects'
 
@@ -33,8 +34,9 @@ export function ProjectManager(props: {
     machines: readonly { machineId: string; host: string; online: boolean }[]
     projects: ProjectPreference[]
     knownProjects: readonly CreateSessionProject[]
-    api: Pick<ApiClient, 'checkMachinePathsExists'>
+    api: Pick<ApiClient, 'checkMachinePathsExists' | 'previewProjectDeletion'>
     save: (projects: ProjectPreference[]) => Promise<void>
+    removeProject: (project: ProjectIdentity, revision: string) => Promise<void>
     onSelect: (machineId: string, path: string) => void
     onClose: () => void
 }) {
@@ -51,6 +53,7 @@ export function ProjectManager(props: {
     const [bulk, setBulk] = useState(false)
     const [checked, setChecked] = useState<string[]>([])
     const [confirmation, setConfirmation] = useState<readonly CreateSessionProject[] | null>(null)
+    const [deleteTarget, setDeleteTarget] = useState<CreateSessionProject | null>(null)
     const narrow = useNarrowViewport()
 
     const configured = new Map(props.projects.map((project, index) => [projectKey(project.machineId, project.path), index]))
@@ -255,10 +258,16 @@ export function ProjectManager(props: {
                             }]))}>
                             {visibilityAction}
                         </Button>
-                        {!project.hidden && <ProjectActions project={project} narrow={narrow} busy={busy} canMoveUp={Boolean(up)} canMoveDown={Boolean(down)}
+                        {project.hidden
+                            ? <Button type="button" size="sm" variant="outline" disabled={busy}
+                                className={`${textButton} shrink-0 px-2 text-xs text-[var(--app-badge-error-text)] max-sm:min-h-10`}
+                                aria-label={`${t('newSession.projects.delete')} · ${name} · ${project.host}`}
+                                onClick={() => setDeleteTarget(project)}>{t('newSession.projects.deleteShort')}</Button>
+                            : <ProjectActions project={project} narrow={narrow} busy={busy} canMoveUp={Boolean(up)} canMoveDown={Boolean(down)}
                             onChange={patch => update(preferencesWithUpdates(props.projects, [{ project, patch }]), false)}
                             onMove={direction => move(project, (direction === 'up' ? up : down)!)}
-                            onSelect={() => props.onSelect(project.machineId, project.path)} />}
+                            onSelect={() => props.onSelect(project.machineId, project.path)}
+                            onDelete={() => setDeleteTarget(project)} />}
                     </>}
                 </li>
             })}
@@ -289,5 +298,7 @@ export function ProjectManager(props: {
                 </li>)}
             </ul>}
         </ConfirmDialog>
+        {deleteTarget && <ProjectDeleteDialog project={deleteTarget} api={props.api} onDelete={props.removeProject}
+            onClose={() => setDeleteTarget(null)} />}
     </section>
 }
