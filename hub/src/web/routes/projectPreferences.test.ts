@@ -118,7 +118,7 @@ describe('project deletion', () => {
                 expect(f.store.messages.getMessages(id)).toHaveLength(1)
             }
             expect(f.store.projectPreferences.list('other')).toEqual([preference])
-        } finally { f.store.close() }
+        } finally { f.engine.stop(); f.store.close() }
     })
 
     it('rejects a stale confirmation and preserves matching history', async () => {
@@ -132,7 +132,7 @@ describe('project deletion', () => {
             expect(await response.json()).toMatchObject({ code: 'project_deletion_changed' })
             for (const id of [first, newSession]) expect(f.store.messages.getMessages(id)).toHaveLength(1)
             expect(f.store.projectPreferences.list('default')).toEqual([preference])
-        } finally { f.store.close() }
+        } finally { f.engine.stop(); f.store.close() }
     })
 
     it('preserves every dialog when an active session cannot be stopped', async () => {
@@ -148,7 +148,7 @@ describe('project deletion', () => {
             expect(await response.json()).toMatchObject({ code: 'project_deletion_blocked' })
             for (const id of [archived, active]) expect(f.store.messages.getMessages(id)).toHaveLength(1)
             expect(f.store.projectPreferences.list('default')).toEqual([preference])
-        } finally { f.store.close() }
+        } finally { f.engine.stop(); f.store.close() }
     })
 
     it('rolls back deleted rows and keeps the cache if removing project preferences fails', async () => {
@@ -161,6 +161,6 @@ describe('project deletion', () => {
             expect(f.store.messages.getMessages(id)).toHaveLength(1)
             expect(f.engine.getSession(id)).toBeDefined()
             expect(f.store.projectPreferences.list('default')).toEqual([preference])
-        } finally { f.store.close() }
+        } finally { f.engine.stop(); f.store.close() }
     })
 })
