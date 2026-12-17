@@ -6,6 +6,8 @@ import { getFontScaleOptions, useFontScale } from '@/hooks/useFontScale'
 import { getTerminalFontSizeOptions, useTerminalFontSize } from '@/hooks/useTerminalFontSize'
 import { getSessionListStatusModeOptions, useSessionListStatusMode } from '@/hooks/useSessionListStatusMode'
 import { useShowActiveSessionsOnly } from '@/hooks/useShowActiveSessionsOnly'
+import { getBlockedAlertModeOptions, useBlockedAlertMode } from '@/hooks/useBlockedAlertMode'
+import { unlockBlockedAlertAudioContext } from '@/lib/blockedAlertSound'
 import { usePinInProgressSessions } from '@/hooks/usePinInProgressSessions'
 import { useShowProjectGroups } from '@/hooks/useShowProjectGroups'
 import { getFreshChatsWindowOptions, useFreshChatsWindow } from '@/hooks/useFreshChatsWindow'
@@ -196,12 +198,14 @@ export default function SettingsDisplayPage() {
     const { pinInProgressSessions, setPinInProgressSessions } = usePinInProgressSessions()
     const { showProjectGroups, setShowProjectGroups } = useShowProjectGroups()
     const { freshChatsWindow, setFreshChatsWindow } = useFreshChatsWindow()
+    const { blockedAlertMode, setBlockedAlertMode } = useBlockedAlertMode()
     const { appBadgeEnabled, setAppBadgeEnabled } = useAppBadgePreference()
     const { openExternalLinksInNewTab, setOpenExternalLinksInNewTab } = useOpenExternalLinksInNewTab()
     const { preferences: sessionHeaderMetadata, setPreference: setSessionHeaderMetadata } = useSessionHeaderMetadata()
     const sessionHeaderOptions: ReadonlyArray<{ key: SessionHeaderMetadataKey; labelKey: string }> = [
         { key: 'showLabels', labelKey: 'settings.display.sessionHeader.showLabels' },
         { key: 'agent', labelKey: 'settings.display.sessionHeader.agent' },
+        { key: 'agentIcon', labelKey: 'settings.display.sessionHeader.agentIcon' },
         { key: 'branch', labelKey: 'settings.display.sessionHeader.branch' },
         { key: 'project', labelKey: 'settings.display.sessionHeader.project' },
         { key: 'machine', labelKey: 'settings.display.sessionHeader.machine' },
@@ -253,6 +257,21 @@ export default function SettingsDisplayPage() {
                     value={sessionListStatusMode}
                     options={getSessionListStatusModeOptions().map((option) => ({ value: option.value, label: t(option.labelKey) }))}
                     onChange={setSessionListStatusMode}
+                />
+                <SettingsChoiceGroup
+                    label={t('settings.display.blockedAlert')}
+                    description={t('settings.display.blockedAlert.desc')}
+                    value={blockedAlertMode}
+                    options={getBlockedAlertModeOptions().map((option) => ({ value: option.value, label: t(option.labelKey) }))}
+                    onChange={(mode) => {
+                        setBlockedAlertMode(mode)
+                        // Unlock Web Audio from THIS click/tap, the gesture
+                        // that enables sound mode — the later blocker-
+                        // arrival effect that actually plays the tone is
+                        // not a user gesture on mobile (#1717 cold-review
+                        // round 35).
+                        if (mode === 'sound') void unlockBlockedAlertAudioContext()
+                    }}
                 />
             </SettingsSection>
 

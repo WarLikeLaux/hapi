@@ -1250,11 +1250,11 @@ describe('SessionList collapse behavior', () => {
     it('does not offer a no-op collapse when required sessions exceed the preview limit', () => {
         localStorage.setItem('hapi-session-preview-limit', '2')
         localStorage.setItem('hapi-pin-in-progress-sessions', 'false')
-        const sessions = Array.from({ length: 4 }, (_, index) => makeSession({
+        const sessions = Array.from({ length: 6 }, (_, index) => makeSession({
             id: `session-${index + 1}`,
             updatedAt: 100 - index,
-            active: index > 0,
-            pendingRequestsCount: index > 0 ? 1 : 0,
+            active: index > 2,
+            pendingRequestsCount: index > 2 ? 1 : 0,
             metadata: {
                 path: '/work/hapi',
                 name: `Task ${index + 1}`,
@@ -1266,17 +1266,18 @@ describe('SessionList collapse behavior', () => {
         fireEvent.click(screen.getByTitle('/work/hapi'))
 
         expect(screen.queryByRole('button', { name: /Collapse/ })).toBeNull()
-        expect(screen.queryByRole('button', { name: /Task 1/ })).toBeNull()
+        expect(screen.getByRole('button', { name: /Task 1/ })).toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: /Task 3/ })).toBeNull()
         expect(screen.getByRole('button', { name: 'Expand 1' })).toBeInTheDocument()
 
         fireEvent.click(screen.getByRole('button', { name: 'Expand 1' }))
 
-        expect(screen.getByRole('button', { name: /Task 1/ })).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: /Task 3/ })).toBeInTheDocument()
         expect(screen.getByRole('button', { name: 'Collapse 1' })).toBeInTheDocument()
 
         fireEvent.click(screen.getByRole('button', { name: 'Collapse 1' }))
 
-        expect(screen.queryByRole('button', { name: /Task 1/ })).toBeNull()
+        expect(screen.queryByRole('button', { name: /Task 3/ })).toBeNull()
         expect(screen.queryByRole('button', { name: /Collapse/ })).toBeNull()
     })
 

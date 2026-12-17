@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 export type SessionHeaderMetadataKey =
     | 'showLabels'
     | 'agent'
+    | 'agentIcon'
     | 'project'
     | 'model'
     | 'reasoning'
@@ -19,6 +20,7 @@ export type SessionHeaderMetadataPreferences = Record<SessionHeaderMetadataKey, 
 export const DEFAULT_SESSION_HEADER_METADATA: SessionHeaderMetadataPreferences = {
     showLabels: true,
     agent: true,
+    agentIcon: true,
     project: true,
     model: true,
     reasoning: true,
@@ -49,6 +51,11 @@ function parseOverrides(raw: string | null): Partial<SessionHeaderMetadataPrefer
         const record = parsed as Record<string, unknown>
         // Before the branch setting existed, a saved true could be the old machine default.
         if (typeof record.branch !== 'boolean' && record.machine === true) delete record.machine
+        // Preserve the pre-agentIcon preference for existing browsers: before
+        // this field existed, `agent` controlled both the label and icon.
+        if (typeof record.agentIcon !== 'boolean' && typeof record.agent === 'boolean') {
+            record.agentIcon = record.agent
+        }
         return Object.fromEntries(
             Object.keys(DEFAULT_SESSION_HEADER_METADATA)
                 .filter(key => typeof record[key] === 'boolean')

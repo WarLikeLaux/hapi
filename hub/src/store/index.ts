@@ -9,6 +9,7 @@ import { MachineStore, createMachineOrderTable } from './machineStore'
 import { MessengerStore } from './messengerStore'
 import { MessageStore } from './messageStore'
 import { addMessage } from './messages'
+import { isUserInputMessage } from './sessionUserActivity'
 import { messageSearchText } from './messageSearch'
 import { decodeMessageContent } from './contentCodec'
 import { clearCachedStatements } from './statementCache'
@@ -64,7 +65,7 @@ export {
     WorkGraphValidationError
 } from './workGraph'
 
-export const SCHEMA_VERSION: number = 55
+export const SCHEMA_VERSION: number = 58
 const REQUIRED_TABLES = [
     'session_launch_requests',
     'session_groups',
@@ -213,14 +214,15 @@ export class Store {
         sessionId: string,
         localIds: string[],
         invokedAt: number,
-        namespace: string
-    ): { sessionUserActivityAt: number; newlyConsumed: boolean } {
+        namespace: string,
+        options?: { agentDelivered?: boolean }
+    ): { sessionUserActivityAt: number; newlyConsumed: boolean; consumed: number } {
         return this.db.transaction(() => {
-            const acknowledgedUserMessageAt = this.messages
-                .getUninvokedLocalMessagesByIds(sessionId, localIds)
+            const pending = this.messages.getUninvokedLocalMessagesByIds(sessionId, localIds)
+            const acknowledgedUserMessageAt = pending
                 .filter((message) => shouldRecordSessionActivity(message.content))
                 .reduce((latest, message) => Math.max(latest, message.createdAt), 0)
-            const changes = this.messages.markMessagesInvoked(sessionId, localIds, invokedAt)
+            const changes = this.messages.markMessagesInvoked(sessionId, localIds, invokedAt, options)
             if (changes > 0 && acknowledgedUserMessageAt > 0) {
                 this.sessions.recordSessionUserActivity(sessionId, acknowledgedUserMessageAt, namespace)
             }
@@ -231,7 +233,8 @@ export class Store {
             }
             return {
                 sessionUserActivityAt: session.lastUserMessageAt ?? session.createdAt,
-                newlyConsumed: changes > 0
+                newlyConsumed: changes > 0,
+                consumed: pending.filter(message => isUserInputMessage(message.content)).length
             }
         })()
     }
@@ -417,6 +420,7 @@ export class Store {
         }
         const finishMigration = () => {
             this.assertRequiredTablesPresent()
+            this.ensureUninvokedLocalMessageIndex()
             this.setUserVersion(SCHEMA_VERSION)
             console.log(`[Store] Database schema migration complete (${versions}).`)
         }
@@ -491,6 +495,9 @@ export class Store {
             52: () => this.migrateFromV52ToV53(),
             53: () => createMachineOrderTable(this.db),
             54: () => createSessionGroupTables(this.db),
+            55: () => this.migrateFromV55ToV56(),
+            56: () => this.migrateFromV56ToV57(),
+            57: () => this.migrateFromV57ToV58(),
         })
 
         if (currentVersion === 0) {
@@ -534,6 +541,7 @@ export class Store {
         }
 
         this.assertRequiredTablesPresent()
+        this.ensureUninvokedLocalMessageIndex()
     }
 
     private createSessionJobsAndRedirects(): void {
@@ -632,6 +640,16 @@ export class Store {
                 team_state_updated_at INTEGER,
                 pinned INTEGER NOT NULL DEFAULT 0,
                 global_pinned INTEGER NOT NULL DEFAULT 0,
+                last_notify_status TEXT,
+                last_notify_at INTEGER,
+                last_notify_note TEXT,
+                last_notify_cleared_at INTEGER,
+                last_notify_received_at INTEGER,
+                last_notify_cleared_author_at INTEGER,
+                last_notify_updated_at INTEGER,
+                blocked_ack_at INTEGER,
+                blocked_ack_reason TEXT,
+                blocked_ack_key TEXT,
                 active INTEGER DEFAULT 0,
                 active_at INTEGER,
                 seq INTEGER DEFAULT 0
@@ -664,6 +682,9 @@ export class Store {
                 seq INTEGER NOT NULL,
                 local_id TEXT,
                 invoked_at INTEGER,
+                received_at INTEGER,
+                agent_delivered INTEGER,
+                swept_at INTEGER,
                 scheduled_at INTEGER,
                 delivery_state TEXT NOT NULL DEFAULT 'queued',
                 FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
@@ -1614,6 +1635,94 @@ export class Store {
         `)
     }
 
+    /** Blocked-agent session-list chrome (#1717): persist the last
+     *  AGENT_NOTIFY_SUMMARY footer so the list can flag stuck agents without
+     *  re-reading messages. */
+    private migrateFromV55ToV56(): void {
+        const columns = this.getSessionColumnNames()
+        if (columns.size === 0) return
+        if (!columns.has('last_notify_status')) {
+            this.db.exec('ALTER TABLE sessions ADD COLUMN last_notify_status TEXT')
+        }
+        if (!columns.has('last_notify_at')) {
+            this.db.exec('ALTER TABLE sessions ADD COLUMN last_notify_at INTEGER')
+        }
+        if (!columns.has('last_notify_note')) {
+            this.db.exec('ALTER TABLE sessions ADD COLUMN last_notify_note TEXT')
+        }
+    }
+
+    /** Operator manual-unblock watermark + rationale (#1717). */
+    private migrateFromV56ToV57(): void {
+        const columns = this.getSessionColumnNames()
+        if (columns.size === 0) return
+        if (!columns.has('blocked_ack_at')) {
+            this.db.exec('ALTER TABLE sessions ADD COLUMN blocked_ack_at INTEGER')
+        }
+        if (!columns.has('blocked_ack_reason')) {
+            this.db.exec('ALTER TABLE sessions ADD COLUMN blocked_ack_reason TEXT')
+        }
+    }
+
+    /** Persisted clear boundary (#1717): an incoming footer older than the
+     *  turn that cleared the last one has already been answered. Survives the
+     *  turn ending and a restart, which `activeTurnStartedAt` does not. */
+    private migrateFromV57ToV58(): void {
+        const columns = this.getSessionColumnNames()
+        if (columns.size === 0) return
+        if (!columns.has('last_notify_cleared_at')) {
+            this.db.exec('ALTER TABLE sessions ADD COLUMN last_notify_cleared_at INTEGER')
+        }
+        if (!columns.has('last_notify_updated_at')) {
+            this.db.exec('ALTER TABLE sessions ADD COLUMN last_notify_updated_at INTEGER')
+        }
+        // The author time of the footer a delivery superseded, in the RUNNER's
+        // clock. Delivery nulls `last_notify_at`, so without this a footer from
+        // the already-answered turn arriving late for the first time has
+        // nothing to be measured against and walks back in. Two footers from
+        // one runner are a sound comparison; this is that, kept across the
+        // clear.
+        // The footer's HUB arrival, kept beside its runner-clock author time.
+        // Each guard then compares inside one clock domain.
+        if (!columns.has('last_notify_received_at')) {
+            this.db.exec('ALTER TABLE sessions ADD COLUMN last_notify_received_at INTEGER')
+        }
+        if (!columns.has('last_notify_cleared_author_at')) {
+            this.db.exec('ALTER TABLE sessions ADD COLUMN last_notify_cleared_author_at INTEGER')
+        }
+        if (!columns.has('blocked_ack_key')) {
+            this.db.exec('ALTER TABLE sessions ADD COLUMN blocked_ack_key TEXT')
+        }
+        // The session-end sweep stamps `invoked_at` on immediate queued rows
+        // the runtime never received, so `invoked_at` alone cannot answer "did
+        // the agent see this reply?". A dedicated marker keeps that distinction
+        // out of `delivery_state`, whose values drive dispatch and replay.
+        const messageColumns = this.getMessageColumnNames()
+        if (messageColumns.size > 0 && !messageColumns.has('swept_at')) {
+            this.db.exec('ALTER TABLE messages ADD COLUMN swept_at INTEGER')
+        }
+        // When the HUB received this message, as opposed to `created_at`, which
+        // is the agent runner's own clock preserved through transcript replay.
+        // This is what makes "did the operator's reply reach the agent after
+        // this footer arrived?" answerable: `invoked_at` is a hub stamp, so it
+        // belongs beside another hub stamp. Insertion `seq` cannot serve —
+        // allocation is MAX(seq)+1, so cancelling a queued row frees its number
+        // for reuse — and merge renumbering makes cross-session positions
+        // synthetic rather than real. A timestamp is durable under both.
+        if (messageColumns.size > 0 && !messageColumns.has('received_at')) {
+            this.db.exec('ALTER TABLE messages ADD COLUMN received_at INTEGER')
+        }
+        // Whether the delivery actually reached the agent. A locally handled
+        // slash command, a rejected or aborted prompt and a failed steer all
+        // get `invoked_at` stamped while the agent never saw them, so
+        // `invoked_at` alone wrongly reads as "the operator answered this".
+        // NULL means "written before this column existed" and keeps the old
+        // permissive reading, so an upgrade does not un-answer historical work.
+        if (messageColumns.size > 0 && !messageColumns.has('agent_delivered')) {
+            this.db.exec('ALTER TABLE messages ADD COLUMN agent_delivered INTEGER')
+        }
+    }
+
     private getSessionColumnNames(): Set<string> {
         const rows = this.db.prepare('PRAGMA table_info(sessions)').all() as Array<{ name: string }>
         return new Set(rows.map((row) => row.name))
@@ -1639,6 +1748,19 @@ export class Store {
         if (messageColumns.size > 0 && !messageColumns.has('content_revision')) {
             this.db.exec('ALTER TABLE messages ADD COLUMN content_revision INTEGER NOT NULL DEFAULT 0')
         }
+    }
+
+    /**
+     * Unversioned so databases already at the current schema version pick it
+     * up without consuming a schema version that upstream may claim.
+     */
+    private ensureUninvokedLocalMessageIndex(): void {
+        if (this.getMessageColumnNames().size === 0) return
+        this.db.exec(`
+            CREATE INDEX IF NOT EXISTS idx_messages_uninvoked_local
+                ON messages(session_id, seq)
+                WHERE invoked_at IS NULL AND local_id IS NOT NULL
+        `)
     }
 
     private getUserVersion(): number {

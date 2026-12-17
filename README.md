@@ -10,7 +10,7 @@ The `custom` branch includes the upstream through 0.37.3 and subsequent upstream
 
 | Area | What you can do |
 | --- | --- |
-| **Session list** | Find chats by project, branch or message text. Working sessions follow your activity, while Active and Recent follow agent activity. Keepalive-only and parked sessions can appear in Idle. Pins, muted chats and Hub-synced read state help you manage the same list on desktop and phone. You can mark everything read in one action or delete a project’s HAPI sessions while keeping the agents’ local transcripts. |
+| **Session list** | Find chats by project, branch or message text. Blocked collects sessions waiting for a decision, excluding muted chats and asynchronous Codex questions. Working sessions follow your activity, while Active and Recent follow agent activity. Keepalive-only and parked sessions can appear in Idle. Pins, muted chats and Hub-synced read state help you manage the same list on desktop and phone. You can mark everything read in one action or delete a project’s HAPI sessions while keeping the agents’ local transcripts. |
 | **Projects and groups** | Search, sort and pin projects, choose a workspace directory and launch one or several independent chats with shared or per-chat prompts. Named chat groups have ordered, pinnable tabs and can be parked when idle. Supported agents can discover projects, launch other agents into groups and coordinate through HAPI’s MCP tools. |
 | **Agent settings and lifecycle** | Save project and model preferences and select effort or speed where the agent supports them. Codex offers Fast and Ultrafast when the model and account allow them. Kimi can use models from the selected project’s configured providers. Supported agents can keep Russian task titles current, and users can protect titles by renaming them. Stop, reopen and restart controls let you manage sessions from Web/PWA. |
 | **Chat and phone workflow** | Expand intermediate tool calls and reasoning with **Show work**. On a phone, Enter inserts a newline by default and drafts survive switching apps. Codex’s live non-blocking questions can be answered or dismissed in a panel above the composer. Starting a newer turn clears stale questions from that panel. |
@@ -30,7 +30,7 @@ See the fork’s [Web client guide](web/README.md), [agents](docs/guide/agents.m
 
 ## Install and run this fork
 
-Build from the default branch `custom` with Bun 1.4.4. The build downloads the `tunwg` relay helper and embeds the Web client. Install and authenticate at least one supported agent separately.
+Build from the default branch `custom` with Bun 1.4.4. The build downloads the pinned `tunwg` relay helper, verifies its SHA-256 digest and embeds the Web client. Install and authenticate at least one supported agent separately.
 
 ```bash
 git clone --branch custom https://github.com/WarLikeLaux/hapi.git

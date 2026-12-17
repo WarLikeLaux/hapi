@@ -47,6 +47,13 @@ function groupIn(section: string) {
 }
 
 describe('group placement and agent icons', () => {
+    it('provides a session reference when dragging a chat into the composer', () => {
+        mount([], [chat('Working', { hasConversationContent: true })])
+        const setData = vi.fn()
+        fireEvent.dragStart(document.querySelector('[data-session-id="Working"]')!, { dataTransfer: { setData } })
+        expect(setData).toHaveBeenCalledWith('application/x-hapi-session-mention', JSON.stringify({ id: 'Working', title: 'Working' }))
+    })
+
     it('can filter to a machine whose working session is in a group', () => {
         mount(
             [

@@ -314,6 +314,13 @@ describe('SessionHeader', () => {
         expect(screen.queryByRole('menuitem', { name: /Sync Pi history/ })).toBeNull()
     })
 
+    it('can hide the agent icon without hiding the model', () => {
+        localStorage.setItem('hapi-session-header-metadata', JSON.stringify({ agentIcon: false }))
+        renderHeader(baseSession({ model: 'gpt-5' }))
+        expect(screen.queryByTestId('session-header-agent-icon')).toBeNull()
+        expect(screen.getByTestId('session-header-model')).toBeInTheDocument()
+    })
+
     it('renders and toggles the agent terminal control', () => {
         const onToggleTerminal = vi.fn()
         render(

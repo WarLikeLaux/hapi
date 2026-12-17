@@ -254,9 +254,8 @@ export function deleteScratchlistEntry(
  *      (`mergeSessionHistory`) symmetric and avoids leaving stale
  *      duplicates on the old row when it stays alive.
  *
- * Runs in a transaction so the move is atomic with respect to concurrent
- * writers. Returns counts so the caller can decide whether to fire
- * SSE patches.
+ * Runs as a standalone transaction or a savepoint when nested.
+ * Returns counts so the caller can decide whether to fire SSE patches.
  */
 export function transferScratchlistEntries(
     db: Database,
