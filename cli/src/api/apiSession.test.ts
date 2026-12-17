@@ -117,6 +117,13 @@ vi.mock('axios', () => ({
     default: {
         get: axiosHarness.get,
         post: axiosHarness.post,
+        request: async (config: { method?: string; url: string; data?: unknown }) => {
+            const method = (config.method ?? 'get').toLowerCase()
+            if (method === 'post' || method === 'put' || method === 'patch') {
+                return axiosHarness.post(config.url, config.data, config)
+            }
+            return axiosHarness.get(config.url, config)
+        },
         isAxiosError: (error: unknown) => (
             typeof error === 'object'
             && error !== null
