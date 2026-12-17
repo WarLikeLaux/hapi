@@ -1151,6 +1151,7 @@ export const ProjectPreferenceSchema = ProjectIdentitySchema.extend({
     alias: z.string().trim().max(80).nullable(),
     section: z.enum(['auto', 'work', 'recent']),
     priority: z.boolean(),
+    manualOrder: z.number().int().nonnegative().optional(),
     isDefault: z.boolean(),
     hidden: z.boolean().optional(),
 })
@@ -1158,6 +1159,9 @@ export const ProjectPreferenceSchema = ProjectIdentitySchema.extend({
 export const ProjectUpdateSchema = ProjectIdentitySchema.extend({
     alias: ProjectPreferenceSchema.shape.alias.optional(),
     section: ProjectPreferenceSchema.shape.section.optional(),
+    manualOrder: ProjectPreferenceSchema.shape.manualOrder.nullable().describe(
+        'Lower integers come first within a section and pin group, ahead of automatic projects. Use null to reset.',
+    ),
     priority: z.boolean().optional(),
     pinned: z.boolean().optional(),
     hidden: z.boolean().optional(),
@@ -1165,7 +1169,7 @@ export const ProjectUpdateSchema = ProjectIdentitySchema.extend({
     ({ priority, pinned }) => priority === undefined || pinned === undefined || priority === pinned,
     'Priority and pinned refer to the same setting and must agree',
 ).refine(
-    ({ alias, section, priority, pinned, hidden }) => [alias, section, priority, pinned, hidden].some(value => value !== undefined),
+    ({ alias, section, priority, pinned, hidden, manualOrder }) => [alias, section, priority, pinned, hidden, manualOrder].some(value => value !== undefined),
     'Specify at least one project setting',
 )
 

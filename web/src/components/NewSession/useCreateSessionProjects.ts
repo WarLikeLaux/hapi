@@ -3,7 +3,7 @@ import { useQueries } from '@tanstack/react-query'
 import type { ApiClient, ProjectPreference } from '@/api/client'
 import { getSessionUserActivityAt } from '@/components/SessionList'
 import { useMachineLabels } from '@/hooks/useMachineLabels'
-import { getProjectPaths, type SessionContextOptionsForPaths } from '@/hooks/useProjectPaths'
+import { compareProjectOrder, getProjectPaths, type SessionContextOptionsForPaths } from '@/hooks/useProjectPaths'
 import type { Machine, SessionSummary } from '@/types/api'
 
 export type ProjectPathStatus = 'available' | 'missing' | 'outside' | 'offline' | 'unknown'
@@ -21,6 +21,27 @@ export function projectKey(machineId: string, path: string): string {
 
 export function defaultProjectPreference(machineId: string, path: string): ProjectPreference {
     return { machineId, path, alias: null, section: 'auto', priority: false, isDefault: false }
+}
+
+/** Move to the target index, freezing only the affected prefix and any previously ranked tail. */
+export function moveProject(
+    preferences: readonly ProjectPreference[],
+    group: readonly ProjectPreference[],
+    from: number,
+    to: number,
+): ProjectPreference[] {
+    const ordered = [...group]
+    const [moving] = ordered.splice(from, 1)
+    ordered.splice(to, 0, moving)
+    const next = new Map(preferences.map(project => [projectKey(project.machineId, project.path), project]))
+    const end = Math.max(from, to, group.findLastIndex(project => project.manualOrder !== undefined))
+    for (let index = 0; index <= end; index++) {
+        const { machineId, path } = ordered[index]
+        const key = projectKey(machineId, path)
+        const current = next.get(key) ?? defaultProjectPreference(machineId, path)
+        next.set(key, { ...current, manualOrder: index })
+    }
+    return [...next.values()]
 }
 
 export function useCreateSessionProjects(
@@ -115,7 +136,7 @@ export function useCreateSessionProjects(
     const priority = new Map((options.projects ?? []).map((project, index) => [projectKey(project.machineId, project.path), index]))
     const sinceYesterday = Date.now() - 24 * 60 * 60 * 1000
     const comparePinsAndActivity = (a: CreateSessionProject, b: CreateSessionProject) =>
-        Number(b.priority) - Number(a.priority) ||
+        compareProjectOrder(a, b) ||
         (a.priority ? priority.get(a.key)! - priority.get(b.key)! : 0) ||
         Number(b.activity > sinceYesterday) - Number(a.activity > sinceYesterday)
     working.sort(comparePinsAndActivity)

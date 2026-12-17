@@ -34,6 +34,7 @@ function projectView(preference: ProjectPreference) {
         name: preference.alias || preference.path.split(/[/\\]/).filter(Boolean).at(-1) || preference.path,
         hidden: Boolean(preference.hidden),
         pinned: preference.priority,
+        manualOrder: preference.manualOrder ?? null,
     }
 }
 
@@ -142,7 +143,7 @@ export function createProjectPreferenceRoutes(store: Store, getSyncEngine: () =>
         const parsed = ProjectUpdateSchema.safeParse(await c.req.json().catch(() => null))
         if (!parsed.success) return c.json({ error: 'Invalid project update' }, 400)
         const namespace = c.get('namespace')
-        const { machineId, path, alias, section, priority, pinned, hidden } = parsed.data
+        const { machineId, path, alias, section, priority, pinned, hidden, manualOrder } = parsed.data
         const identity = { machineId, path }
         const preferences = store.projectPreferences.list(namespace)
         const index = preferences.findIndex(project => sameProject(project, identity))
@@ -160,6 +161,7 @@ export function createProjectPreferenceRoutes(store: Store, getSyncEngine: () =>
             alias: alias === undefined ? current.alias : alias,
             section: section ?? current.section,
             priority: pinned ?? priority ?? current.priority,
+            manualOrder: manualOrder === undefined ? current.manualOrder : manualOrder ?? undefined,
             hidden: hidden ?? current.hidden,
             isDefault: hidden ? false : current.isDefault,
         }

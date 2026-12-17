@@ -73,6 +73,7 @@ const mocks = vi.hoisted(() => ({
     nextModelValue: 'gpt-5.6-terra',
     refetchSessions: vi.fn(),
     addToast: vi.fn(),
+    saveProjects: vi.fn(),
     projectPreferences: [] as import('@/api/client').ProjectPreference[],
     sessions: [] as SessionSummary[],
     projectsLoading: false,
@@ -105,7 +106,7 @@ vi.mock('@/lib/use-translation', () => ({
         return (modelManagerLabels[key] ?? key).replace('{model}', params?.model ?? '')
     } })
 }))
-vi.mock('@/hooks/useProjectPreferences', () => ({ useProjectPreferences: () => ({ projects: mocks.projectPreferences, loading: mocks.projectsLoading, error: null, save: vi.fn() }) }))
+vi.mock('@/hooks/useProjectPreferences', () => ({ useProjectPreferences: () => ({ projects: mocks.projectPreferences, loading: mocks.projectsLoading, error: null, save: mocks.saveProjects }) }))
 vi.mock('@/lib/toast-context', () => ({
     useToast: () => ({ addToast: mocks.addToast })
 }))
@@ -434,6 +435,7 @@ const api = {
 
 describe('NewSession launch preferences', () => {
     beforeEach(() => {
+        mocks.saveProjects.mockReset().mockResolvedValue(undefined)
         mocks.projectPreferences = []
         mocks.sessions = []
         mocks.projectsLoading = false
@@ -790,6 +792,53 @@ describe('NewSession launch preferences', () => {
         expect(screen.getByRole('textbox', { name: 'newSession.directory' })).toHaveAccessibleDescription('Current machine')
         const groupName = screen.getByRole('textbox', { name: /^groups\.name(?: |$)/ })
         expect(groupName.compareDocumentPosition(projects) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    })
+
+    it('moves chips across machines, keeps pins first and restores automatic activity order', async () => {
+        const path = '/code/same'
+        const pin = { machineId: machine.id, path: '/code/pin', alias: 'A', section: 'recent', priority: true, isDefault: true } as const
+        const hidden = { ...pin, path: '/code/hidden', hidden: true, isDefault: false }
+        mocks.projectPreferences = [pin, hidden]
+        mocks.sessions = [
+            { id: 'local', metadata: { path, machineId: machine.id }, lastUserMessageAt: 20 },
+            { id: 'remote', metadata: { path, machineId: secondMachine.id }, lastUserMessageAt: 10 },
+        ] as SessionSummary[]
+        const page = () => render(<NewSession api={api} machines={[machine, secondMachine]}
+            initialMachineId={machine.id} initialDirectory={pin.path} onSuccess={mocks.onSuccess} onCancel={() => {}} />)
+        const action = (name: string) => screen.findByRole('button', { name: 'newSession.projects.' + name })
+        const local = path + ' · Current machine'
+        const remote = path + ' · New machine'
+        const labels = () => within(screen.getByRole('region', { name: 'newSession.projects.title' }))
+            .getAllByRole('button', { name: / · / }).map(button => button.getAttribute('aria-label'))
+        const first = page()
+        fireEvent.click(await action('reorder'))
+        fireEvent.click(screen.getByRole('button', { name: remote }))
+        expect(screen.getByRole('button', { name: '/code/pin · Current machine' })).toBeDisabled()
+        fireEvent.click(screen.getByRole('button', { name: local }))
+        await waitFor(() => expect(mocks.saveProjects).toHaveBeenCalledTimes(1))
+        expect(screen.getByRole('textbox', { name: 'newSession.directory' })).toHaveValue(pin.path)
+        mocks.projectPreferences = mocks.saveProjects.mock.calls[0][0]
+        expect(mocks.projectPreferences).toEqual([pin, hidden,
+            expect.objectContaining({ machineId: secondMachine.id, path, manualOrder: 0 }),
+            expect.objectContaining({ machineId: machine.id, path, manualOrder: 1 }),
+        ])
+        first.unmount()
+
+        mocks.sessions = [...mocks.sessions, { id: 'new', metadata: { path: '/code/new', machineId: machine.id }, lastUserMessageAt: Date.now() } as SessionSummary]
+        const second = page()
+        fireEvent.click(await action('reorder'))
+        expect(labels()).toEqual(['/code/pin · Current machine', remote, local, '/code/new · Current machine'])
+        fireEvent.click(await action('resetOrder'))
+        await waitFor(() => expect(mocks.saveProjects).toHaveBeenCalledTimes(2))
+        mocks.projectPreferences = mocks.saveProjects.mock.calls[1][0]
+        expect(mocks.projectPreferences.every(project => project.manualOrder === undefined)).toBe(true)
+        second.unmount()
+
+        page()
+        await action('reorder')
+        expect(labels()).toEqual(['/code/pin · Current machine', '/code/new · Current machine', local, remote])
+        fireEvent.click(screen.getByRole('button', { name: remote }))
+        expect(screen.getByRole('textbox', { name: 'newSession.directory' })).toHaveAccessibleDescription('New machine')
     })
 
     it('chooses, browses and launches the project on its machine when both machines have the same path', async () => {

@@ -2399,6 +2399,8 @@ export function NewSession(props: {
             {!props.editor && !modelManagerOpen && !projectManagerOpen ? <div>
                 {hasProjectShortcuts || props.machines.length > 0 || projectPicker.projects.length > 0 ? <div className="px-3 pt-3">
                     <MachineProjectShortcuts working={projectPicker.working} recent={projectPicker.recent}
+                        preferences={projectPreferences.projects}
+                        save={projectPreferences.error || projectPreferences.loading || sessionsLoading || projectPicker.checking ? undefined : projectPreferences.save}
                         checking={projectPicker.checking} machineId={machineId} directory={trimmedDirectory}
                         isDisabled={isFormDisabled} onSelect={handleMachineProjectClick} />
                 </div> : props.machines.length === 0 ? <p role="status" className="px-3 pt-3 text-xs text-[var(--app-hint)]">

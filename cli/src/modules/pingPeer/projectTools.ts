@@ -41,7 +41,7 @@ function projectTool<Schema extends z.ZodType>(
 
 export const projectTools = [
     projectTool('list_projects',
-        'List HAPI projects grouped by machine, including hidden projects, saved shortcuts with zero chats, and projects inferred from chat history. Includes chat counts, display names, defaults, section, priority/pin and folder status. Read-only.',
+        'List HAPI projects grouped by machine, including hidden projects, saved shortcuts with zero chats, and projects inferred from chat history. Includes chat counts, display names, defaults, section, priority/pin, manualOrder (null for automatic) and folder status. Read-only.',
         z.object({
             machineId: identitySchema.shape.machineId.optional(),
             checkFolders: z.boolean().optional().describe('Check paths through online runners. Default true. Set false to skip checks.'),
@@ -65,7 +65,7 @@ export const projectTools = [
         async (hub, args) => ({ data: await hub.delete(shortcut, args) }),
     ),
     projectTool('update_project',
-        'Change a project display name (alias, null restores the folder name), section, visibility (hidden), or pin/priority. Pin and priority are two names for the same setting. Hiding clears the default flag and preserves chats.',
+        'Change a project display name (alias, null restores the folder name), section, visibility (hidden), pin/priority or manualOrder. Lower nonnegative integers come first within each section and pin group across machines. Use null to restore automatic order. Pin and priority are two names for the same setting. Hiding clears the default flag and preserves chats.',
         ProjectUpdateSchema,
         async (hub, args) => ({ data: await hub.patch(shortcut, args) }),
     ),

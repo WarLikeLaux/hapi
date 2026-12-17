@@ -8,7 +8,7 @@ import { getProjectLabelHue } from '@/components/SessionRowSummary'
 import { useTranslation } from '@/lib/use-translation'
 import { basename } from '@/utils/path'
 import { DirectoryInput } from './DirectoryInput'
-import type { CreateSessionProject } from './useCreateSessionProjects'
+import { useProjectReorder, type ProjectChipOrder, type ProjectOrderProps } from './useProjectReorder'
 
 
 function CodexImportIcon(props: { className?: string }) {
@@ -49,14 +49,18 @@ function PathChip(props: {
     selected?: boolean
     host?: string
     offline?: string
+    order?: ProjectChipOrder
 }) {
     return (
         <button
-            key={props.path}
+            {...props.order?.drag}
+            data-dragging={props.order?.dragging || undefined}
+            data-target={props.order?.target || undefined}
+            data-editing={props.order?.editing || undefined}
             type="button"
-            onClick={() => props.onPathClick(props.path)}
+            onClick={() => props.order?.editing ? props.order.pick() : props.onPathClick(props.path)}
             disabled={props.isDisabled}
-            className="inline-flex max-w-full shrink-0 items-center gap-1.5 rounded-[5px] border border-[var(--session-project-border)] bg-[var(--session-project-bg)] px-2 py-1 text-xs font-medium leading-tight text-[var(--session-project-fg)] transition-[filter] hover:brightness-110 aria-pressed:ring-1 aria-pressed:ring-[var(--app-link)] disabled:opacity-50"
+            className="inline-flex max-w-full shrink-0 data-[dragging]:opacity-50 data-[editing]:min-h-9 data-[target]:outline-2 data-[target]:outline-offset-2 data-[target]:outline-[var(--app-link)] items-center gap-1.5 rounded-[5px] border border-[var(--session-project-border)] bg-[var(--session-project-bg)] px-2 py-1 text-xs font-medium leading-tight text-[var(--session-project-fg)] transition-[filter] hover:brightness-110 aria-pressed:ring-1 aria-pressed:ring-[var(--app-link)] disabled:opacity-50"
             style={{
                 // Same hue hashing as the session list project
                 // badges, so one project keeps its color in both.
@@ -66,8 +70,9 @@ function PathChip(props: {
             } as CSSProperties}
             title={props.host ? `${props.host} · ${props.path}` : props.path}
             aria-label={props.host ? [props.path, props.host, props.offline].filter(Boolean).join(' · ') : props.path}
-            aria-pressed={props.selected}
+            aria-pressed={props.order?.editing ? props.order.selected : props.selected}
         >
+            {props.order?.pinned && <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 16v5m-6-5h12l-3-4V5h2V3H7v2h2v7z" /></svg>}
             <span className="max-w-[200px] truncate">{props.aliases?.[props.path] || basename(props.path)}</span>
             {props.host ? <span className="flex shrink-0 items-center gap-1 border-l border-current/25 pl-1.5 text-[10px]">
                 <MachineDeviceIcon label={props.host.toUpperCase()} />
@@ -110,6 +115,7 @@ function ResponsivePathRow<T>(props: {
     label: string
     moreLabel: string
     isDisabled: boolean
+    expanded?: boolean
     items: readonly T[]
     renderChip: (item: T, measurement: boolean, close?: () => void) => React.ReactNode
 }) {
@@ -161,7 +167,8 @@ function ResponsivePathRow<T>(props: {
         void document.fonts?.ready.then(measure)
         return () => { disposed = true; observer?.disconnect(); wide.removeEventListener('change', measure) }
     }, [props.items, props.renderChip])
-    const remaining = props.items.slice(visibleCount)
+    const count = props.expanded ? props.items.length : visibleCount
+    const remaining = props.items.slice(count)
     const more = <button type="button" disabled={props.isDisabled} aria-label={props.moreLabel} title={props.moreLabel}
         className="flex h-[25px] w-8 shrink-0 items-center justify-center rounded-[5px] border border-[var(--app-border)] text-[var(--app-hint)] hover:bg-[var(--app-subtle-bg)] focus-visible:outline-2 focus-visible:outline-[var(--app-link)] disabled:opacity-50">
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.5" /><circle cx="12" cy="12" r="1.5" /><circle cx="19" cy="12" r="1.5" /></svg>
@@ -176,7 +183,7 @@ function ResponsivePathRow<T>(props: {
             </div>
         </div>
         <div ref={container} role="group" aria-labelledby={labelId} className="flex min-w-0 flex-wrap gap-2">
-            {props.items.slice(0, visibleCount).map(item => props.renderChip(item, false))}
+            {props.items.slice(0, count).map(item => props.renderChip(item, false))}
             {remaining.length ? <Popover.Root open={open && !props.isDisabled} onOpenChange={setOpen}>
                 <Popover.Trigger asChild>{more}</Popover.Trigger>
                 <Popover.Portal><Popover.Content aria-label={props.moreLabel} side="bottom" align="end" sideOffset={6} collisionPadding={12}
@@ -188,19 +195,28 @@ function ResponsivePathRow<T>(props: {
     </div>
 }
 
-export function MachineProjectShortcuts(props: {
-    working: readonly CreateSessionProject[]
-    recent: readonly CreateSessionProject[]
+export function MachineProjectShortcuts(props: ProjectOrderProps & {
     checking: boolean
     machineId: string | null
     directory: string
-    isDisabled: boolean
     onSelect: (machineId: string, path: string) => void
 }) {
     const { t } = useTranslation()
     const labelId = useId()
+    const order = useProjectReorder(props)
+    const action = 'min-h-8 rounded px-2 text-xs font-medium text-[var(--app-link)] hover:bg-[var(--app-subtle-bg)] disabled:opacity-50'
     return <section aria-labelledby={labelId} className="flex flex-col gap-1">
-        <h2 id={labelId} className="text-sm font-medium">{t('newSession.projects.title')}</h2>
+        <div className="flex items-center gap-1">
+            <h2 id={labelId} className="mr-auto text-sm font-medium">{t('newSession.projects.title')}</h2>
+            {order.editing && order.manual && <button type="button" className={action} disabled={!order.enabled}
+                onClick={order.reset}>{t('newSession.projects.resetOrder')}</button>}
+            {order.show && <button type="button" className={action} disabled={order.editing ? order.busy : !order.enabled}
+                onClick={order.toggle}>{t(order.editing ? 'newSession.projects.done' : 'newSession.projects.reorder')}</button>}
+        </div>
+        {order.editing && <p role="status" className="text-xs text-[var(--app-hint)]">
+            {t(order.picking ? 'newSession.projects.pickTarget' : 'newSession.projects.pickSource')}
+        </p>}
+        {order.error && <p role="alert" className="text-xs text-red-500">{t('newSession.projects.error')}</p>}
         {props.checking && !props.working.length && !props.recent.length
             ? <p role="status" className="text-xs text-[var(--app-hint)]">{t('newSession.projects.checking')}</p>
             : null}
@@ -208,18 +224,22 @@ export function MachineProjectShortcuts(props: {
             { label: t('newSession.working'), projects: props.working },
             { label: t('newSession.recent'), projects: props.recent },
         ]).map(({ label, projects }) => <ResponsivePathRow key={label} label={label}
-            items={projects} isDisabled={props.isDisabled}
+            items={projects} expanded={order.editing} isDisabled={props.isDisabled}
             moreLabel={t('newSession.projects.moreProjects', { list: label })}
-            renderChip={(project, measurement, close) => <PathChip
-                key={project.key}
-                path={project.path}
-                host={project.host}
-                offline={project.status === 'offline' ? t('newSession.projects.offline') : undefined}
-                aliases={project.alias ? { [project.path]: project.alias } : undefined}
-                isDisabled={measurement || props.isDisabled || project.status !== 'available'}
-                selected={!measurement && project.machineId === props.machineId && project.path === props.directory}
-                onPathClick={path => { props.onSelect(project.machineId, path); close?.() }}
-            />} />)}
+            renderChip={(project, measurement, close) => {
+                const chip = measurement ? undefined : order.chip(project)
+                return <PathChip
+                    order={chip}
+                    key={project.key}
+                    path={project.path}
+                    host={project.host}
+                    offline={project.status === 'offline' ? t('newSession.projects.offline') : undefined}
+                    aliases={project.alias ? { [project.path]: project.alias } : undefined}
+                    isDisabled={measurement || props.isDisabled || (chip?.editing ? chip.disabled : project.status !== 'available')}
+                    selected={!measurement && project.machineId === props.machineId && project.path === props.directory}
+                    onPathClick={path => { props.onSelect(project.machineId, path); close?.() }}
+                />
+            }} />)}
     </section>
 }
 

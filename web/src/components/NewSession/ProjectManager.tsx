@@ -4,11 +4,12 @@ import type { ApiClient, ProjectIdentity, ProjectPreference } from '@/api/client
 import { CloseIcon, PlusIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
+import { compareProjectOrder } from '@/hooks/useProjectPaths'
 import { useNarrowViewport } from '@/hooks/useNarrowViewport'
 import { useTranslation } from '@/lib/use-translation'
 import { ProjectDeleteDialog } from './ProjectDeleteDialog'
 import { ProjectActions, ProjectFolderStatus, ProjectGlyph, ProjectMachineBadge, projectControl, projectIconButton, projectName } from './ProjectManagerControls'
-import { defaultProjectPreference, projectKey, type CreateSessionProject } from './useCreateSessionProjects'
+import { defaultProjectPreference, moveProject, projectKey, type CreateSessionProject } from './useCreateSessionProjects'
 
 const textButton = 'border-transparent text-[var(--app-hint)] hover:text-[var(--app-fg)]'
 const segmentButton = 'inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[var(--app-hint)] transition-colors hover:text-[var(--app-fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)] aria-pressed:bg-[var(--app-bg)] aria-pressed:text-[var(--app-fg)] aria-pressed:shadow-sm'
@@ -57,7 +58,7 @@ export function ProjectManager(props: {
     const narrow = useNarrowViewport()
 
     const configured = new Map(props.projects.map((project, index) => [projectKey(project.machineId, project.path), index]))
-    const priority = props.projects.filter(project => project.priority && !project.hidden)
+    const priority = props.projects.filter(project => project.priority && !project.hidden).sort(compareProjectOrder)
     const hiddenCount = props.knownProjects.filter(project => project.hidden).length
     const nameOrder = (a: CreateSessionProject, b: CreateSessionProject) =>
         projectName(a).localeCompare(projectName(b)) ||
@@ -70,7 +71,7 @@ export function ProjectManager(props: {
         .sort((a, b) => {
             if (sort === 'activity') return b.activity - a.activity || nameOrder(a, b)
             if (sort === 'priority') {
-                return Number(b.priority) - Number(a.priority)
+                return compareProjectOrder(a, b)
                     || (a.priority ? configured.get(a.key)! - configured.get(b.key)! : 0)
                     || nameOrder(a, b)
             }
@@ -96,15 +97,6 @@ export function ProjectManager(props: {
         } finally {
             setBusy(false)
         }
-    }
-
-    function move(project: CreateSessionProject, target: ProjectPreference) {
-        const index = configured.get(project.key)!
-        const other = configured.get(projectKey(target.machineId, target.path))!
-        const next = [...props.projects]
-        next[index] = props.projects[other]
-        next[other] = props.projects[index]
-        return update(next, false)
     }
 
     async function hideSelected() {
@@ -265,7 +257,7 @@ export function ProjectManager(props: {
                                 onClick={() => setDeleteTarget(project)}>{t('newSession.projects.deleteShort')}</Button>
                             : <ProjectActions project={project} narrow={narrow} busy={busy} canMoveUp={Boolean(up)} canMoveDown={Boolean(down)}
                             onChange={patch => update(preferencesWithUpdates(props.projects, [{ project, patch }]), false)}
-                            onMove={direction => move(project, (direction === 'up' ? up : down)!)}
+                            onMove={direction => update(moveProject(props.projects, priority, index, index + (direction === 'up' ? -1 : 1)), false)}
                             onSelect={() => props.onSelect(project.machineId, project.path)}
                             onDelete={() => setDeleteTarget(project)} />}
                     </>}

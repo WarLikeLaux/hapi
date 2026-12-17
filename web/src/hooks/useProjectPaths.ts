@@ -35,6 +35,12 @@ function isWorkPath(path: string, options: SessionContextOptionsForPaths): boole
     }) === 'work'
 }
 
+// Ranked projects lead their own pin group. Ties keep the existing automatic rules.
+export function compareProjectOrder(a?: ProjectPreference, b?: ProjectPreference): number {
+    return Number(Boolean(b?.priority)) - Number(Boolean(a?.priority))
+        || (a?.manualOrder === b?.manualOrder ? 0 : (a?.manualOrder ?? Infinity) - (b?.manualOrder ?? Infinity))
+}
+
 interface PathStats {
     latestActivity: number
     totalSessions: number
@@ -92,7 +98,8 @@ export function getProjectPaths(
         }))
 
     const priority = new Map(configured.filter(project => project.priority).map((project, index) => [project.path, index]))
-    const comparePriority = (a: string, b: string) => (priority.get(a) ?? Infinity) - (priority.get(b) ?? Infinity)
+    const comparePriority = (a: string, b: string) => compareProjectOrder(preferences.get(a), preferences.get(b))
+        || (priority.get(a) ?? 0) - (priority.get(b) ?? 0)
     // Working: highest lifetime session count first; recent activity breaks ties.
     const workPaths = classified
         .filter((entry) => entry.isWork)
