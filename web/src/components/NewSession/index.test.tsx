@@ -379,26 +379,14 @@ vi.mock('./AgyModelSelector', () => ({
         </>
     )
 }))
-vi.mock('./EffortField', () => ({
-    EffortField: (props: { agent: string; effort: string; reasoningEffort: string; agyOptions?: Array<{ value: string; label: string }>; onEffortChange: (v: string) => void; codexOptions?: Array<{ value: string; label: string }>; opencodeOptions?: Array<{ value: string; label: string }>; opencodeVariantOptions?: string[] | null; onReasoningEffortChange: (v: string) => void }) => (
-        props.agent === 'codex' ? <div role="group" aria-label="newSession.effort">
-            {props.codexOptions?.map((option) => <button key={option.value} type="button" aria-pressed={props.reasoningEffort === option.value} onClick={() => props.onReasoningEffortChange(option.value)}>{option.label}</button>)}
-        </div> : <>
-            <div data-testid="launch-effort">{props.effort}</div>
-            {props.agyOptions?.length ? <select data-testid="agy-effort-options" value={props.effort} onChange={(event) => props.onEffortChange(event.target.value)}>
-                <option value="auto">Default</option>
-                {props.agyOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-            </select> : null}
-            <div data-testid="opencode-variants">{props.opencodeVariantOptions?.join(',') ?? 'static'}</div>
-            {props.agent === 'opencode' ? <div role="group" aria-label="newSession.effort">
-                {props.opencodeOptions?.map(option => <button key={option.value} type="button" aria-pressed={props.reasoningEffort === option.value} onClick={() => props.onReasoningEffortChange(option.value)}>{option.label}</button>)}
-            </div> : null}
-            <button type="button" data-testid="reasoning" onClick={() => props.onReasoningEffortChange('high')}>
-                {props.reasoningEffort}
-            </button>
-        </>
-    )
-}))
+vi.mock('./EffortField', async (importOriginal) => {
+    const { EffortField } = await importOriginal<typeof import('./EffortField')>()
+    return {
+        EffortField: (props: Parameters<typeof EffortField>[0]) => props.agent === 'codex' || props.agent === 'opencode'
+            ? <EffortField {...props} />
+            : <div data-testid="launch-effort">{props.effort}</div>
+    }
+})
 vi.mock('./ModelSelector', () => ({
     ModelSelector: (props: {
         model: string
@@ -1646,7 +1634,7 @@ describe('NewSession launch preferences', () => {
 
         await waitFor(() => {
             expect(screen.getByRole('button', { name: 'GPT-6.1 Terra' })).toHaveAttribute('aria-pressed', 'true')
-            expect(within(screen.getByRole('group', { name: 'newSession.effort' })).queryByRole('button', { pressed: true })).toBeNull()
+            expect(within(screen.getByRole('group', { name: 'newSession.effort' })).getByRole('button', { pressed: true })).toHaveTextContent('Low')
         })
     })
 
@@ -1879,7 +1867,7 @@ describe('NewSession launch preferences', () => {
         expect(screen.getByRole('button', { name: 'GPT-6.1 Terra' })).toHaveAttribute('aria-pressed', 'true')
         expect(screen.getByRole('button', { name: 'GPT-6 Sol' })).toHaveAttribute('aria-pressed', 'false')
         expect(screen.getByRole('button', { name: 'GPT-6.1 Sol' })).toHaveAttribute('aria-pressed', 'false')
-        expect(within(screen.getByRole('group', { name: 'newSession.effort' })).queryByRole('button', { pressed: true })).toBeNull()
+        expect(within(screen.getByRole('group', { name: 'newSession.effort' })).getByRole('button', { pressed: true })).toHaveTextContent('Low')
         expect(screen.getByRole('button', { name: 'misc.fastModeFast' })).toHaveAttribute('aria-pressed', 'true')
         expect(screen.getByRole('button', { name: 'GPT-6 Luna' })).toHaveAttribute('aria-pressed', 'false')
         expect(screen.queryByRole('button', { name: 'GPT-6 Astra' })).toBeNull()
@@ -2828,6 +2816,100 @@ describe('NewSession launch preferences', () => {
         })))
     })
 
+    it('hides Effort for a Codex model with no levels, even with a saved preference', async () => {
+        mocks.useRealCatalogHooks = true
+        const id = 'gpt-6.1-terra'
+        mocks.modelPreferences = [{ agent: 'codex', modelId: id, pinned: true, alias: null, reasoningEffort: 'max' }]
+        const catalogApi = {
+            ...api,
+            getMachineCodexModels: async () => ({
+                success: true, models: [{ id, displayName: 'Terra', isDefault: true, supportedReasoningEfforts: [] }]
+            }),
+        } as unknown as ApiClient
+        render(<NewSession initialAgent="codex" api={catalogApi} machines={[machine]} initialMachineId={machine.id}
+            initialDirectory={'C:\\repo'} onSuccess={mocks.onSuccess} onCancel={() => {}} />)
+        await waitFor(() => expect(screen.queryByRole('group', { name: 'newSession.effort' })).toBeNull())
+    })
+
+    it('offers retry on OpenCode discovery failure and accepts a genuine single variant', async () => {
+        mocks.useRealCatalogHooks = true
+        const modelId = OPENCODE_HARDCODED_MODEL_ID
+        const catalogApi = {
+            ...api,
+            getMachineOpencodeModelsForCwd: async () => ({ success: true, availableModels: [{ modelId }] }),
+            getMachineOpencodeModelVariants: vi.fn()
+                .mockResolvedValueOnce({ success: false, error: 'Offline' })
+                .mockResolvedValue({ success: true, variants: { [modelId]: ['high'] } }),
+        } as unknown as ApiClient
+        render(<NewSession initialAgent="opencode" api={catalogApi} machines={[machine]} initialMachineId={machine.id}
+            initialDirectory={'C:\\repo'} onSuccess={mocks.onSuccess} onCancel={() => {}} />)
+        const effort = within(await screen.findByRole('group', { name: 'newSession.effort' }))
+        expect(await effort.findByText('newSession.effortUnavailable')).toBeVisible()
+        fireEvent.click(effort.getByRole('button', { name: 'button.retry' }))
+        expect(await effort.findByRole('button', { pressed: true })).toHaveTextContent('High')
+        expect(effort.getAllByRole('button')).toHaveLength(1)
+    })
+
+    it('retries an empty OpenCode catalog without presenting the saved Max as the whole list', async () => {
+        mocks.useRealCatalogHooks = true
+        const modelId = 'opencode-go/muse-ember-1.1'
+        mocks.modelPreferences = [{ agent: 'opencode', modelId, pinned: true, alias: 'Ember', reasoningEffort: 'max' }]
+        const getMachineOpencodeModelVariants = vi.fn()
+            .mockResolvedValueOnce({ success: true, variants: {} })
+            .mockResolvedValue({ success: true, variants: { [modelId]: ['minimal', 'high', 'max'] } })
+        const catalogApi = {
+            ...api,
+            getMachineOpencodeModelsForCwd: async () => ({ success: true, availableModels: [{ modelId }] }),
+            getMachineOpencodeModelVariants,
+        } as unknown as ApiClient
+        render(<NewSession initialAgent="opencode" api={catalogApi} machines={[machine]} initialMachineId={machine.id}
+            initialDirectory={'C:\\repo'} onSuccess={mocks.onSuccess} onCancel={() => {}} />)
+        fireEvent.click(await screen.findByRole('button', { name: 'Ember' }))
+        await waitFor(() => expect(getMachineOpencodeModelVariants).toHaveBeenCalledTimes(1))
+        const effort = within(screen.getByRole('group', { name: 'newSession.effort' }))
+        expect(effort.getByRole('status')).toHaveTextContent('loading')
+        expect(effort.queryByRole('button', { name: 'Max' })).toBeNull()
+        expect(await effort.findByRole('button', { name: 'Minimal' }, { timeout: 2500 })).toBeVisible()
+        expect(effort.getByRole('button', { pressed: true })).toHaveTextContent('Max')
+        expect(getMachineOpencodeModelVariants).toHaveBeenCalledTimes(2)
+    })
+
+    it('uses only the selected model’s levels through All agents, specific filters and back', async () => {
+        const ember = 'opencode-go/muse-ember-1.1'
+        const giga = 'gigachat/GigaChat-4-708B-A41B'
+        mocks.modelPreferences = [
+            { agent: 'opencode', modelId: ember, pinned: true, alias: 'Ember', reasoningEffort: 'max' },
+            { agent: 'opencode', modelId: giga, pinned: true, alias: 'GigaChat', reasoningEffort: 'max' },
+            { agent: 'codex', modelId: 'gpt-6-sol', pinned: true, alias: 'Sol', reasoningEffort: 'max' },
+        ]
+        mocks.opencodeVariants = { [ember]: ['minimal', 'max'], [giga]: ['low', 'high'] }
+        render(<NewSession api={api} machines={[machine]} initialMachineId={machine.id}
+            initialDirectory={'C:\\repo'} onSuccess={mocks.onSuccess} onCancel={() => {}} />)
+        await act(async () => {})
+        const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+        const effort = () => within(screen.getByRole('group', { name: 'newSession.effort' }))
+        const selected = () => effort().getByRole('button', { pressed: true })
+        expect(screen.getByRole('radio', { name: 'newSession.allAgents' })).toBeChecked()
+        click('Ember')
+        expect(selected()).toHaveTextContent('Max')
+        click('Minimal')
+        click('Sol')
+        expect(selected()).toHaveTextContent('Medium')
+        expect(effort().queryByRole('button', { name: 'Max' })).toBeNull()
+        click('High')
+        click('GigaChat')
+        expect(selected()).toHaveTextContent('newSession.model.default')
+        expect(effort().queryByRole('button', { name: 'Max' })).toBeNull()
+        click('Gemini 4 Argon')
+        expect(screen.queryByRole('group', { name: 'newSession.effort' })).toBeNull()
+        click('Ember')
+        expect(selected()).toHaveTextContent('Max')
+        fireEvent.click(screen.getByRole('radio', { name: 'Codex' }))
+        expect(selected()).toHaveTextContent('Medium')
+        fireEvent.click(screen.getByRole('radio', { name: 'OpenCode' }))
+        expect(selected()).toHaveTextContent('Max')
+    })
+
     it('uses saved OpenCode effort for each model and allows a launch override', async () => {
         mocks.directoryExists = true
         savePreferredAgent('opencode')
@@ -2944,23 +3026,29 @@ describe('NewSession launch preferences', () => {
         render(<NewSession initialAgent="opencode" api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
         await act(async () => {})
 
-        fireEvent.click(screen.getByTestId('reasoning'))
-        await waitFor(() => expect(screen.getByTestId('opencode-variants')).toHaveTextContent('low,medium,high'))
+        const effort = within(screen.getByRole('group', { name: 'newSession.effort' }))
+        fireEvent.click(effort.getByRole('button', { name: 'Medium' }))
+        expect(effort.getByRole('button', { pressed: true })).toHaveTextContent('Medium')
         expect(mocks.opencodeVariantsEnabled).toBe(true)
     })
 
     it('waits for OpenCode variants before launching a non-default effort', async () => {
         savePreferredAgent('opencode')
-        mocks.opencodeVariantsLoading = true
-        const view = render(<NewSession initialAgent="opencode" api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
+        mocks.opencodeVariants = { 'opencode-go/gemini-4-argon': ['low', 'high'] }
+        const form = () => <NewSession initialAgent="opencode" api={api} machines={[machine]} initialMachineId={machine.id}
+            initialDirectory={'C:\\repo'} onSuccess={mocks.onSuccess} onCancel={() => {}} />
+        const view = render(form())
         await act(async () => {})
-
-        fireEvent.click(screen.getByTestId('reasoning'))
+        fireEvent.click(screen.getByRole('button', { name: 'Low' }))
+        mocks.opencodeVariantsLoading = true
+        mocks.opencodeVariants = null
+        view.rerender(form())
         expect(screen.getByTestId('create')).toBeDisabled()
 
         mocks.opencodeVariantsLoading = false
         mocks.opencodeVariants = { 'opencode-go/gemini-4-argon': ['high'] }
-        view.rerender(<NewSession initialAgent="opencode" api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
+        view.rerender(form())
+        expect(screen.getByRole('button', { name: 'High' })).toHaveAttribute('aria-pressed', 'true')
         await waitFor(() => expect(screen.getByTestId('create')).toBeEnabled())
     })
 
@@ -3716,7 +3804,7 @@ describe('NewSession fork launch defaults', () => {
         fireEvent.click(screen.getByRole('button', { name: 'GPT-6.1 Sol' }))
         fireEvent.click(screen.getByRole('button', { name: 'GPT-6 Sol' }))
         fireEvent.click(screen.getByRole('button', { name: 'GPT-6.1 Sol' }))
-        expect(within(screen.getByRole('group', { name: 'newSession.effort' })).queryByRole('button', { pressed: true })).toBeNull()
+        expect(within(screen.getByRole('group', { name: 'newSession.effort' })).getByRole('button', { pressed: true })).toHaveTextContent('High')
         fireEvent.click(screen.getByTestId('create'))
         await waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({ model: 'gpt-6.1-sol', modelReasoningEffort: undefined, serviceTier: 'fast' })))
     })
@@ -3773,7 +3861,7 @@ describe('NewSession fork launch defaults', () => {
         render(<NewSession api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
         await act(async () => {})
         expect(screen.getByRole('button', { name: 'GPT-6.1 Terra' })).toHaveAttribute('aria-pressed', 'true')
-        expect(within(screen.getByRole('group', { name: 'newSession.effort' })).queryByRole('button', { pressed: true })).toBeNull()
+        expect(within(screen.getByRole('group', { name: 'newSession.effort' })).getByRole('button', { pressed: true })).toHaveTextContent('Low')
         expect(screen.getByRole('button', { name: 'misc.fastModeFast' })).toHaveAttribute('aria-pressed', 'true')
         fireEvent.click(screen.getByTestId('create'))
         await waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({ model: 'gpt-6.1-terra', modelReasoningEffort: undefined, serviceTier: 'fast' })))

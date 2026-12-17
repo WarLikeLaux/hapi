@@ -132,6 +132,26 @@ function codexCreateModelOrDefault(model: string | null | undefined): string {
         ? CODEX_DEFAULT_MODEL_ID : model
 }
 
+// A preference can select a level, but must never add one to the catalog.
+// While discovery is pending, preserve the draft without inventing buttons.
+function supportedEffort(levels: string[] | null, ...choices: Array<string | null | undefined>) {
+    return choices.find(value => value && value !== 'default' && (!levels || levels.includes(value))) ?? undefined
+}
+
+function effortOptions(levels: string[] | null, defaultLevel: string | undefined, defaultLabel: string) {
+    if (!levels?.length) return []
+    const options = levels.map(value => ({ value, label: formatCodexReasoningEffortLabel(value) }))
+    if (!defaultLevel) options.unshift({ value: 'default', label: defaultLabel })
+    return options
+}
+
+function opencodeLevels(catalog: Record<string, string[]> | null, id: string) {
+    // Preserve Spark's existing fallback when the native catalog omits it.
+    if (catalog?.[id]) return catalog[id]
+    if (id === MUSE_SPARK_MODEL_ID) return ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+    return catalog ? [] : null
+}
+
 export function NewSession(props: {
     onAddChat?: (state: SessionEditorState) => void
     onStartChat?: (state: SessionEditorState) => void
@@ -511,15 +531,16 @@ export function NewSession(props: {
         }
         return options
     }, [agent, codexModelsState.models, model])
+    const codexModel = resolveCodexModel(codexModelsState.models, model)
     const codexSupportedReasoningEfforts = useMemo(
-        () => getCodexModelReasoningEfforts(codexModelsState.models, model),
-        [codexModelsState.models, model]
+        () => codexModel ? getCodexModelReasoningEfforts(codexModelsState.models, model) ?? [] : null,
+        [codexModel, codexModelsState.models, model]
     )
     const savedCodexEffort = modelPreferences.preferences.find(row => row.agent === 'codex' && row.modelId === model)?.reasoningEffort
-    const effectiveCodexEffort = modelReasoningEffort !== 'default'
-        ? modelReasoningEffort
-        : savedCodexEffort && (!codexSupportedReasoningEfforts || codexSupportedReasoningEfforts.includes(savedCodexEffort))
-            ? savedCodexEffort : 'default'
+    const effectiveCodexEffort = supportedEffort(codexSupportedReasoningEfforts, modelReasoningEffort, savedCodexEffort) ?? 'default'
+    // Highlight the native default without sending an explicit launch override.
+    const codexDefaultLevel = supportedEffort(codexSupportedReasoningEfforts, savedCodexEffort, codexModel?.defaultReasoningEffort)
+    const displayedCodexEffort = effectiveCodexEffort === 'default' ? codexDefaultLevel ?? 'default' : effectiveCodexEffort
     useEffect(() => {
         if (
             agent !== 'codex'
@@ -693,44 +714,19 @@ export function NewSession(props: {
         cwd: deferredDirectory || null,
         enabled: discoverOpencodeModels && !opencodeModelsState.isLoading && opencodeModelsState.availableModels.length > 0
     })
-    // OpenCode model option values are provider-qualified (`provider/model`),
-    // matching the variant catalog keys from the OpenCode server `/provider`
-    // endpoint. undefined = not applicable / no selection; null = loading or
-    // failed (static fallback); [] = catalog loaded and the selected model
-    // has no variants (hide the field — matches mid-session behavior).
-    const opencodeVariantOptions = useMemo(() => {
-        if (agent !== 'opencode' || !machineId) {
-            return undefined
-        }
-        const effectiveModelId = !opencodeSelectedModel || opencodeSelectedModel === 'auto'
-            ? OPENCODE_HARDCODED_MODEL_ID
-            : opencodeSelectedModel
-        // The native catalog can omit Muse variants that the provider supports.
-        if (effectiveModelId === MUSE_SPARK_MODEL_ID) {
-            return ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']
-        }
-        if (!effectiveModelId) {
-            return null
-        }
-        if (opencodeVariantsState.isLoading || opencodeVariantsState.error || !opencodeVariantsState.variants) {
-            return null
-        }
-        return opencodeVariantsState.variants[effectiveModelId] ?? []
-        // Primitive/state-slice deps: the hook returns a fresh object per render,
-        // and a per-render options array would retrigger the reset effect below.
-    }, [agent, machineId, opencodeSelectedModel, opencodeModelsState.currentModelId, opencodeVariantsState.variants, opencodeVariantsState.isLoading, opencodeVariantsState.error])
     const opencodeEffectiveModelId = !opencodeSelectedModel || opencodeSelectedModel === 'auto'
         ? OPENCODE_HARDCODED_MODEL_ID : opencodeSelectedModel
+    const opencodeVariantOptions = useMemo(() => opencodeLevels(
+        deferredDirectory === trimmedDirectory ? opencodeVariantsState.variants : null, opencodeEffectiveModelId
+    ), [deferredDirectory, trimmedDirectory, opencodeVariantsState.variants, opencodeEffectiveModelId])
     const savedOpencodeEffort = modelPreferences.preferences.find(row => row.agent === 'opencode' && row.modelId === opencodeEffectiveModelId)?.reasoningEffort
-    const opencodeDefaultEffort = savedOpencodeEffort ?? getDefaultOpencodeReasoningEffort(opencodeEffectiveModelId)
-    const effectiveOpencodeEffort = modelReasoningEffort !== 'default'
-        ? modelReasoningEffort : opencodeDefaultEffort ?? 'default'
-    const opencodeEffortOptions = opencodeVariantOptions === undefined || (opencodeVariantOptions?.length === 0 && !opencodeDefaultEffort)
-        ? [] : [
-            ...(!opencodeDefaultEffort ? [{ value: 'default', label: t('newSession.model.default') }] : []),
-            ...Array.from(new Set([...(opencodeVariantOptions ?? []), ...(opencodeDefaultEffort ? [opencodeDefaultEffort] : [])]))
-                .map(value => ({ value, label: formatCodexReasoningEffortLabel(value) }))
-        ]
+    const opencodeDefaultEffort = supportedEffort(opencodeVariantOptions, savedOpencodeEffort, getDefaultOpencodeReasoningEffort(opencodeEffectiveModelId))
+    const effectiveOpencodeEffort = supportedEffort(opencodeVariantOptions, modelReasoningEffort, opencodeDefaultEffort) ?? 'default'
+    const opencodeLoading = deferredDirectory !== trimmedDirectory || (deferredDirectory !== '' && deferredDirectoryExists === undefined)
+        || opencodeModelsState.isLoading || opencodeVariantsState.isLoading
+    const effortStatus = agent === 'opencode' && !opencodeVariantOptions
+        ? (opencodeLoading ? 'loading' : 'unavailable')
+        : agent === 'codex' && !codexModel ? (codexModelsState.isLoading ? 'loading' : 'unavailable') : undefined
     const opencodeCatalogPending = agent === 'opencode'
         && (Boolean(opencodeSelectedModel) || modelReasoningEffort !== 'default')
         && deferredDirectory !== ''
@@ -745,11 +741,11 @@ export function NewSession(props: {
             agent !== 'opencode'
             || modelReasoningEffort === 'default'
             || opencodeCatalogPending
+            || !opencodeVariantOptions
         ) {
             return
         }
-        const dynamicVariants = opencodeVariantOptions ?? null
-        if (!isOpencodeReasoningEffortValid(modelReasoningEffort, dynamicVariants)) {
+        if (!isOpencodeReasoningEffortValid(modelReasoningEffort, opencodeVariantOptions)) {
             setModelReasoningEffort('default')
         }
     }, [agent, modelReasoningEffort, opencodeVariantOptions, opencodeCatalogPending])
@@ -2603,16 +2599,16 @@ export function NewSession(props: {
                     effort={effort}
                     claudeOptions={agent === 'claude' && claudeEffortLevels ? [{ value: 'auto', label: t('newSession.model.default') }, ...claudeEffortLevels.map(value => ({ value, label: formatCodexReasoningEffortLabel(value) }))] : undefined}
                     onEffortChange={setEffort}
-                    reasoningEffort={agent === 'codex' ? effectiveCodexEffort : agent === 'opencode' ? effectiveOpencodeEffort : modelReasoningEffort}
+                    reasoningEffort={agent === 'codex' ? displayedCodexEffort : agent === 'opencode' ? effectiveOpencodeEffort : modelReasoningEffort}
                     onReasoningEffortChange={setModelReasoningEffort}
-                    codexOptions={agent === 'codex' ? (codexSupportedReasoningEfforts ?? ['low', 'medium', 'high', 'xhigh']).map((value) => ({
-                        value,
-                        label: formatCodexReasoningEffortLabel(value)
-                    })) : undefined}
-                    opencodeOptions={agent === 'opencode' ? opencodeEffortOptions : undefined}
+                    catalogStatus={effortStatus}
+                    onRetry={agent === 'opencode' && effortStatus === 'unavailable' && discoverOpencodeModels
+                        ? (opencodeModelsState.availableModels.length ? opencodeVariantsState.refetch : opencodeModelsState.refetch)
+                        : undefined}
+                    codexOptions={agent === 'codex' ? effortOptions(codexSupportedReasoningEfforts, codexDefaultLevel, t('newSession.model.default')) : undefined}
+                    opencodeOptions={agent === 'opencode' ? effortOptions(opencodeVariantOptions, opencodeDefaultEffort, t('newSession.model.default')) : undefined}
                     isDisabled={isFormDisabled || (agent === 'codex' && codexModelsState.isLoading)}
                     grokOptions={agent === 'grok' ? grokEffortOptions : undefined}
-                    opencodeVariantOptions={agent === 'opencode' ? opencodeVariantOptions : undefined}
                     piSelectedModel={agent === 'pi' ? piSelectedModel : null}
                 />
             ) : null}
@@ -2663,8 +2659,8 @@ export function NewSession(props: {
                     return []
                 }}
                 getEffortOptions={(flavor, id) => {
-                    if (flavor === 'codex') return getCodexModelReasoningEfforts(codexModelsState.models, id) ?? ['low', 'medium', 'high', 'xhigh']
-                    if (flavor === 'opencode') return opencodeVariantsState.variants?.[id] ?? []
+                    if (flavor === 'codex') return getCodexModelReasoningEfforts(codexModelsState.models, id) ?? []
+                    if (flavor === 'opencode') return opencodeLevels(opencodeVariantsState.variants, id) ?? []
                     if (flavor === 'agy') return agyGroups.find(group => group.value === id)?.variants.map(item => item.effort) ?? []
                     return undefined
                 }}

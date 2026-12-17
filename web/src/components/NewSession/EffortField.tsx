@@ -16,15 +16,13 @@ export type EffortFieldProps = {
     reasoningEffort: CodexReasoningEffort
     onReasoningEffortChange: (value: string) => void
     isDisabled: boolean
+    catalogStatus?: 'loading' | 'unavailable'
+    onRetry?: () => void
     /** Model-dependent launch-effort options (Grok). */
     grokOptions?: Array<{ value: string; label: string }>
     agyOptions?: Array<{ value: string; label: string }>
     /** Launch-effort options the selected Claude model accepts; undefined = every level. */
     claudeOptions?: Array<{ value: string; label: string }>
-    /** Model-dependent reasoning-effort options (Codex). */
-    codexReasoningOptions?: Array<{ value: string; name?: string }>
-    /** Model-dependent variant values from the OpenCode catalog (OpenCode). Array = dynamic list, [] = hide field, null/undefined = static fallback. */
-    opencodeVariantOptions?: string[] | null
     codexOptions?: Array<{ value: string; label: string }>
     opencodeOptions?: Array<{ value: string; label: string }>
     /** Selected Pi model — hides effort when the model cannot reason and filters levels via thinkingLevelMap. */
@@ -47,11 +45,16 @@ export function EffortField(props: EffortFieldProps) {
     const { t } = useTranslation()
     if (props.agent === 'codex' || props.agent === 'opencode') {
         const options = props.agent === 'codex' ? props.codexOptions : props.opencodeOptions
-        if (!options?.length) return null
+        if (!options?.length && !props.catalogStatus) return null
         return (
             <section className="flex min-w-0 items-center gap-2 p-2 sm:gap-3 sm:p-3" role="group" aria-label={t('newSession.effort')}>
                 <ChoiceLabel kind="effort" />
-                <EffortChips options={options} value={props.reasoningEffort} disabled={props.isDisabled} onChange={props.onReasoningEffortChange} />
+                {options?.length ? (
+                    <EffortChips options={options} value={props.reasoningEffort} disabled={props.isDisabled} onChange={props.onReasoningEffortChange} />
+                ) : <span role="status" className="text-xs text-[var(--app-hint)]">
+                    {props.catalogStatus === 'loading' ? t('loading') : t('newSession.effortUnavailable')}
+                    {props.onRetry ? <button type="button" className="ml-2 underline" disabled={props.isDisabled} onClick={props.onRetry}>{t('button.retry')}</button> : null}
+                </span>}
             </section>
         )
     }

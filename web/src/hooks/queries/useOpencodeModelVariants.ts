@@ -3,6 +3,8 @@ import type { ApiClient } from '@/api/client'
 import type { OpencodeModelVariantsResponse } from '@/types/api'
 import { queryKeys } from '@/lib/query-keys'
 
+class EmptyVariantCatalog extends Error {}
+
 export function useOpencodeModelVariants(args: {
     api: ApiClient | null
     machineId?: string | null
@@ -13,6 +15,7 @@ export function useOpencodeModelVariants(args: {
     variants: Record<string, string[]> | null
     isLoading: boolean
     error: string | null
+    refetch: () => void
 } {
     const { api, machineId, cwd } = args
     const enabled = Boolean(args.enabled && api && machineId)
@@ -26,22 +29,25 @@ export function useOpencodeModelVariants(args: {
             if (!machineId) {
                 throw new Error('OpenCode model variants target unavailable')
             }
-            return await api.getMachineOpencodeModelVariants(machineId, cwd)
+            const response = await api.getMachineOpencodeModelVariants(machineId, cwd)
+            if (!response.success) throw new Error(response.error ?? 'Failed to load OpenCode model variants')
+            // A cold OpenCode server can return success before it has loaded any
+            // providers. Retry the whole empty map, never a missing model key.
+            if (!response.variants || !Object.keys(response.variants).length) {
+                throw new EmptyVariantCatalog('Empty OpenCode variant catalog')
+            }
+            return response
         },
         enabled,
-        staleTime: 5 * 60_000,
-        retry: false,
+        staleTime: 30_000,
+        retry: (count, error) => error instanceof EmptyVariantCatalog && count < 3,
+        retryDelay: attempt => 500 * 2 ** attempt,
     })
 
     return {
-        variants: query.data?.success && query.data.variants ? query.data.variants : null,
+        variants: query.data?.variants ?? null,
         isLoading: query.isLoading,
-        error: query.data?.success === false
-            ? (query.data.error ?? 'Failed to load OpenCode model variants')
-            : query.error instanceof Error
-                ? query.error.message
-                : query.error
-                    ? 'Failed to load OpenCode model variants'
-                    : null,
+        error: query.error?.message ?? null,
+        refetch: () => { void query.refetch() },
     }
 }
