@@ -31,6 +31,7 @@ import { useCloseChatOnEscape } from '@/hooks/useCloseChatOnEscape'
 import { QuotaLimitsModal } from '@/components/QuotaLimitsModal'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { SessionList } from '@/components/SessionList'
+import { ManagerNavigation } from '@/components/NewSession/ManagerNavigation'
 import { SessionComposer as NewSession } from '@/components/NewSession/SessionComposer'
 import { SidebarShowButton } from '@/components/SidebarToggle'
 import { WorkspaceBrowser } from '@/components/WorkspaceBrowser'
@@ -1437,6 +1438,7 @@ function NewSessionPage() {
                 {!isTelegramApp() && (
                     <button
                         type="button"
+                        data-manager-back
                         onClick={goBack}
                         className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--app-hint)] transition-colors hover:bg-[var(--app-secondary-bg)] hover:text-[var(--app-fg)]"
                     >
@@ -1464,7 +1466,7 @@ function NewSessionPage() {
                     <div className="p-3 text-sm text-red-600">
                         {continueFromError ?? t('newSession.continue.notFound')}
                     </div>
-                ) : <NewSession
+                ) : <ManagerNavigation><NewSession
                     api={api}
                     machines={machines}
                     defaultMachineId={defaultMachineId}
@@ -1481,7 +1483,7 @@ function NewSessionPage() {
                     initialAgent={firstAgent}
                     groupDefaultsUnavailable={Boolean(firstChat && (!firstMachine || !firstAgent))}
                     continueFromSession={continueFromSession ?? undefined}
-                />}
+                /></ManagerNavigation>}
             </div>
         </div>
     )

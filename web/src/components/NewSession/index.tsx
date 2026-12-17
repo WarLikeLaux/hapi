@@ -5,7 +5,8 @@ import { useLocalSessionImport } from '@/hooks/useLocalSessionImport'
 import type { LocalSessionImportApi, LocalSessionListItem } from '@/lib/localSessionImport'
 import { apiErrorMessage } from '@/api/client'
 import { useProjectPreferences } from '@/hooks/useProjectPreferences'
-import { ManagerTabs, type Manager } from './ManagerTabs'
+import { useSessionManager } from './ManagerNavigation'
+import { ManagerTabs } from './ManagerTabs'
 import { ProjectManager } from './ProjectManager'
 import { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { ApiClient } from '@/api/client'
@@ -162,7 +163,8 @@ export function NewSession(props: {
     const { spawnSession, isPending, error: spawnError } = useSpawnSession(props.api)
     const { sessions, isLoading: sessionsLoading, refetch: refetchSessions } = useSessions(props.api)
     const projectPreferences = useProjectPreferences(props.api)
-    const [manager, setManager] = useState<Manager | null>(null)
+    const { manager: activeManager, setManager, closeAfterSelection } = useSessionManager()
+    const manager = props.editor ? null : activeManager
     const [projectBusy, setProjectBusy] = useState(false)
     const projectManagerOpen = manager === 'projects'
     const modelManagerOpen = manager === 'models'
@@ -454,7 +456,13 @@ export function NewSession(props: {
         [agentAvailability.agents]
     )
     const selectedAgentAvailable = availableAgents.includes(agent)
-    const effectiveFilter = agentFilter !== 'all' && !availableAgents.includes(agentFilter) ? 'all' : agentFilter
+    // Browsing another catalog must not trigger the launch agent's reset effects.
+    const [managerFilter, setManagerFilter] = useState<AgentType | 'all' | null>(null)
+    useEffect(() => { if (!manager) setManagerFilter(null) }, [manager])
+    const filter = modelManagerOpen ? managerFilter ?? agentFilter : agentFilter
+    const effectiveFilter = filter !== 'all' && !availableAgents.includes(filter) ? 'all' : filter
+    const catalogAgent = modelManagerOpen && effectiveFilter !== 'all' ? effectiveFilter : agent
+    const needsCatalog = (flavor: AgentType) => agent === flavor || catalogAgent === flavor
     const manageAllModels = effectiveFilter === 'all'
     const managingAllModels = modelManagerOpen && manageAllModels
 
@@ -467,7 +475,7 @@ export function NewSession(props: {
     const codexModelsState = useCodexModels({
         api: props.api,
         machineId,
-        enabled: Boolean(machineId) && (agent === 'codex' || (managingAllModels && availableAgents.includes('codex')))
+        enabled: Boolean(machineId) && (needsCatalog('codex') || (managingAllModels && availableAgents.includes('codex')))
     })
     const [agySelectedModel, setAgySelectedModel] = useState<string | null>(editorDraft?.agent === 'agy' && editorDraft.model !== 'auto' ? editorDraft.model : null)
     // Whether the AGY model on screen is one the user picked here, as opposed to
@@ -498,11 +506,11 @@ export function NewSession(props: {
                 label: getCodexModelDisplayName(codexModel.id, codexModel.displayName)
             })
         }
-        if (model !== 'auto' && !options.some((option) => option.value === model)) {
+        if (agent === 'codex' && model !== 'auto' && !options.some((option) => option.value === model)) {
             options.splice(1, 0, { value: model, label: getCodexModelDisplayName(model) })
         }
         return options
-    }, [codexModelsState.models, model])
+    }, [agent, codexModelsState.models, model])
     const codexSupportedReasoningEfforts = useMemo(
         () => getCodexModelReasoningEfforts(codexModelsState.models, model),
         [codexModelsState.models, model]
@@ -561,7 +569,7 @@ export function NewSession(props: {
     const cursorModelsState = useCursorModelsForMachine({
         api: props.api,
         machineId,
-        enabled: Boolean(machineId) && (agent === 'cursor' || (managingAllModels && availableAgents.includes('cursor')))
+        enabled: Boolean(machineId) && (needsCatalog('cursor') || (managingAllModels && availableAgents.includes('cursor')))
     })
     const availableCursorCatalog = useMemo(
         () => buildNewSessionCursorModelCatalog(
@@ -665,7 +673,7 @@ export function NewSession(props: {
         ? pathExistence[deferredDirectory]
         : undefined
     const discoverOpencodeModels = shouldEnableOpencodeModelDiscovery({
-        agent: managingAllModels && availableAgents.includes('opencode') ? 'opencode' : agent,
+        agent: needsCatalog('opencode') || (managingAllModels && availableAgents.includes('opencode')) ? 'opencode' : agent,
         machineId,
         cwd: deferredDirectory,
         cwdExists: deferredDirectoryExists,
@@ -750,7 +758,7 @@ export function NewSession(props: {
         machineId,
         cwd: deferredDirectory,
         enabled: shouldEnableGrokModelDiscovery({
-            agent,
+            agent: needsCatalog('grok') ? 'grok' : agent,
             machineId,
             cwd: deferredDirectory,
             cwdExists: deferredDirectoryExists,
@@ -760,14 +768,14 @@ export function NewSession(props: {
         api: props.api,
         machineId,
         cwd: deferredDirectory,
-        enabled: agent === 'copilot' && deferredDirectoryExists === true
+        enabled: needsCatalog('copilot') && deferredDirectoryExists === true
     })
     const kimiModelsState = useKimiModelsForCwd({
         api: props.api,
         machineId,
         cwd: deferredDirectory,
         enabled: shouldEnableKimiModelDiscovery({
-            agent,
+            agent: needsCatalog('kimi') ? 'kimi' : agent,
             machineId,
             cwd: deferredDirectory,
             cwdExists: deferredDirectoryExists,
@@ -838,7 +846,7 @@ export function NewSession(props: {
     const agyGroup = agyGroups.find(group => group.value === agyBase)
     const savedAgyEffort = modelPreferences.preferences.find(row => row.agent === 'agy' && row.modelId === agyBase)?.reasoningEffort
 
-    const claudeModelsState = useClaudeModels({ api: props.api, machineId, enabled: agent === 'claude' && !claudeGlmBranded })
+    const claudeModelsState = useClaudeModels({ api: props.api, machineId, enabled: needsCatalog('claude') && !claudeGlmBranded })
     const claudeModelOptions = useMemo(() => {
         const discovered = getClaudeModelChoices(claudeModelsState.availableModels)
         return discovered.length ? [{ value: 'auto', label: t('newSession.model.default') }, ...discovered] : MODEL_OPTIONS.claude
@@ -854,7 +862,7 @@ export function NewSession(props: {
     const piModelsState = usePiModelsForMachine({
         api: props.api,
         machineId,
-        enabled: agent === 'pi' && Boolean(machineId)
+        enabled: needsCatalog('pi') && Boolean(machineId)
     })
     // Pi models are grouped by provider (optionSource: 'machine' in the agent
     // config descriptor). Option values are provider-qualified
@@ -1637,13 +1645,14 @@ export function NewSession(props: {
     const catalogDefaultModelId = agent === 'grok' ? grokModelsState.currentModelId
         : agent === 'kimi' ? kimiModelsState.currentModelId
             : agent === 'pi' ? piModelsState.currentModelId : agent === 'dsh' ? dshModelsState.currentModelId : null
-    const launchModelOptions = agent === 'claude' && !claudeGlmBranded ? claudeModelOptions
+    const optionsForAgent = (agent: AgentType) => agent === 'claude' && !claudeGlmBranded ? claudeModelOptions
         : agent === 'dsh' ? dshModelOptions
         : agent === 'codex' ? codexModelOptions
         : agent === 'grok' ? grokModelOptions
             : agent === 'copilot' ? copilotModelOptions
                 : agent === 'kimi' ? kimiModelOptions
                     : agent === 'pi' && showPiLaunchConfig ? piModelOptions : MODEL_OPTIONS[agent]
+    const launchModelOptions = optionsForAgent(agent)
     const nativeDefaultModelName = configuredDefaultModelName
         ?? launchModelOptions.find((option) => option.value === catalogDefaultModelId)?.label
         ?? catalogDefaultModelId
@@ -1698,18 +1707,18 @@ export function NewSession(props: {
     const opencodeCatalogOptions = opencodeModelsState.availableModels
         .filter(option => !OPENCODE_HARDCODED_OPTIONS.some(quick => quick.value === option.modelId))
         .map(option => ({ value: option.modelId, label: opencodeName(option.modelId) }))
-    const manageModelOptions = agent === 'opencode'
+    const manageModelOptions = catalogAgent === 'opencode'
         ? [...OPENCODE_HARDCODED_OPTIONS, ...opencodeCatalogOptions]
-        : agent === 'cursor'
+        : catalogAgent === 'cursor'
             ? [...(quickModels.cursor ?? []), ...cursorModelsState.availableModels.map(option => ({ value: option.modelId, label: option.name ?? option.modelId }))]
-            : agent === 'agy'
+            : catalogAgent === 'agy'
                 ? [agyQuickModel, ...agyGroups.filter(group => group.value !== AGY_QUICK_MODEL_ID)]
-                : [...(quickModels[agent] ?? []), ...launchModelOptions.filter(option => agent !== 'codex' || (option.value !== 'auto' && option.value !== 'gpt-6-astra'))]
+                : [...(quickModels[catalogAgent] ?? []), ...optionsForAgent(catalogAgent).filter(option => catalogAgent !== 'codex' || (option.value !== 'auto' && option.value !== 'gpt-6-astra'))]
     for (const preference of modelPreferences.preferences) {
-        if (preference.agent === agent
-            && !(agent === 'opencode' && getDeprecatedOpencodeModelReplacement(preference.modelId))
+        if (preference.agent === catalogAgent
+            && !(catalogAgent === 'opencode' && getDeprecatedOpencodeModelReplacement(preference.modelId))
             && !manageModelOptions.some(option => option.value === preference.modelId)) {
-            manageModelOptions.push({ value: preference.modelId, label: agent === 'codex' ? codexName(preference.modelId) : preference.modelId })
+            manageModelOptions.push({ value: preference.modelId, label: catalogAgent === 'codex' ? codexName(preference.modelId) : preference.modelId })
         }
     }
     const labelManagedOpencodeModel = ({ value }: { value: string }) => ({
@@ -1734,7 +1743,7 @@ export function NewSession(props: {
             const defaultName = agentAvailability.agents.find(entry => entry.agent === flavor)?.defaultModelName
             const savedForFlavor = modelPreferences.preferences.filter(row => row.agent === flavor
                 && !(flavor === 'opencode' && getDeprecatedOpencodeModelReplacement(row.modelId)))
-            const catalogOptions = flavor === agent ? manageModelOptions : flavor === 'agy' ? agyGroups : []
+            const catalogOptions = flavor === catalogAgent ? manageModelOptions : flavor === 'agy' ? agyGroups : []
             const choicesForFlavor = [...(quickModels[flavor] ?? [])].filter(option => !savedForFlavor.some(row => row.modelId === option.value && row.hidden))
             for (const preference of savedForFlavor) {
                 if (preference.pinned && !preference.hidden && !choicesForFlavor.some(option => option.value === preference.modelId)) {
@@ -1779,9 +1788,9 @@ export function NewSession(props: {
     const visibleModelChoices = manageAllModels
         ? orderedModelChoices.filter(choice => !modelPreferences.preferences.some(row => row.agent === choice.agent && row.modelId === choice.value && row.showInAll === false))
         : orderedModelChoices
-    const managedAgents = manageAllModels ? availableAgents.filter(flavor => flavor !== 'dsh') : [agent]
+    const managedAgents = manageAllModels ? availableAgents.filter(flavor => flavor !== 'dsh') : [catalogAgent]
     const canManageModels = Boolean(machineId) && !agentAvailability.isLoading && !agentAvailability.error && !modelPreferences.loading
-        && (manageAllModels ? managedAgents.length > 0 : effectiveFilter === agent && agent !== 'dsh' && showPiLaunchConfig)
+        && (manageAllModels ? managedAgents.length > 0 : effectiveFilter === catalogAgent && catalogAgent !== 'dsh' && (catalogAgent !== 'pi' || showPiLaunchConfig))
 
     useEffect(() => {
         if (!initialChoicePending.current || modelPreferences.loading || agentAvailability.isLoading || agentAvailability.error) return
@@ -2450,7 +2459,7 @@ export function NewSession(props: {
                 {projectPreferences.loading ? <p role="status" className="px-3 py-2 text-xs text-[var(--app-hint)]">{t('newSession.projects.loading')}</p> : projectPreferences.error ? <p role="alert" className="px-3 py-2 text-xs text-red-600">{t('newSession.projects.loadError')} <button type="button" className="underline" onClick={() => void projectPreferences.retry()}>{t('button.retry')}</button></p> : <ProjectManager machineId={machineId} machines={projectPicker.inventory} projects={projectPreferences.projects}
                     knownProjects={projectPicker.projects} api={props.api} save={projectPreferences.save} removeProject={projectPreferences.removeProject}
                     onBusyChange={setProjectBusy} onClose={mobileManager ? undefined : () => setManager(null)}
-                    onSelect={(machine, path) => { handleMachineProjectClick(machine, path); setManager(null) }} />}
+                    onSelect={(machine, path) => { handleMachineProjectClick(machine, path); closeAfterSelection() }} />}
             </div> : null}
             {props.editor && directoryStatusMessage ? <p role="status" className="px-3 py-2 text-xs text-[var(--app-hint)]">{directoryStatusMessage}</p> : null}
             {props.editor && props.initialAgent && !agentAvailability.isLoading && !agentAvailability.error && !availableAgents.includes(props.initialAgent) ? <p role="status" className="px-3 py-2 text-xs text-[var(--app-hint)]">{t('groups.defaultsUnavailable')}</p> : null}
@@ -2464,7 +2473,7 @@ export function NewSession(props: {
                 filter={effectiveFilter}
                 showAllAgents={!isNarrow}
                 allowClear={isNarrow}
-                onFilterChange={value => {
+                onFilterChange={modelManagerOpen ? setManagerFilter : value => {
                     initialChoicePending.current = false
                     setAgentFilter(value)
                     if (value !== 'all') {
@@ -2639,8 +2648,8 @@ export function NewSession(props: {
                         .map(choice => flavor === 'opencode' ? labelManagedOpencodeModel(choice) : choice)
                 }))}
                 catalog={manageAllModels ? undefined : {
-                    agent,
-                    options: agent === 'opencode' ? manageModelOptions.map(labelManagedOpencodeModel) : manageModelOptions
+                    agent: catalogAgent,
+                    options: catalogAgent === 'opencode' ? manageModelOptions.map(labelManagedOpencodeModel) : manageModelOptions
                 }}
                 searchCatalogs={manageAllModels ? { opencode: opencodeCatalogOptions } : undefined}
                 getAgentModelName={(flavor, id) => {
@@ -2662,10 +2671,13 @@ export function NewSession(props: {
                 preferences={modelPreferences.preferences} error={modelPreferences.error} onSave={async preference => {
                     await modelPreferences.save(preference)
                     if (preference.agent !== agent) return
-                    if (preference.modelId === displayedModel && preference.speed) {
+                    // Editing a name or visibility must not reset per-launch overrides.
+                    const previous = modelPreferences.preferences.find(row => row.agent === agent && row.modelId === preference.modelId)
+                    if (preference.modelId === displayedModel && preference.speed && preference.speed !== previous?.speed) {
                         if (agent === 'codex') setServiceTier(preference.speed)
                         if (agent === 'cursor' && cursorSpeedOptions && (preference.speed === 'standard' || preference.speed === 'fast')) setModel(preference.speed === 'standard' ? cursorSpeedOptions.standard : cursorSpeedOptions.fast)
                     }
+                    if ((preference.reasoningEffort ?? null) === (previous?.reasoningEffort ?? null)) return
                     if ((preference.agent === 'codex' && preference.modelId === model) || (preference.agent === 'opencode' && preference.modelId === opencodeEffectiveModelId)) setModelReasoningEffort('default')
                     if (preference.agent === 'agy' && preference.modelId === agyBase && preference.reasoningEffort) {
                         const variant = agyGroup?.variants.find(item => item.effort === preference.reasoningEffort)
