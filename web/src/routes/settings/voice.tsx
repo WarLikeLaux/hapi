@@ -138,7 +138,6 @@ export default function SettingsVoicePage() {
                             if (language) voice.setVoiceLanguage(language)
                         }}
                         containerClassName="w-full max-w-[55%]"
-                        className="rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] py-1.5 pl-2 text-sm text-[var(--app-fg)]"
                     >
                         {voice.voiceLanguages.map((language) => <option key={language.code ?? 'auto'} value={language.code ?? ''}>{language.code === null ? t('settings.voice.autoDetect') : getLanguageDisplayName(language)}</option>)}
                     </SelectControl>

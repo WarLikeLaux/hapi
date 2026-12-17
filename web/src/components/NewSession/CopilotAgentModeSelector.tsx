@@ -1,3 +1,4 @@
+import { SelectControl } from '@/components/ui/select-control'
 import { getCopilotAgentModeOptions, type CopilotAgentMode } from '@hapi/protocol'
 import { useTranslation } from '@/lib/use-translation'
 import type { AgentType } from './types'
@@ -19,18 +20,17 @@ export function CopilotAgentModeSelector(props: {
             <label className="text-xs font-medium text-[var(--app-hint)]">
                 {t('newSession.copilotAgentMode')}
             </label>
-            <select
+            <SelectControl
                 value={props.value}
                 onChange={(event) => props.onChange(event.target.value as CopilotAgentMode)}
                 disabled={props.isDisabled}
-                className="w-full rounded-lg border border-[var(--app-divider)] bg-[var(--app-bg)] px-3 py-2 text-sm text-[var(--app-text)] focus:outline-none focus:ring-2 focus:ring-[var(--app-link)] disabled:opacity-50"
             >
                 {getCopilotAgentModeOptions().map((option) => (
                     <option key={option.mode} value={option.mode}>
                         {option.label}
                     </option>
                 ))}
-            </select>
+            </SelectControl>
         </div>
     )
 }

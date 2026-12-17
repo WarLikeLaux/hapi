@@ -570,6 +570,8 @@ export default {
   'newSession.moreAgents': 'その他の Agent',
   'newSession.hideOtherAgents': 'その他の Agent を隠す',
   'newSession.directoryOutsideWorkspaceRoots': 'ディレクトリは、このマシンのワークスペースルートのいずれかの内側である必要があります。',
+  'newSession.manage': '管理',
+  'newSession.models.title': 'モデル',
   'newSession.model': 'モデル',
   'newSession.effort': '推論強度',
   'newSession.model.optional': '任意',

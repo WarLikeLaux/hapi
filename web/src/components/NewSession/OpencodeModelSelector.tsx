@@ -37,7 +37,6 @@ export function OpencodeModelSelector(props: OpencodeModelSelectorProps) {
                 data-testid="opencode-model-list"
                 value={props.selectedModel ?? ''}
                 onChange={(event) => props.onModelChange(event.target.value || null)}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-[var(--app-divider)] bg-[var(--app-bg)] text-[var(--app-text)] focus:outline-none focus:ring-2 focus:ring-[var(--app-link)]"
             >
                 <option value="">{defaultModelName ?? t('newSession.model.default')}</option>
                 {props.selectedModel && !props.availableModels.some((model) => model.modelId === props.selectedModel) ? (

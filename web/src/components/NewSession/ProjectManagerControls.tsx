@@ -1,3 +1,4 @@
+import { SelectControl } from '@/components/ui/select-control'
 import { useState, type ReactNode } from 'react'
 import * as Popover from '@radix-ui/react-popover'
 import type { ProjectPreference } from '@/api/client'
@@ -157,12 +158,12 @@ function ProjectActionList({ project, busy, onChange, onClose, onSelect, onDelet
         </div>}
         <label className="flex min-h-10 items-center justify-between gap-2 px-2.5 py-1 text-sm">
             <span>{t('newSession.projects.section')}</span>
-            <select className={projectControl} value={project.section} disabled={busy}
+            <SelectControl compact className="h-9" value={project.section} disabled={busy}
                 onChange={event => void save(onChange({ section: event.target.value as ProjectPreference['section'] }))}>
                 <option value="auto">{t('newSession.projects.auto')}</option>
                 <option value="work">{t('newSession.working')}</option>
                 <option value="recent">{t('newSession.recent')}</option>
-            </select>
+            </SelectControl>
         </label>
         <div className="flex items-center">
             <button type="button" className={actionClass} disabled={busy} onClick={() => void save(onChange({ priority: !project.priority }))}>

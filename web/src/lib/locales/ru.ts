@@ -627,6 +627,8 @@ export default {
   'newSession.noAvailableAgents': 'На этой машине не установлены поддерживаемые агенты.',
   'newSession.agentUnavailable': 'Выбранный агент больше недоступен на этой машине. Обновите список и выберите другого агента.',
   'newSession.directoryOutsideWorkspaceRoots': 'Каталог должен находиться внутри одного из корней рабочего пространства этой машины.',
+  'newSession.manage': 'Управление',
+  'newSession.models.title': 'Модели',
   'newSession.model': 'Модель',
   'newSession.effort': 'Уровень рассуждений',
   'newSession.model.optional': 'необязательно',

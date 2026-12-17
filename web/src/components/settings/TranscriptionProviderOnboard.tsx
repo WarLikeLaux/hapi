@@ -310,7 +310,6 @@ export function TranscriptionProviderOnboard(props: {
                         setError(null)
                         setMessage(null)
                     }}
-                    className="rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] py-1.5 pl-2 text-sm text-[var(--app-fg)]"
                 >
                     {providers.map((option) => (
                         <option key={option} value={option}>{providerLabel(option, t)}</option>

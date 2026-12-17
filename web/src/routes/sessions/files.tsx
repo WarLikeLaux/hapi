@@ -1,3 +1,4 @@
+import { SelectControl } from '@/components/ui/select-control'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { PRESERVE_SESSION_SIDEBAR_SCROLL } from '@/lib/sessionNavigation'
@@ -772,16 +773,15 @@ export default function FilesPage() {
                         </div>
                         <label className="shrink-0">
                             <span className="sr-only">{t('files.comparison.label')}</span>
-                            <select
+                            <SelectControl compact containerClassName="max-w-[10.5rem]"
                                 value={changesView}
                                 onChange={(event) => handleChangesViewChange(event.target.value as ChangesView)}
-                                className="h-8 max-w-[10.5rem] rounded-md border border-[var(--app-border)] bg-[var(--app-bg)] px-2 text-xs font-medium text-[var(--app-fg)] outline-none focus:border-[var(--app-link)] focus:ring-1 focus:ring-[var(--app-link)]"
                                 aria-label={t('files.comparison.label')}
                             >
                                 <option value="working">{t('files.comparison.working')}</option>
                                 <option value="last-commit">{t('files.comparison.lastCommit')}</option>
                                 <option value="branch">{t('files.comparison.branch')}</option>
-                            </select>
+                            </SelectControl>
                         </label>
                     </div>
                 </div>

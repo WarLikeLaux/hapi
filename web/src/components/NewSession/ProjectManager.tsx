@@ -1,3 +1,4 @@
+import { SelectControl } from '@/components/ui/select-control'
 import { useState } from 'react'
 import * as Popover from '@radix-ui/react-popover'
 import type { ApiClient, ProjectIdentity, ProjectPreference } from '@/api/client'
@@ -40,7 +41,8 @@ export function ProjectManager(props: {
     save: (projects: ProjectPreference[]) => Promise<void>
     removeProject: (project: ProjectIdentity, revision: string) => Promise<void>
     onSelect: (machineId: string, path: string) => void
-    onClose: () => void
+    onClose?: () => void
+    onBusyChange?: (busy: boolean) => void
 }) {
     const { t } = useTranslation()
     const [path, setPath] = useState('')
@@ -50,7 +52,11 @@ export function ProjectManager(props: {
     const [host, setHost] = useState('')
     const [hidden, setHidden] = useState(false)
     const [sort, setSort] = useState('name')
-    const [busy, setBusy] = useState(false)
+    const [busy, setLocalBusy] = useState(false)
+    function setBusy(value: boolean) {
+        setLocalBusy(value)
+        props.onBusyChange?.(value)
+    }
     const [error, setError] = useState(false)
     const [bulk, setBulk] = useState(false)
     const [checked, setChecked] = useState<string[]>([])
@@ -137,16 +143,16 @@ export function ProjectManager(props: {
                         : addTarget && <Button type="button" size="sm" variant="outline" className={`${textButton} gap-1.5`} aria-expanded={showAdd} onClick={() => setShowAdd(!showAdd)}>
                             <PlusIcon />{t('newSession.projects.addPath')}
                         </Button>}
-                    <button type="button" aria-label={t('newSession.projects.close')} title={t('newSession.projects.close')}
-                        className={projectIconButton} disabled={busy} onClick={props.onClose}><CloseIcon /></button>
+                    {props.onClose ? <button type="button" aria-label={t('newSession.projects.close')} title={t('newSession.projects.close')}
+                        className={projectIconButton} disabled={busy} onClick={props.onClose}><CloseIcon /></button> : null}
                 </div>
             </div>
             {!bulk && showAdd && addTarget ? <div className="space-y-2 rounded-lg border border-[var(--app-border)] p-2.5">
                 <p className="text-xs text-[var(--app-hint)]">{t('newSession.projects.hint')}</p>
                 <div className="flex flex-wrap gap-2">
-                    <select aria-label={t('newSession.machine')} className={projectControl} value={addTarget.machineId} onChange={event => setAddMachine(event.target.value)} disabled={busy}>
+                    <SelectControl aria-label={t('newSession.machine')} compact className="h-9" value={addTarget.machineId} onChange={event => setAddMachine(event.target.value)} disabled={busy}>
                         {props.machines.filter(machine => machine.online).map(machine => <option key={machine.machineId} value={machine.machineId}>{machine.host}</option>)}
-                    </select>
+                    </SelectControl>
                     <input aria-label={t('newSession.projects.path')} placeholder={t('newSession.projects.path')} value={path} onChange={e => setPath(e.target.value)}
                         maxLength={4096} className={`${projectControl} min-w-32 flex-1`} />
                     <button type="button" disabled={busy || !canAdd} onClick={async () => {
@@ -175,18 +181,18 @@ export function ProjectManager(props: {
                                 className="z-50 grid w-56 gap-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-dialog-bg)] p-3 text-xs shadow-xl">
                                 <label className="grid gap-1 text-[var(--app-hint)]">
                                     {t('newSession.machine')}
-                                    <select className={projectControl} value={host} onChange={event => setHost(event.target.value)}>
+                                    <SelectControl compact className="h-9" value={host} onChange={event => setHost(event.target.value)}>
                                         <option value="">{t('newSession.projects.allMachines')}</option>
                                         {props.machines.map(machine => <option key={machine.machineId} value={machine.machineId}>{machine.host}</option>)}
-                                    </select>
+                                    </SelectControl>
                                 </label>
                                 <label className="grid gap-1 text-[var(--app-hint)]">
                                     {t('newSession.projects.sort')}
-                                    <select className={projectControl} value={sort} onChange={event => setSort(event.target.value)}>
+                                    <SelectControl compact className="h-9" value={sort} onChange={event => setSort(event.target.value)}>
                                         <option value="name">{t('newSession.projects.sortName')}</option>
                                         <option value="activity">{t('newSession.projects.sortActivity')}</option>
                                         <option value="priority">{t('newSession.projects.sortPriority')}</option>
-                                    </select>
+                                    </SelectControl>
                                 </label>
                             </Popover.Content>
                         </Popover.Portal>

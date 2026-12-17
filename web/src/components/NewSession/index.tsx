@@ -5,8 +5,9 @@ import { useLocalSessionImport } from '@/hooks/useLocalSessionImport'
 import type { LocalSessionImportApi, LocalSessionListItem } from '@/lib/localSessionImport'
 import { apiErrorMessage } from '@/api/client'
 import { useProjectPreferences } from '@/hooks/useProjectPreferences'
+import { ManagerTabs, type Manager } from './ManagerTabs'
 import { ProjectManager } from './ProjectManager'
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { ApiClient } from '@/api/client'
 import type { CodexDuplicateSessionGroup, CodexLocalSessionSummary, Machine, OpencodeLocalSessionSummary, PiLocalSessionSummary, Session } from '@/types/api'
 import { MUSE_SPARK_MODEL_ID, getClaudeModelChoices, getClaudeEffortLevelsForModel, resolveClaudeEffortForModel, getDefaultOpencodeReasoningEffort, getDeprecatedOpencodeModelReplacement, isKnownFlavor, isRemovedAgyModel, resolveHapiYoloPermissionMode, type CodexCollaborationMode, type GrokPermissionMode, type PermissionMode, type CopilotAgentMode } from '@hapi/protocol'
@@ -161,11 +162,15 @@ export function NewSession(props: {
     const { spawnSession, isPending, error: spawnError } = useSpawnSession(props.api)
     const { sessions, isLoading: sessionsLoading, refetch: refetchSessions } = useSessions(props.api)
     const projectPreferences = useProjectPreferences(props.api)
-    const [projectManagerOpen, setProjectManagerOpen] = useState(false)
+    const [manager, setManager] = useState<Manager | null>(null)
+    const [projectBusy, setProjectBusy] = useState(false)
+    const projectManagerOpen = manager === 'projects'
+    const modelManagerOpen = manager === 'models'
+    const panelId = useId()
+    const manageButton = useRef<HTMLButtonElement>(null)
     const defaultApplied = useRef(false)
     const pickedProject = useRef<string | null>(null)
     const modelPreferences = useModelPreferences(props.api)
-    const [modelManagerOpen, setModelManagerOpen] = useState(false)
     const { getLastUsedMachineId, setLastUsedMachineId } = useLastUsedMachine()
 
     const editorDraft = props.editor?.initialDraft ?? props.initialDraft
@@ -187,6 +192,12 @@ export function NewSession(props: {
     const [suppressSuggestions, setSuppressSuggestions] = useState(false)
     const [isDirectoryFocused, setIsDirectoryFocused] = useState(false)
     const isNarrow = useNarrowViewport()
+    const mobileManager = isNarrow ? manager : null
+    const wasManaging = useRef(false)
+    useEffect(() => {
+        if (wasManaging.current && !manager) manageButton.current?.focus()
+        wasManaging.current = Boolean(mobileManager)
+    }, [manager, mobileManager])
     const [agentFilter, setAgentFilter] = useState<AgentType | 'all'>(editorDraft?.agentFilter ?? 'all')
     const pendingModelChoice = useRef<ModelChoice | null>(null)
     const pendingCursorSpeed = useRef<{ id: string; speed: 'fast' | 'standard' } | null>(null)
@@ -2378,8 +2389,12 @@ export function NewSession(props: {
 
     const muteControl = !continueFrom ? <MuteControl muted={muted} disabled={isFormDisabled} onChange={setMuted} /> : null
 
-    return (
-        <div className="flex flex-col divide-y divide-[var(--app-divider)] [&>div]:pr-[10px] lg:[&>div]:pr-3">
+    return <>
+        {mobileManager ? <ManagerTabs active={mobileManager} panelId={panelId} canManageModels={canManageModels}
+            busy={projectBusy} onChange={setManager} /> : null}
+        <div className="flex flex-col divide-y divide-[var(--app-divider)] [&>div]:pr-[10px] lg:[&>div]:pr-3"
+            role={mobileManager ? 'tabpanel' : undefined} id={mobileManager ? panelId : undefined}
+            aria-labelledby={mobileManager ? `${panelId}-${mobileManager}` : undefined}>
             {continueFrom ? (
                 <div className="px-3 py-2 text-sm text-[var(--app-hint)]">
                     {t('newSession.continue.description', { title: getSessionTitle(continueFrom) })}
@@ -2434,8 +2449,8 @@ export function NewSession(props: {
             {!props.editor && projectManagerOpen ? <div className="pt-3">
                 {projectPreferences.loading ? <p role="status" className="px-3 py-2 text-xs text-[var(--app-hint)]">{t('newSession.projects.loading')}</p> : projectPreferences.error ? <p role="alert" className="px-3 py-2 text-xs text-red-600">{t('newSession.projects.loadError')} <button type="button" className="underline" onClick={() => void projectPreferences.retry()}>{t('button.retry')}</button></p> : <ProjectManager machineId={machineId} machines={projectPicker.inventory} projects={projectPreferences.projects}
                     knownProjects={projectPicker.projects} api={props.api} save={projectPreferences.save} removeProject={projectPreferences.removeProject}
-                    onClose={() => setProjectManagerOpen(false)}
-                    onSelect={(machine, path) => { handleMachineProjectClick(machine, path); setProjectManagerOpen(false) }} />}
+                    onBusyChange={setProjectBusy} onClose={mobileManager ? undefined : () => setManager(null)}
+                    onSelect={(machine, path) => { handleMachineProjectClick(machine, path); setManager(null) }} />}
             </div> : null}
             {props.editor && directoryStatusMessage ? <p role="status" className="px-3 py-2 text-xs text-[var(--app-hint)]">{directoryStatusMessage}</p> : null}
             {props.editor && props.initialAgent && !agentAvailability.isLoading && !agentAvailability.error && !availableAgents.includes(props.initialAgent) ? <p role="status" className="px-3 py-2 text-xs text-[var(--app-hint)]">{t('groups.defaultsUnavailable')}</p> : null}
@@ -2675,7 +2690,7 @@ export function NewSession(props: {
                 </div>
             ) : null}
 
-            {!props.editor && (!projectManagerOpen || projectPreferences.loading || projectPreferences.error) ? <ActionButtons
+            {!props.editor && !mobileManager && (!projectManagerOpen || projectPreferences.loading || projectPreferences.error) ? <ActionButtons
                 isPending={isCreating || isPending || isImportingCodexSession || isImportingPiSession || isImportingCursorSession}
                 canCreate={canCreate}
                 isDisabled={isFormDisabled || readingImages}
@@ -2683,12 +2698,13 @@ export function NewSession(props: {
                 onCancel={props.onCancel}
                 onCreate={handleCreate}
                 managing={projectManagerOpen || modelManagerOpen}
-                onManageProjects={() => { setModelManagerOpen(false); setProjectManagerOpen(open => !open) }}
+                onManageProjects={() => setManager(projectManagerOpen ? null : 'projects')}
                 manageProjectsOpen={projectManagerOpen}
                 onAddChat={props.onAddChat && !selectedCodexImportSession && !selectedPiImportSession && !selectedCursorImportSession ? handleAddChat : undefined}
-                onManageModels={modelManagerOpen || canManageModels ? () => { setProjectManagerOpen(false); setModelManagerOpen(open => !open) } : undefined}
+                onManageModels={modelManagerOpen || canManageModels ? () => setManager(modelManagerOpen ? null : 'models') : undefined}
                 manageModelsOpen={modelManagerOpen}
-                showManageModelsOnMobile={manageAllModels || agent === 'agy'}
+                onManage={isNarrow ? () => setManager(canManageModels ? 'models' : 'projects') : undefined}
+                manageButtonRef={manageButton}
             /> : null}
             <CodexSessionSyncDialog
                 isOpen={isCodexImportDialogOpen}
@@ -2786,5 +2802,5 @@ export function NewSession(props: {
                 centerTitle
             />
         </div>
-    )
+    </>
 }

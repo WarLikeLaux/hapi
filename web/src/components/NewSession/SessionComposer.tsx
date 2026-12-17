@@ -25,6 +25,8 @@ import { resolveDefaultMachineDirectory } from './defaults'
 import { useTranslation } from '@/lib/use-translation'
 import { clearNewSessionFormDraft, type NewSessionFormDraft } from './newSessionFormDraft'
 
+const sessionActionButton = 'max-sm:h-11 max-sm:min-w-11 max-sm:px-1 max-sm:text-xs min-[360px]:max-sm:px-1.5 min-[360px]:max-sm:text-[13px] min-[400px]:max-sm:px-2.5'
+
 type Props = ComponentProps<typeof NewSession>
 type Card = {
     id: string
@@ -465,16 +467,16 @@ function BatchComposer(props: Props & {
             {missingDirectories.map(path => <p key={path} className="break-all text-xs">{path}</p>)}
             <button className={`${action} border border-[var(--app-border)]`} disabled={preparing} onClick={() => void start(true)}>{t('batch.confirmDirectories')}</button>
         </div> : null}
-        <div className="sticky bottom-0 pr-[10px] lg:pr-3 flex flex-wrap items-center justify-end gap-2 border-t border-[var(--app-border)] bg-[var(--app-bg)] px-3 pt-3 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
+        <div className={`sticky bottom-0 pr-[10px] lg:pr-3 flex items-center justify-end ${started ? 'flex-wrap gap-2' : 'gap-1 sm:flex-wrap sm:gap-2'} border-t border-[var(--app-border)] bg-[var(--app-bg)] px-3 pt-3 pb-[calc(env(safe-area-inset-bottom)+1rem)]`}>
             {started ? <><button className={action} disabled={Object.values(busy).some(Boolean)} onClick={() => {
                 setComposition(c => ({ ...c, cards: [newCard()], groupRequestId: randomId() }))
                 setExpanded('')
             }}>{t('batch.prepareMore')}</button><p className="text-sm">{t('batch.results', { success: successCount, total: composition.cards.length })}</p>
                 {failureCount ? <button className={`${action} border border-[var(--app-border)]`} disabled={Object.values(busy).some(Boolean)} onClick={() => void Promise.allSettled(composition.cards.filter(card => card.result?.state === 'failed').map(card => launch(card, true)))}>{t('batch.retryFailed', { count: failureCount })}</button> : null}</>
-                : <><Button variant="outline" className="gap-1.5 max-sm:px-3" disabled={preparing} onClick={returnToSingle}>
+                : <><Button variant="outline" className={`gap-1.5 ${sessionActionButton}`} disabled={preparing} onClick={returnToSingle}>
                     <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="m12 19-7-7 7-7M5 12h14" /></svg>{t('batch.singleChat')}</Button>
-                    <Button variant="secondary" className="max-sm:px-3" disabled={preparing} onClick={() => { singleCompleted.current = true; props.onCancel() }}>{t('button.cancel')}</Button>
-                    <Button className="max-sm:px-3" disabled={!canStart || groups.query.isPending || groups.query.isError}
+                    <Button variant="secondary" className={sessionActionButton} disabled={preparing} onClick={() => { singleCompleted.current = true; props.onCancel() }}>{t('button.cancel')}</Button>
+                    <Button className={sessionActionButton} disabled={!canStart || groups.query.isPending || groups.query.isError}
                         onClick={() => void start()}>{preparing ? t('batch.launching') : composition.cards.length === 1 ? t('batch.launchOne') : t('batch.launchCount', { count: composition.cards.length })}</Button></>}
         </div>
         </div>

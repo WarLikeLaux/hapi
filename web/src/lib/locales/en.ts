@@ -931,6 +931,8 @@ export default {
   'newSession.moreAgents': 'More Agents',
   'newSession.hideOtherAgents': 'Hide other Agents',
   'newSession.directoryOutsideWorkspaceRoots': 'Directory must be inside one of this machine\'s workspace roots.',
+  'newSession.manage': 'Manage',
+  'newSession.models.title': 'Models',
   'newSession.model': 'Model',
   'newSession.models.manage': 'Manage models',
   'newSession.models.hide': 'Hide models',

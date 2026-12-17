@@ -36,7 +36,7 @@ export function PlacementPicker({ value, groups, disabled, pending, onChange }: 
         <Popover.Root open={open && !disabled} onOpenChange={setOpen}>
             <Popover.Trigger asChild>
                 <button id={triggerId} type="button" disabled={disabled} aria-haspopup="menu" aria-labelledby={`${labelId} ${selectionId}`}
-                    className="flex min-h-10 w-full items-center gap-2 rounded-md border border-[var(--app-border)] bg-[var(--app-bg)] px-3 py-2 text-left text-sm text-[var(--app-fg)] transition-colors hover:bg-[var(--app-subtle-bg)] data-[state=open]:bg-[var(--app-subtle-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)] disabled:opacity-50"
+                    className="flex min-h-10 w-full items-center gap-2 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 py-2 text-left text-sm text-[var(--app-fg)] transition-colors hover:bg-[var(--app-subtle-bg)] data-[state=open]:bg-[var(--app-subtle-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)] disabled:opacity-50"
                     onKeyDown={event => {
                         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setOpen(true) }
                     }}>
@@ -47,7 +47,7 @@ export function PlacementPicker({ value, groups, disabled, pending, onChange }: 
             </Popover.Trigger>
             <Popover.Portal>
                 <Popover.Content ref={menu} role="menu" aria-labelledby={labelId} side="bottom" align="start" sideOffset={6} collisionPadding={12}
-                    className="z-50 max-h-[min(22rem,var(--radix-popover-content-available-height))] w-[var(--radix-popover-trigger-width)] max-w-[min(24rem,calc(100vw-1.5rem))] overflow-y-auto overscroll-contain rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] p-1.5 text-[var(--app-fg)] shadow-lg"
+                    className="z-50 max-h-[min(22rem,var(--radix-popover-content-available-height))] w-[var(--radix-popover-trigger-width)] max-w-[min(24rem,calc(100vw-1.5rem))] overflow-y-auto overscroll-contain app-select-menu"
                     onOpenAutoFocus={event => {
                         event.preventDefault()
                         const current = menu.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')
@@ -71,7 +71,7 @@ export function PlacementPicker({ value, groups, disabled, pending, onChange }: 
                     }}>
                     {options.map((option, index) => <div key={option.value} className={index === 2 ? 'mt-1 border-t border-[var(--app-divider)] pt-1' : undefined}>
                         <button type="button" role="menuitemradio" aria-checked={option.value === value}
-                            className="flex min-h-11 w-full items-center gap-2.5 rounded-md px-3 py-2 text-left text-sm hover:bg-[var(--app-subtle-bg)] aria-checked:bg-[var(--app-secondary-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--app-link)]"
+                            className="app-select-item"
                             onClick={() => { onChange(option.value); setOpen(false) }}>
                             <PlacementIcon value={option.value} /><span className="min-w-0 flex-1 break-words">{option.label}</span>
                             {option.value === value ? <svg aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--app-link)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 4 4L19 6" /></svg> : null}

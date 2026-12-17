@@ -1,3 +1,4 @@
+import { SelectControl } from '@/components/ui/select-control'
 import { getAgyModelLabel, isRemovedAgyModel } from '@hapi/protocol'
 import { useTranslation } from '@/lib/use-translation'
 import type { ReactNode } from 'react'
@@ -113,11 +114,10 @@ export function AgyModelSelector(props: AgyModelSelectorProps) {
                             <RetryButton onRetry={props.onRetry} isFetching={props.isFetching} />
                         </div>
                     ) : null}
-                    <select
+                    <SelectControl
                         data-testid="agy-model-list"
                         value={selectedValue ?? ''}
                         onChange={(e) => props.onModelChange(e.target.value || null)}
-                        className="w-full px-3 py-2 text-sm rounded-lg border border-[var(--app-divider)] bg-[var(--app-bg)] text-[var(--app-text)] focus:outline-none focus:ring-2 focus:ring-[var(--app-link)] disabled:opacity-50"
                     >
                         <option value="">{defaultModelLabel}</option>
                         {withSelectedModel(
@@ -129,7 +129,7 @@ export function AgyModelSelector(props: AgyModelSelectorProps) {
                                 {model.name ?? model.modelId}
                             </option>
                         ))}
-                    </select>
+                    </SelectControl>
                     {props.children}
                 </div>
             )}

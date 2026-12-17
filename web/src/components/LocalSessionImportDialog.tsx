@@ -126,7 +126,7 @@ export function LocalSessionImportDialog(props: {
                     </div>
                     {props.sessions.length > 0 ? (
                         <div className="grid gap-2 sm:grid-cols-2">
-                            <SelectControl value={directory} disabled={props.isPending} onChange={(event) => chooseDirectory(event.target.value)}>
+                            <SelectControl className="h-9" value={directory} disabled={props.isPending} onChange={(event) => chooseDirectory(event.target.value)}>
                                 <option value={ALL_DIRECTORIES}>{labels.allDirectories}</option>
                                 {directories.map((value) => <option key={value} value={value}>{value}</option>)}
                             </SelectControl>

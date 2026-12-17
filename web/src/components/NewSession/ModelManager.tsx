@@ -1,3 +1,4 @@
+import { SelectControl } from '@/components/ui/select-control'
 import { useEffect, useRef, useState } from 'react'
 import { getDeprecatedOpencodeModelReplacement, getFlavorLabel } from '@hapi/protocol'
 import type { ModelPreference } from '@/api/client'
@@ -32,9 +33,9 @@ function ModelRow(props: {
         agent: props.agent, modelId: props.option.value, pinned, hidden, alias: alias.trim() || null, reasoningEffort: props.preference?.reasoningEffort ?? null, speed: props.preference?.speed ?? null, showInAll: props.preference?.showInAll ?? true
     })
     const control = 'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--app-border)] text-[var(--app-fg)] hover:bg-[var(--app-secondary-bg)] disabled:opacity-30'
-    return <div className={`min-w-0 gap-3 border-b border-[var(--app-divider)] px-3 py-3 last:border-b-0 sm:items-center sm:gap-2 sm:px-2 sm:py-2 ${showNameSources
-        ? 'grid grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)] items-center gap-x-2 @[56rem]:flex'
-        : 'flex flex-col sm:flex-row'}`}>
+    return <div className={`min-w-0 gap-3 border-b border-[var(--app-divider)] py-3 last:border-b-0 sm:items-center sm:gap-2 sm:py-2 ${showNameSources
+        ? 'grid grid-cols-[auto_minmax(0,1fr)_minmax(0,1.3fr)] items-center gap-x-1.5 px-2 @max-[19.75rem]:grid-cols-2 @[56rem]:flex'
+        : 'flex flex-col px-3 sm:flex-row sm:px-2'}`}>
         <div className={showNameSources ? 'contents @[56rem]:flex @[56rem]:min-w-0 @[56rem]:flex-1 @[56rem]:items-center @[56rem]:gap-1' : 'flex min-w-0 items-center gap-1 sm:flex-1'}>
         <div className={`col-span-full min-w-0 flex-1 ${showNameSources ? '@[56rem]:order-last @[56rem]:pl-1' : 'sm:order-last sm:pl-1'}`} title={props.option.value}>
             {showNameSources ? <>
@@ -56,28 +57,25 @@ function ModelRow(props: {
         </div>
         </div>
         <div className={showNameSources ? 'contents @[56rem]:flex @[56rem]:shrink-0 @[56rem]:items-center @[56rem]:gap-2' : 'grid min-w-0 grid-cols-2 items-center gap-2 sm:flex sm:shrink-0'}>
-        {props.effortOptions ? <div className="relative min-w-0 sm:w-24">
-            <select aria-label={t('newSession.models.effortFor', { model: props.option.label })}
-                value={props.preference?.reasoningEffort ?? ''} onChange={event => void props.onSave({
-                    agent: props.agent, modelId: props.option.value, pinned: props.preference?.pinned ?? false,
-                    hidden: props.preference?.hidden ?? false, alias: alias.trim() || null, reasoningEffort: event.target.value || null, speed: props.preference?.speed ?? null, showInAll: props.preference?.showInAll ?? true
-                })} className="w-full appearance-none rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] py-1.5 pl-2 pr-6 text-xs text-[var(--app-fg)] focus:outline-none focus:ring-2 focus:ring-[var(--app-link)]">
-                <option value="">{t('newSession.effort')}</option>
-                {props.effortOptions.map(value => <option key={value} value={value}>{value === 'xhigh' ? 'XHigh' : value.charAt(0).toUpperCase() + value.slice(1)}</option>)}
-            </select>
-            <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="pointer-events-none absolute right-2 top-1/2 h-3 w-3 -translate-y-1/2 text-[var(--app-hint)]"><path d="m4 6 4 4 4-4" /></svg>
-        </div> : null}
-        {props.speedOptions.length > 0 ? <select aria-label={t('newSession.models.speedFor', { model: props.option.label })}
+        {props.effortOptions ? <SelectControl compact containerClassName="sm:w-24" aria-label={t('newSession.models.effortFor', { model: props.option.label })}
+            value={props.preference?.reasoningEffort ?? ''} onChange={event => void props.onSave({
+                agent: props.agent, modelId: props.option.value, pinned: props.preference?.pinned ?? false,
+                hidden: props.preference?.hidden ?? false, alias: alias.trim() || null, reasoningEffort: event.target.value || null, speed: props.preference?.speed ?? null, showInAll: props.preference?.showInAll ?? true
+            })}>
+            <option value="">{t('newSession.effort')}</option>
+            {props.effortOptions.map(value => <option key={value} value={value}>{value === 'xhigh' ? 'XHigh' : value.charAt(0).toUpperCase() + value.slice(1)}</option>)}
+        </SelectControl> : null}
+        {props.speedOptions.length > 0 ? <SelectControl compact containerClassName="sm:w-28" aria-label={t('newSession.models.speedFor', { model: props.option.label })}
             value={props.preference?.speed && props.speedOptions.includes(props.preference.speed) ? props.preference.speed : ''} onChange={event => void props.onSave({
                 agent: props.agent, modelId: props.option.value, pinned: props.preference?.pinned ?? false,
                 hidden: props.preference?.hidden ?? false, alias: alias.trim() || null,
                 reasoningEffort: props.preference?.reasoningEffort ?? null,
                 speed: (event.target.value || null) as ModelPreference['speed'], showInAll: props.preference?.showInAll ?? true
-            })} className="w-full min-w-0 sm:w-24 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-2 py-1.5 text-xs text-[var(--app-fg)]">
+            })}>
             <option value="">{t('newSession.speed')}</option>
             {props.speedOptions.map(speed => <option key={speed} value={speed}>{t(CODEX_SPEED_LABELS[speed])}</option>)}
-        </select> : null}
-        {props.shown ? <label className={`flex min-h-9 cursor-pointer items-center gap-2 text-xs text-[var(--app-fg)] sm:shrink-0 ${showNameSources ? 'col-start-1 row-start-3' : ''}`}>
+        </SelectControl> : null}
+        {props.shown ? <label className={`flex min-h-9 cursor-pointer items-center gap-2 text-xs text-[var(--app-fg)] sm:shrink-0 ${showNameSources ? 'col-start-1 row-start-3 @max-[19.75rem]:col-start-2 @max-[19.75rem]:row-start-2' : ''}`}>
             <input type="checkbox" className="peer sr-only" aria-label={t('newSession.models.showInAllFor', { model: props.option.label })}
                 checked={props.preference?.showInAll !== false} onChange={event => void props.onSave({
                     agent: props.agent, modelId: props.option.value, pinned: props.preference?.pinned ?? false,
@@ -98,7 +96,7 @@ function ModelRow(props: {
                 if (event.key === 'Escape') { cancelBlur.current = true; setAlias(props.preference?.alias ?? ''); event.currentTarget.blur() }
             }}
             className={`w-full min-w-0 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-2 py-1.5 text-xs text-[var(--app-fg)] focus:outline-none focus:ring-2 focus:ring-[var(--app-link)] ${showNameSources
-                ? `row-start-3 @[56rem]:w-40 ${props.shown ? 'col-span-2 col-start-2' : 'col-span-full'}`
+                ? `row-start-3 @max-[19.75rem]:row-start-4 @max-[19.75rem]:col-span-full @[56rem]:w-40 ${props.shown ? 'col-span-2 col-start-2' : 'col-span-full'}`
                 : 'sm:w-40'}`} />
         </div>
     </div>
@@ -153,15 +151,15 @@ export function ModelManager(props: {
         {catalog ? <>
             <p className="mb-2 px-1 text-xs text-[var(--app-hint)]">{t('newSession.models.hint')}</p>
             <div className="mb-2 flex gap-2">
-                <select aria-label={t('newSession.models.choose')} value={selectedId} onChange={event => setSelectedId(event.target.value)}
-                    className="min-w-0 flex-1 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 py-2 text-sm text-[var(--app-fg)]">
+                <SelectControl aria-label={t('newSession.models.choose')} value={selectedId} onChange={event => setSelectedId(event.target.value)}
+                    containerClassName="flex-1">
                     <option value="">{t('newSession.models.choose')}</option>
                     {available.map(option => {
                         const alias = props.preferences.find(row => row.agent === catalog.agent && row.modelId === option.value)?.alias
                         return <option key={option.value} value={option.value}>{resolveModelDisplayLabel(option.label, alias)}</option>
                     })}
                     <option value="__custom__">{t('newSession.models.custom')}</option>
-                </select>
+                </SelectControl>
                 <button type="button" disabled={!canAdd} className="rounded-lg border border-[var(--app-border)] px-3 text-xs disabled:opacity-40" onClick={() => {
                     if (!canAdd) return
                     const previous = props.preferences.find(row => row.agent === catalog.agent && row.modelId === candidateId)

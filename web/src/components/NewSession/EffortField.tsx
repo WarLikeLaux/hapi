@@ -89,7 +89,6 @@ export function EffortField(props: EffortFieldProps) {
                 value={props.effort}
                 onChange={(e) => props.onEffortChange(e.target.value)}
                 disabled={props.isDisabled}
-                className="py-2 pl-3 text-sm rounded-lg border border-[var(--app-divider)] bg-[var(--app-bg)] text-[var(--app-text)] focus:outline-none focus:ring-2 focus:ring-[var(--app-link)] disabled:opacity-50"
             >
                 {options.map((option) => (
                     <option key={option.value} value={option.value}>

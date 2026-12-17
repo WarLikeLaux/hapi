@@ -103,7 +103,7 @@ export function LanguageSwitcher() {
 
       {isOpen && (
         <div
-          className="absolute right-0 top-full mt-1 min-w-[140px] rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] shadow-lg overflow-hidden z-50"
+          className="absolute right-0 top-full mt-1 min-w-40 app-select-menu overflow-hidden z-50"
           role="listbox"
           aria-label={t('language.title')}
         >
@@ -116,11 +116,7 @@ export function LanguageSwitcher() {
                 role="option"
                 aria-selected={isSelected}
                 onClick={() => handleLocaleChange(loc.value)}
-                className={`flex items-center justify-between w-full px-3 py-2 text-sm text-left transition-colors ${
-                  isSelected
-                    ? 'text-[var(--app-link)] bg-[var(--app-subtle-bg)]'
-                    : 'text-[var(--app-fg)] hover:bg-[var(--app-subtle-bg)]'
-                }`}
+                className="app-select-item justify-between"
               >
                 <span>{loc.label}</span>
                 {isSelected && (
