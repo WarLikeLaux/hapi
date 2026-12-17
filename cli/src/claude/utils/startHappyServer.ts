@@ -27,7 +27,8 @@ import { DISPLAY_IMAGE_TOOL_DESCRIPTION, DISPLAY_MEDIA_TOOL_DESCRIPTION, DISPLAY
 import { CHANGE_TITLE_TOOL_DESCRIPTION } from "@/modules/common/titleInstruction";
 import { resolveSkill } from "@/modules/common/skills";
 import { SESSION_NAME_MAX_LENGTH, toSessionSummaryMetadata } from '@hapi/protocol'
-import { isPeerToolsDisabled } from "@/modules/common/peerTools";
+import { projectTools } from "@/modules/pingPeer/projectTools";
+import { isPeerToolsDisabled, PROJECT_TOOL_NAMES } from "@/modules/common/peerTools";
 import {
     INSPECT_PEER_TOOL_DESCRIPTION,
     LIST_PEERS_INCLUDE_INACTIVE_PARAM_DESCRIPTION,
@@ -86,7 +87,8 @@ export type HapiMcpToolName =
     | 'get_usage'
     | 'close_session'
     | 'read_title_state' | 'unlock_title' | 'add_group_chat' | 'arrange_group_tabs'
-    | 'pin_group' | 'create_group' | 'list_groups' | 'get_group' | 'list_launch_options' | 'launch_agent';
+    | 'pin_group' | 'create_group' | 'list_groups' | 'get_group' | 'list_launch_options' | 'launch_agent'
+    | typeof PROJECT_TOOL_NAMES[number];
 
 type StartHappyServerOptions = {
     /**
@@ -155,7 +157,8 @@ const CLAUDE_MANUAL_APPROVAL_HAPI_TOOLS = new Set([
     'launch_agent',
     'create_group',
     'pin_group', 'add_group_chat', 'arrange_group_tabs', 'unlock_title',
-    'spawn_peer'
+    'spawn_peer',
+    ...PROJECT_TOOL_NAMES.filter(name => name !== 'list_projects'),
 ]);
 
 /**
@@ -906,6 +909,14 @@ function createHapiMcpServer(
             });
         }
 
+        for (const tool of projectTools) {
+            registerTool(tool.name, {
+                description: tool.description,
+                inputSchema: tool.schema,
+                annotations: tool.annotations,
+            }, tool.run);
+        }
+
         registerTool('list_launch_options', {
             description: LAUNCH_OPTIONS_DESCRIPTION,
             title: 'List Agent Launch Options',
@@ -1026,17 +1037,17 @@ export async function startHappyServer(client: ApiSessionClient, options: StartH
     if (includeTool(SESSION_JOB_TOOL_NAME)) toolNames.push(SESSION_JOB_TOOL_NAME);
     if (includeTool(SESSION_WAITING_TOOL_NAME)) toolNames.push(SESSION_WAITING_TOOL_NAME);
     if (options.skillLookup && includeTool('skill_lookup')) toolNames.push('skill_lookup');
-    if (toolNames.length === 0) {
-        throw new Error('startHappyServer requires at least one enabled tool');
-    }
     if (!peerToolsDisabled) {
         for (const name of ['read_title_state', 'unlock_title', 'add_group_chat', 'arrange_group_tabs', 'pin_group',
-            'create_group', 'list_groups', 'get_group', 'list_launch_options', 'launch_agent'] as const) {
+            'create_group', 'list_groups', 'get_group', 'list_launch_options', 'launch_agent', ...PROJECT_TOOL_NAMES] as const) {
             if (includeTool(name)) toolNames.push(name);
         }
     }
     for (const name of ['get_usage', 'close_session'] as const) {
         if (includeTool(name)) toolNames.push(name);
+    }
+    if (toolNames.length === 0) {
+        throw new Error('startHappyServer requires at least one enabled tool');
     }
     const enabledTools = new Set(toolNames);
     const transports = new Map<string, StreamableHTTPServerTransport>();

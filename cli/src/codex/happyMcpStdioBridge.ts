@@ -40,7 +40,8 @@ import { usageSchema, USAGE_DESCRIPTION } from '@/modules/usage';
 import { SESSION_NAME_MAX_LENGTH } from '@hapi/protocol';
 import { CREATABLE_AGENT_FLAVORS } from '@hapi/protocol/modes';
 import { PermissionModeSchema } from '@hapi/protocol/schemas';
-import { isPeerToolsDisabled, PEER_TOOL_NAMES } from '@/modules/common/peerTools';
+import { projectTools } from '@/modules/pingPeer/projectTools';
+import { isPeerToolsDisabled, PEER_TOOL_NAMES, PROJECT_TOOL_NAMES } from '@/modules/common/peerTools';
 import {
   SESSION_JOB_TOOL_DESCRIPTION,
   SESSION_JOB_TOOL_NAME,
@@ -52,7 +53,7 @@ import {
   sessionWaitingInputSchema,
 } from '@/modules/sessionWaiting/sessionWaitingMcp';
 
-const DEFAULT_TOOL_NAMES = ['change_title', 'display_image', 'display_video', 'display_media', 'list_peers', 'ping_peer', 'inspect_peer', 'pin_group', 'read_title_state', 'unlock_title', 'add_group_chat', 'arrange_group_tabs', 'create_group', 'list_groups', 'get_group', 'list_launch_options', 'launch_agent', 'get_usage', 'close_session', 'spawn_peer', SESSION_JOB_TOOL_NAME, SESSION_WAITING_TOOL_NAME];
+const DEFAULT_TOOL_NAMES = ['change_title', 'display_image', 'display_video', 'display_media', 'list_peers', 'ping_peer', 'inspect_peer', 'pin_group', 'read_title_state', 'unlock_title', 'add_group_chat', 'arrange_group_tabs', 'create_group', 'list_groups', 'get_group', 'list_launch_options', 'launch_agent', 'get_usage', 'close_session', 'spawn_peer', SESSION_JOB_TOOL_NAME, SESSION_WAITING_TOOL_NAME, ...PROJECT_TOOL_NAMES];
 
 function parseArgs(argv: string[]): { url: string | null; toolNames: Set<string> } {
   let url: string | null = null;
@@ -120,6 +121,7 @@ export async function runHappyMcpStdioBridge(argv: string[]): Promise<void> {
     });
 
     for (const tool of [
+      ...projectTools.map(({ name, description, schema, annotations }) => ({ name, title: undefined, description, schema, annotations })),
       { name: 'close_session', title: 'Close Current Session', description: CLOSE_SESSION_DESCRIPTION, schema: closeSessionSchema },
       { name: 'create_group', title: 'Create Chat Group', description: GROUP_CREATE_DESCRIPTION, schema: createGroupSchema },
       { name: 'list_groups', title: 'List Chat Groups', description: GROUP_LIST_DESCRIPTION, schema: z.object({}) },
@@ -138,6 +140,7 @@ export async function runHappyMcpStdioBridge(argv: string[]): Promise<void> {
         title: tool.title,
         description: tool.description,
         inputSchema: tool.schema,
+        annotations: 'annotations' in tool ? tool.annotations : undefined,
       }, async (args: Record<string, unknown>) => {
         try {
           const client = await ensureHttpClient();

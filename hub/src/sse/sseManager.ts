@@ -353,7 +353,8 @@ export class SSEManager {
             return connection.all || connection.sessionId === event.sessionId
         }
 
-        if (event.type === 'connection-changed' || event.type === 'groups-updated' || event.type === 'machine-order-updated') {
+        if (event.type === 'connection-changed' || event.type === 'groups-updated'
+            || event.type === 'machine-order-updated' || event.type === 'project-preferences-updated') {
             return true
         }
 

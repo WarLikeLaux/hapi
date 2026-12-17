@@ -4,7 +4,7 @@ import { clearMessageWindow } from '@/lib/message-window-store'
 import { queryKeys } from '@/lib/query-keys'
 import type { SessionsResponse } from '@/types/api'
 
-const key = ['project-preferences'] as const
+const key = queryKeys.projectPreferences
 const emptyProjects: ProjectPreference[] = []
 
 export function useProjectPreferences(api: ApiClient | null) {

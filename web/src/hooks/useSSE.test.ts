@@ -107,11 +107,13 @@ describe('useSSE connection liveness (mobile suspend/resume)', () => {
         const gap = { type: 'connection-changed', data: { subscriptionId: 'new', resume: 'gap' } }
         const groups = { type: 'groups-updated', namespace: 'default' }
         const order = { type: 'machine-order-updated', namespace: 'default' }
+        const projects = { type: 'project-preferences-updated', namespace: 'default' }
 
         act(() => {
             FakeEventSource.instances[1]?.simulateMessage(gap)
             FakeEventSource.instances[1]?.simulateMessage(groups)
             FakeEventSource.instances[1]?.simulateMessage(order)
+            FakeEventSource.instances[1]?.simulateMessage(projects)
         })
         expect(onConnect).toHaveBeenCalledWith({ resumed: false })
         expect(session.result.current.subscriptionId).toBe('new')
@@ -121,16 +123,19 @@ describe('useSSE connection liveness (mobile suspend/resume)', () => {
         expect(invalidateQueries.mock.calls).toEqual([
             [{ queryKey: ['session-groups'] }],
             [{ queryKey: queryKeys.machineOrder }],
+            [{ queryKey: queryKeys.projectPreferences }],
         ])
         invalidateQueries.mockClear()
 
         act(() => {
             FakeEventSource.instances[0]?.simulateMessage(groups)
             FakeEventSource.instances[0]?.simulateMessage(order)
+            FakeEventSource.instances[0]?.simulateMessage(projects)
         })
         expect(invalidateQueries.mock.calls).toEqual([
             [{ queryKey: ['session-groups'] }],
             [{ queryKey: queryKeys.machineOrder }],
+            [{ queryKey: queryKeys.projectPreferences }],
         ])
         session.unmount()
         global.unmount()

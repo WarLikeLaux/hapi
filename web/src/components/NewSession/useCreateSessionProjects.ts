@@ -52,7 +52,7 @@ export function useCreateSessionProjects(
 
         return [...groups.values()].map(({ machineId, online, sessions, configured }) => {
             const { workPaths, recentPaths } = getProjectPaths(
-                sessions, machineId, { ...options, projects: configured }, Infinity, 1
+                sessions, machineId, { ...options, projects: configured }, Infinity
             )
             const configuredByPath = new Map(configured.map(project => [project.path, project]))
             const activity = new Map<string, number>()

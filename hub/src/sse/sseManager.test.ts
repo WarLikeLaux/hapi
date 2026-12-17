@@ -457,7 +457,7 @@ describe('SSEManager agy catalog announcements', () => {
 
 
 describe('SSEManager namespace announcements', () => {
-    it.each(['groups-updated', 'machine-order-updated'] as const)('delivers %s only within the namespace', (type) => {
+    it.each(['groups-updated', 'machine-order-updated', 'project-preferences-updated'] as const)('delivers %s only within the namespace', (type) => {
         const manager = new SSEManager(0, new VisibilityTracker())
         const scoped: SyncEvent[] = []
         const foreign: SyncEvent[] = []

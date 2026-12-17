@@ -11,6 +11,7 @@ export const queryKeys = {
     messages: (sessionId: string) => ['messages', sessionId] as const,
     machines: ['machines'] as const,
     machineOrder: ['machine-order'] as const,
+    projectPreferences: ['project-preferences'] as const,
     quotas: ['quotas'] as const,
     sqliteStorage: ['sqlite-storage'] as const,
     hubSettings: ['hub-settings'] as const,
