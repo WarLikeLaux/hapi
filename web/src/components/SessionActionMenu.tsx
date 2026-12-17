@@ -24,6 +24,21 @@ import { buildSessionWindowPath } from '@/lib/sessionNavigation'
 
 type ReadTarget = Pick<SessionSummary, 'id' | 'contentRevision' | 'readState'>
 
+function TranslateIcon(props: { className?: string }) {
+    return (
+        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24"
+            fill="none" stroke="currentColor" strokeWidth="2"
+            strokeLinecap="round" strokeLinejoin="round" className={props.className}>
+            <path d="m5 8 6 6" />
+            <path d="m4 14 6-6 2-3" />
+            <path d="M2 5h12" />
+            <path d="M7 2h1" />
+            <path d="m22 22-5-10-5 10" />
+            <path d="M14 18h6" />
+        </svg>
+    )
+}
+
 function ReadAction({ session, className, onClose }: { session: ReadTarget; className: string; onClose: () => void }) {
     const { t } = useTranslation()
     useSessionLastSeenVersion()
@@ -50,7 +65,7 @@ function ReadAction({ session, className, onClose }: { session: ReadTarget; clas
     return (
         <>
             {unread && <button ref={actionRef} type="button" role="menuitem" className={className} onClick={markRead}>
-                <CheckIcon className="text-[var(--app-hint)]" />
+                <CheckIcon className="h-[18px] w-[18px] text-[var(--app-hint)]" />
                 {t('session.action.markRead')}
             </button>}
             {!manual && <button ref={actionRef} type="button" role="menuitem" className={className} onClick={markUnread}>
@@ -98,6 +113,8 @@ type SessionActionMenuProps = {
     translateInputEnabled?: boolean
     onForkSession?: () => void
     forkDisabledReason?: string
+    /** #1717: present only when the session currently reads as blocked. */
+    onMarkUnblocked?: () => void
     onSyncCodex?: () => void
     onSyncPi?: () => void
     externalReviewUrl?: string | null
@@ -294,6 +311,7 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
         translateInputEnabled,
         onForkSession,
         forkDisabledReason,
+        onMarkUnblocked,
         onSyncCodex,
         onSyncPi,
         externalReviewUrl,
@@ -459,6 +477,11 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
         onForkSession?.()
     }
 
+    const handleMarkUnblocked = () => {
+        onClose()
+        onMarkUnblocked?.()
+    }
+
     const handleSyncCodex = () => {
         onClose()
         onSyncCodex?.()
@@ -501,6 +524,7 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
         <div
             ref={menuRef}
             className={ACTION_MENU_CLASS}
+            data-session-id={sessionId}
             style={menuStyle}
             onKeyDown={event => {
                 if ((event.target as HTMLElement).getAttribute('role') === 'menuitemradio') return
@@ -784,6 +808,26 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
                     </a>
                 ) : null}
 
+                {onMarkUnblocked ? (
+                    <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="session-action-mark-unblocked"
+                        className={`${baseItemClassName} hover:bg-[var(--app-subtle-bg)]`}
+                        onClick={handleMarkUnblocked}
+                    >
+                        <span
+                            aria-hidden="true"
+                            className="inline-flex h-[18px] w-[18px] items-center justify-center text-[var(--app-badge-warning-text)]"
+                        >
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5">
+                                <path d="M4 21V4h13l-2 4 2 4H4" />
+                            </svg>
+                        </span>
+                        {t('session.action.markUnblocked')}
+                    </button>
+                ) : null}
+
                 {onSetMuted ? (
                     <button type="button" role="menuitem" className={`${baseItemClassName} hover:bg-[var(--app-subtle-bg)]`}
                         onClick={() => { onSetMuted(!sessionMuted); onClose() }}>
@@ -811,6 +855,7 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
                 {!sessionMuted && readTarget ? <ReadAction session={readTarget} className={ACTION_MENU_ITEM_CLASS} onClose={onClose} /> : null}
                 {onToggleTranslateInput ? (
                     <button type="button" role="menuitem" className={ACTION_MENU_ITEM_CLASS} onClick={() => { onClose(); onToggleTranslateInput() }}>
+                        <TranslateIcon className="text-[var(--app-hint)]" />
                         {t(translateInputEnabled ? 'session.action.translateInputOff' : 'session.action.translateInputOn')}
                     </button>
                 ) : null}

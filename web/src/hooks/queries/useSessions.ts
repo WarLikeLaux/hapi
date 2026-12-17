@@ -4,6 +4,7 @@ import { compareSessionSummaries, mergeReadState } from '@hapi/protocol'
 import type { ApiClient } from '@/api/client'
 import type { SessionsResponse } from '@/types/api'
 import { queryKeys } from '@/lib/query-keys'
+import { reconcileDelayedListSession } from '@/lib/sessionPatch'
 import { reconcileAttachedJobsFromCache } from './reconcileAttachedJobs'
 
 export type UseSessionsOptions = {
@@ -22,7 +23,7 @@ async function fetchSessions(api: ApiClient, queryClient: QueryClient, signal: A
         ...response,
         sessions: response.sessions.map(session => {
             const prior = cached.get(session.id)
-            return { ...session,
+            return { ...reconcileDelayedListSession(prior, session),
                 lastUserMessageAt: Math.max(prior?.lastUserMessageAt ?? 0, session.lastUserMessageAt ?? 0) || undefined,
                 contentRevision: Math.max(prior?.contentRevision ?? 0, session.contentRevision ?? 0),
                 readState: mergeReadState(prior?.readState, session.readState)

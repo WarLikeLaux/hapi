@@ -133,6 +133,7 @@ function getSessionTimeLabel(
  * Used by the session list and by rich-composer mention chip tooltips.
  */
 export function SessionRowSummary(props: {
+    blocked?: boolean
     session: SessionSummary
     isParking?: boolean
     showPath?: boolean
@@ -277,7 +278,7 @@ export function SessionRowSummary(props: {
                     <span className="shrink-0 text-[11px] font-medium leading-none text-[var(--app-badge-success-text)]">
                         {t('session.item.running')}
                     </span>
-                ) : !working && s.active && (s.pendingRequestsCount ?? 0) > 0 ? (
+                ) : !props.blocked && !working && s.active && (s.pendingRequestsCount ?? 0) > 0 ? (
                     <span
                         className="inline-flex shrink-0 items-center gap-1 text-[var(--app-badge-warning-text)]"
                         title={t('session.item.pending')}
@@ -319,7 +320,7 @@ export function SessionRowSummary(props: {
                         {todoProgress.completed}/{todoProgress.total}
                     </span>
                 ) : null}
-                {!attention && s.pendingRequestsCount > 0 ? (
+                {!props.blocked && !attention && s.pendingRequestsCount > 0 ? (
                     <span className="shrink-0 text-[var(--app-badge-warning-text)]">
                         {t('session.item.pending')} {s.pendingRequestsCount}
                     </span>

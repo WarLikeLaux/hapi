@@ -38,6 +38,7 @@ export function SessionItemActions(props: {
     titleSuggestionAvailable?: boolean
     currentContext?: SessionContextId
     onSetContext?: (context: SessionContextId | null) => void
+    onMarkUnblocked?: () => void
     onOpenOverlayChange?: (held: boolean) => void
     children: (handlers: TriggerHandlers, isParking: boolean) => ReactNode
 }) {
@@ -213,6 +214,7 @@ export function SessionItemActions(props: {
             onClose={closeMenu}
             sessionId={s.id}
             sessionTitle={sessionName}
+            onMarkUnblocked={props.onMarkUnblocked}
             sessionActive={s.active}
             sessionLifecycleState={s.metadata?.lifecycleState}
             sessionMuted={Boolean(s.metadata?.muted)}

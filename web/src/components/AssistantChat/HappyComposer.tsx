@@ -1164,6 +1164,12 @@ export function HappyComposer(props: {
         haptic('light')
     }, [api, suggestions, inputState, autocompletePrefixes, autocompleteSkillNames, haptic, richMentionsEnabled, handleUserEdit])
 
+    const handleSessionMentionDrop = useCallback((mention: { id: string; title: string }) => {
+        if (mention.id === sessionId) return
+        handleUserEdit()
+        richInputRef.current?.insertSessionMention(mention, [])
+    }, [handleUserEdit, sessionId])
+
     const abortDisabled = controlsDisabled || isAborting || !threadIsRunning
     const switchDisabled = controlsDisabled || isSwitching || !controlledByUser
     const showSwitchButton = Boolean(controlledByUser && onSwitchToRemote)
@@ -1513,6 +1519,9 @@ export function HappyComposer(props: {
         props.resolveSessionIdForVoice,
         props.onVoiceSessionResolved,
     ])
+
+    // Queue or Steer only differ while a turn is running; scheduled sends always queue.
+    const sendMenu = Boolean(props.thinking) && !pendingSchedule
 
     const flushAndSend = useCallback((intent: ComposerSendIntent = 'default') => {
         void handleSend(intent)
@@ -2497,6 +2506,7 @@ export function HappyComposer(props: {
                                             onMirrorChange={handleRichMirrorChange}
                                             onKeyDown={handleKeyDown}
                                             onPaste={handlePaste}
+                                            onSessionMentionDrop={handleSessionMentionDrop}
                                             onFocus={() => engageRichComposerFue()}
                                             resolveSessionMentionTooltip={resolveSessionMentionTooltip}
                                             onEdit={handleRichEdit}
@@ -2562,6 +2572,7 @@ export function HappyComposer(props: {
                                 isTouch={isTouch}
                                 canSend={canSend}
                                 attachmentsEnabled={props.attachmentsEnabled}
+                                sendMenu={sendMenu}
                                 controlsDisabled={controlsDisabled}
                                 showSettingsButton={showSettingsButton}
                                 settingsButtonRef={settingsButtonRef}
@@ -2622,6 +2633,7 @@ export function HappyComposer(props: {
                                 dictationCanDirectSend={dictationCanDirectSend}
                                 controlsDisabled={controlsDisabled}
                                 onSend={handleSend}
+                                sendMenu={sendMenu}
                                 onVoiceToggle={effectiveVoiceToggle ?? (() => {})}
                                 voiceLabel={voiceLabel}
                                 fillHeight={primaryFillHeight}

@@ -68,6 +68,8 @@ export function useSessionActions(
     suggestSessionTitle: () => Promise<string>
     updateSessionSummary: (text: string) => Promise<void>
     setPinMode: (mode: 'none' | 'project' | 'global') => Promise<void>
+    /** #1717: dismiss blocked chrome with a required rationale. */
+    acknowledgeBlocked: (input: { reason: string; observed?: { at: number; key: string } }) => Promise<void>
     deleteSession: (archiveFirst?: boolean) => Promise<void>
     isPending: boolean
 } {
@@ -403,6 +405,16 @@ export function useSessionActions(
         onSuccess: () => void invalidateSession(),
     })
 
+    const blockedAckMutation = useMutation({
+        mutationFn: async ({ reason, observed }: {
+            reason: string; observed?: { at: number; key: string }
+        }) => {
+            if (!api || !sessionId) throw new Error('Session unavailable')
+            await api.acknowledgeSessionBlocked(sessionId, reason, observed)
+        },
+        onSuccess: () => void invalidateSession(),
+    })
+
     const deleteMutation = useMutation({
         mutationFn: async (archiveFirst: boolean) => {
             if (!api || !sessionId) {
@@ -452,6 +464,7 @@ export function useSessionActions(
         suggestSessionTitle: titleSuggestionMutation.mutateAsync,
         updateSessionSummary: (text: string) => summaryMutation.mutateAsync(text),
         setPinMode: pinMutation.mutateAsync,
+        acknowledgeBlocked: blockedAckMutation.mutateAsync,
         deleteSession: (archiveFirst = false) => deleteMutation.mutateAsync(archiveFirst),
         isPending: abortMutation.isPending
             || archiveMutation.isPending
@@ -462,6 +475,9 @@ export function useSessionActions(
             || permissionMutation.isPending
             || collaborationMutation.isPending
             || copilotAgentModeMutation.isPending
+            // Without this the unblock dialog's confirm never disables, and a
+            // double click writes two operator_unblock rows to the ledger.
+            || blockedAckMutation.isPending
             || modelMutation.isPending
             || modelReasoningEffortMutation.isPending
             || effortMutation.isPending

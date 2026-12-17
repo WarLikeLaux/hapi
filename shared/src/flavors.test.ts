@@ -3,7 +3,20 @@ import {
     Flavors,
     applyClaudeGlmBranding,
     isCodexFamilyFlavor,
+    getFlavorForNativeIdField,
     getFlavorLabel,
+    getLegacyNativeIdFieldsInDisplayOrder,
+    getNativeChatStore,
+    getNativeIdDedupPolicy,
+    getNativeIdFields,
+    getNativeIdRecoverySource,
+    getNativeTranscriptImport,
+    getNativeSessionId,
+    getNativeSessionIdField,
+    isMachineScopedNativeId,
+    isMachineScopedNativeIdField,
+    isSameNativeIdDedupIdentity,
+    resolveNativeIdDedupIdentity,
     getPermissionModesForFlavor,
     getPermissionReplyStyle,
     getYoloToggleMigrationMode,
@@ -11,12 +24,14 @@ import {
     isKnownFlavor,
     isPermissionModeAllowedForFlavor,
     isSteeringSupportedForFlavor,
+    resolveNativeIdForDedup,
     isSteeringSupportedForSession,
     resolveHapiYoloPermissionMode,
     supportsEffort,
     supportsModelChange,
     usesNativePermissionSelect,
     usesSharedPermissionModeState,
+    withNativeSessionId,
 } from './flavors'
 import {
     AGENT_FLAVORS,
@@ -209,5 +224,154 @@ describe('fork flavor behavior', () => {
 
     test('treats Grok as a generic ACP/Codex-family permission flow', () => {
         expect(isCodexFamilyFlavor('grok')).toBe(true)
+    })
+})
+
+describe('getNativeSessionId', () => {
+    test('reads only the requested flavor field when a row carries several ids', () => {
+        const metadata = { path: '/p', host: 'h', claudeSessionId: 'cl-1', codexSessionId: 'cx-1', cursorSessionId: 'cu-1' }
+        expect(getNativeSessionId(metadata, 'claude')).toBe('cl-1')
+        expect(getNativeSessionId(metadata, 'codex')).toBe('cx-1')
+        expect(getNativeSessionId(metadata, 'pi')).toBeUndefined()
+    })
+
+    test('missing metadata reads no field', () => {
+        expect(getNativeSessionId(null, 'claude')).toBeUndefined()
+        expect(getNativeSessionId(undefined, 'codex')).toBeUndefined()
+    })
+})
+
+describe('isMachineScopedNativeId', () => {
+    test('unknown, null and missing flavors are not machine-scoped', () => {
+        expect(isMachineScopedNativeId('not-a-flavor')).toBe(false)
+        expect(isMachineScopedNativeId(null)).toBe(false)
+        expect(isMachineScopedNativeId(undefined)).toBe(false)
+    })
+})
+
+describe('resolveNativeIdForDedup', () => {
+    test('reads only the declared field of a known flavor', () => {
+        const metadata = {
+            flavor: 'codex',
+            codexSessionId: 'cx-1',
+            claudeSessionId: 'cl-1'
+        }
+        expect(resolveNativeIdForDedup(metadata)).toEqual({ field: 'codexSessionId', value: 'cx-1' })
+    })
+
+    test('ignores a stale field of another flavor', () => {
+        const metadata = { flavor: 'claude', claudeSessionId: 'cl-1', codexSessionId: 'cx-stale' }
+        expect(resolveNativeIdForDedup(metadata)).toEqual({ field: 'claudeSessionId', value: 'cl-1' })
+        expect(resolveNativeIdForDedup({ flavor: 'claude', codexSessionId: 'cx-stale' })).toBeNull()
+    })
+
+    test('a known flavor that is not merged by raw id resolves nothing', () => {
+        expect(resolveNativeIdForDedup({ flavor: 'kimi', kimiSessionId: 'k-1' })).toBeNull()
+        expect(resolveNativeIdForDedup({ flavor: 'dsh', dshSessionId: 'd-1' })).toBeNull()
+    })
+
+    test('unknown, null and missing flavors read the hub legacy dedup order', () => {
+        const metadata = {
+            claudeSessionId: 'cl-legacy',
+            codexSessionId: 'cx-legacy',
+            cursorSessionId: 'cu-legacy'
+        }
+        for (const flavor of ['not-a-flavor', null, undefined]) {
+            expect(resolveNativeIdForDedup({ ...metadata, flavor }))
+                .toEqual({ field: 'codexSessionId', value: 'cx-legacy' })
+        }
+        expect(resolveNativeIdForDedup({ claudeSessionId: 'cl-legacy', cursorSessionId: 'cu-legacy' }))
+            .toEqual({ field: 'claudeSessionId', value: 'cl-legacy' })
+        expect(resolveNativeIdForDedup({ cursorSessionId: 'cu-legacy', kimiSessionId: 'k-legacy' }))
+            .toEqual({ field: 'cursorSessionId', value: 'cu-legacy' })
+    })
+
+    test('a legacy row resolves Cursor before a stale Antigravity id, and Pi before it', () => {
+        expect(resolveNativeIdForDedup({ cursorSessionId: 'cu-1', agySessionId: 'agy-stale' }))
+            .toEqual({ field: 'cursorSessionId', value: 'cu-1' })
+        expect(resolveNativeIdForDedup({ piSessionId: 'pi-1', agySessionId: 'agy-stale' }))
+            .toEqual({ field: 'piSessionId', value: 'pi-1' })
+        expect(resolveNativeIdForDedup({ piSessionId: 'pi-1' }))
+            .toEqual({ field: 'piSessionId', value: 'pi-1' })
+    })
+
+    test('a legacy row never resolves a Kimi or DSH id', () => {
+        expect(resolveNativeIdForDedup({ kimiSessionId: 'k-legacy' })).toBeNull()
+        expect(resolveNativeIdForDedup({ dshSessionId: 'd-legacy' })).toBeNull()
+    })
+
+    test('ignores empty ids and missing metadata', () => {
+        expect(resolveNativeIdForDedup({ flavor: 'codex', codexSessionId: '' })).toBeNull()
+        expect(resolveNativeIdForDedup(null)).toBeNull()
+        expect(resolveNativeIdForDedup(undefined)).toBeNull()
+    })
+})
+
+describe('resolveNativeIdDedupIdentity', () => {
+    test('scopes a machine-scoped field by its recorded machine', () => {
+        expect(resolveNativeIdDedupIdentity({ flavor: 'cursor', cursorSessionId: 'cu-1', machineId: 'm1' }))
+            .toEqual({ field: 'cursorSessionId', value: 'cu-1', machineId: 'm1' })
+        expect(resolveNativeIdDedupIdentity({ flavor: 'cursor', cursorSessionId: 'cu-1', machineId: '' }))
+            .toEqual({ field: 'cursorSessionId', value: 'cu-1', machineId: null })
+    })
+
+    test('ignores the machine of an unscoped field', () => {
+        expect(resolveNativeIdDedupIdentity({ flavor: 'gemini', geminiSessionId: 'g-1', machineId: 'm1' }))
+            .toEqual({ field: 'geminiSessionId', value: 'g-1', machineId: null })
+    })
+
+
+    test('compares every part of the identity', () => {
+        const identity = { field: 'codexSessionId', value: 'cx-1', machineId: 'm1' } as const
+        expect(isSameNativeIdDedupIdentity(identity, { ...identity })).toBe(true)
+        expect(isSameNativeIdDedupIdentity(identity, { ...identity, machineId: null })).toBe(false)
+        expect(isSameNativeIdDedupIdentity(identity, { ...identity, field: 'claudeSessionId' })).toBe(false)
+        expect(isSameNativeIdDedupIdentity(identity, null)).toBe(false)
+        expect(isSameNativeIdDedupIdentity(null, null)).toBe(true)
+    })
+})
+
+describe('native id declaration table', () => {
+    // The same native id on another machine is a separate conversation for
+    // machine-scoped flavors. Only gemini keeps one identity across machines.
+    const TABLE = [
+        ['agy', 'agySessionId', 'native-id', true, null, null, null],
+        ['claude', 'claudeSessionId', 'native-id', true, 'claude', null, null],
+        ['codex', 'codexSessionId', 'native-id', true, 'codex', 'codex', null],
+        ['dsh', 'dshSessionId', 'confirmed-dsh', true, null, null, null],
+        ['copilot', 'copilotSessionId', 'native-id', true, null, null, null],
+        ['cursor', 'cursorSessionId', 'native-id', true, null, null, 'cursor'],
+        ['gemini', 'geminiSessionId', 'native-id', false, null, null, null],
+        ['grok', 'grokSessionId', 'native-id', true, null, null, null],
+        ['kimi', 'kimiSessionId', null, true, null, null, null],
+        ['minimax', 'minimaxSessionId', null, true, null, null, null],
+        ['opencode', 'opencodeSessionId', 'native-id', true, null, null, null],
+        ['pi', 'piSessionId', 'native-id', true, null, 'pi', null],
+    ] as const
+
+    test.each(TABLE)('%s declares %s', (flavor, field, dedup, machineScoped, recovery, transcript, chatStore) => {
+        expect(getNativeSessionIdField(flavor)).toBe(field)
+        expect(getFlavorForNativeIdField(field)).toBe(flavor)
+        expect(getNativeIdDedupPolicy(flavor)).toBe(dedup)
+        expect(isMachineScopedNativeId(flavor)).toBe(machineScoped)
+        expect(isMachineScopedNativeIdField(field)).toBe(machineScoped)
+        expect(getNativeIdRecoverySource(flavor)).toBe(recovery)
+        expect(getNativeTranscriptImport(flavor)).toBe(transcript)
+        expect(getNativeChatStore(flavor)).toBe(chatStore)
+        const written: Record<string, unknown> = withNativeSessionId({ path: '/p', host: 'h' }, flavor, 'id-1')
+        expect(written[field]).toBe('id-1')
+    })
+
+    test('lists every declared field exactly once', () => {
+        const fields = getNativeIdFields()
+        expect(new Set(fields).size).toBe(fields.length)
+        expect([...fields].sort()).toEqual(TABLE.map(([, field]) => field).sort())
+    })
+
+    test('legacy rows display fields in a fixed order', () => {
+        expect(getLegacyNativeIdFieldsInDisplayOrder()).toEqual([
+            'codexSessionId', 'claudeSessionId', 'geminiSessionId', 'opencodeSessionId', 'grokSessionId',
+            'agySessionId', 'cursorSessionId', 'kimiSessionId', 'minimaxSessionId', 'copilotSessionId', 'dshSessionId'
+        ])
     })
 })

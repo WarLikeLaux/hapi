@@ -8,6 +8,12 @@ HAPI's Web session list combines live session state, project grouping, search,
 and local display filters. The list is designed to keep sessions that need
 attention easy to find while still allowing older sessions to be searched.
 
+## Blocked sessions
+
+The **Blocked** section sits below pinned chats. When you open search or a blocker is out of view, the toolbar offers a shortcut to the next blocker and a filter to show only these chats. An agent can report a blocker at the end of a turn. A pending permission or a question that pauses work also qualifies. Muted chats and asynchronous Codex questions stay out of this section.
+
+Reply in the chat to give the agent instructions. If you have already handled the issue elsewhere, choose **Mark unblocked** in the session menu and give a reason. HAPI records the reason in the event log. This action does not grant permission or send a reply. Choose **Settings → Display → Blocker alerts** to change how the list announces new blockers.
+
 ## Ordering and grouping
 
 This fork keeps separate clocks for different parts of the list:

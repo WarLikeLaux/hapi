@@ -11,6 +11,7 @@ import { normalizeCodexModel } from '@/modules/common/codexModels';
 import { readImageAttachments } from '@/modules/common/attachmentImages';
 import { isAuthorizedUploadFile, isPathWithinUploadDir } from '@/modules/common/handlers/uploads';
 import { formatMessageWithAttachments } from '@/utils/attachmentFormatter';
+import { withNativeSessionId } from '@hapi/protocol';
 import { RPC_METHODS } from '@hapi/protocol/rpcMethods';
 import { ImplementCodexPlanRequestSchema, type ImplementCodexPlanResult } from '@hapi/protocol/apiTypes';
 import type { CodexPermissionMode } from '@hapi/protocol/types';
@@ -296,7 +297,7 @@ export class SharedCodexRoot {
                 ? parseAsyncQuestionAnswer(inputText(this.queue.input(answerId)))?.answers : undefined;
         }, async () => record(await this.client.request('thread/read', { threadId, includeTurns: false })).thread);
         if (newThread) this.projection.seedFreshUsage();
-        this.session.updateMetadata(metadata => ({ ...metadata, codexSessionId: threadId, capabilities: {
+        this.session.updateMetadata(metadata => ({ ...withNativeSessionId(metadata, 'codex', threadId), capabilities: {
             ...metadata.capabilities, concurrentClients: true, terminal: true,
             // In-place rewind needs a native + hub commit barrier. Do not
             // advertise a destructive operation we cannot make atomic yet.

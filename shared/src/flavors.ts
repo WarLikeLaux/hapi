@@ -1,5 +1,38 @@
 import type { AgentConfigFieldShape, AgentConfigSettingField } from './agentConfig'
 import type { PermissionMode, SteeringCapability, SteeringSessionMetadata, SteeringSessionState } from './modes'
+import type { Metadata } from './schemas'
+
+/** Metadata keys that can hold a flavor's native resume id. */
+export type NativeSessionIdField =
+    | 'agySessionId'
+    | 'claudeSessionId'
+    | 'codexSessionId'
+    | 'copilotSessionId'
+    | 'cursorSessionId'
+    | 'dshSessionId'
+    | 'geminiSessionId'
+    | 'grokSessionId'
+    | 'kimiSessionId'
+    | 'minimaxSessionId'
+    | 'opencodeSessionId'
+    | 'piSessionId'
+
+
+/** Native transcript import offered for stopped sessions; null when none is offered. */
+type NativeTranscriptImport = 'codex' | 'pi' | null
+
+/** On-disk chat store holding the native id; null when the id is not stored there. */
+type NativeChatStore = 'cursor' | null
+
+/** Stored message format that can recover a missing native id. */
+export const NativeIdRecovery = {
+    Codex: 'codex',
+    Claude: 'claude',
+} as const
+
+export type NativeIdRecoverySource = typeof NativeIdRecovery[keyof typeof NativeIdRecovery]
+
+type NativeIdDedupPolicy = 'native-id' | 'confirmed-dsh' | null
 
 export const Capabilities = {
     ModelChange: 'model-change',
@@ -61,8 +94,20 @@ type FlavorTraits = LaunchPermissionTraits & {
     readonly decisionToolNamePrefix: string | null
     /** Offered when creating a new session. */
     readonly creatable: boolean
+    /** Identity required for hub deduplication; null when hub deduplication is disabled. */
+    readonly nativeIdDedupPolicy: NativeIdDedupPolicy
     /** How a queued message is delivered into an active turn; null if the flavor cannot steer. */
     readonly steering: SteeringCapability | null
+    /** Metadata key holding this flavor's native resume id; null when it has none. */
+    readonly nativeSessionIdField: NativeSessionIdField | null
+    /** Native transcript import offered for stopped sessions; null when none is offered. */
+    readonly nativeTranscriptImport: NativeTranscriptImport
+    /** On-disk chat store holding the native id; null when the id is not stored there. */
+    readonly nativeChatStore: NativeChatStore
+    /** True when the same native id on another machine is a different conversation. */
+    readonly machineScopedNativeId: boolean
+    /** Stored messages that recover this flavor's native id; null when none. */
+    readonly nativeIdRecoveryFromMessages: NativeIdRecoverySource | null
 }
 
 type LaunchModeOf<
@@ -73,6 +118,7 @@ type LaunchModeOf<
 type FlavorSpec<
     TModes extends readonly PermissionMode[],
     TLaunchModes extends readonly PermissionMode[] | null = null,
+    TNativeSessionIdField extends NativeSessionIdField | null = null
 > = {
     label: string
     /** Whether the flavor accepts a model change on a running session. */
@@ -90,7 +136,13 @@ type FlavorSpec<
     /** Saved new-session YOLO toggles from before permission modes migrate to the auto-approve mode. */
     migratesYoloToggle: boolean
     creatable: boolean
+    nativeIdDedupPolicy: NativeIdDedupPolicy
     steering: SteeringCapability | null
+    nativeSessionIdField: TNativeSessionIdField
+    nativeTranscriptImport: NativeTranscriptImport
+    nativeChatStore: NativeChatStore
+    machineScopedNativeId: boolean
+    nativeIdRecoveryFromMessages: NativeIdRecoverySource | null
 }
 
 const AUTO_APPROVE_MODES: readonly PermissionMode[] = ['yolo', 'bypassPermissions', 'always-proceed']
@@ -109,16 +161,25 @@ function findAutoApproveMode<TMode extends PermissionMode>(
     return autoApproveModes[0] ?? null
 }
 
+/** Traits inferred from a flavor declaration, preserving its literal fields. */
+type FlavorOf<
+    TModes extends readonly PermissionMode[],
+    TLaunchModes extends readonly PermissionMode[] | null,
+    TNativeSessionIdField extends NativeSessionIdField | null
+> = Omit<FlavorTraits, keyof LaunchPermissionTraits | 'permissionModes' | 'allowsPermissionMode' | 'nativeSessionIdField'>
+    & LaunchPermissionTraits<LaunchModeOf<TModes, TLaunchModes>> & {
+    readonly permissionModes: TModes
+    readonly nativeSessionIdField: TNativeSessionIdField
+    allowsPermissionMode(mode: string): mode is TModes[number]
+}
+
 function defineFlavor<
     const TModes extends readonly PermissionMode[],
     const TLaunchModes extends readonly PermissionMode[] | null = null,
+    const TNativeSessionIdField extends NativeSessionIdField | null = null
 >(
-    spec: FlavorSpec<TModes, TLaunchModes>
-): Omit<FlavorTraits, keyof LaunchPermissionTraits | 'permissionModes' | 'allowsPermissionMode'>
-    & LaunchPermissionTraits<LaunchModeOf<TModes, TLaunchModes>> & {
-    readonly permissionModes: TModes
-    allowsPermissionMode(mode: string): mode is TModes[number]
-} {
+    spec: FlavorSpec<TModes, TLaunchModes, TNativeSessionIdField>
+): FlavorOf<TModes, TLaunchModes, TNativeSessionIdField> {
     const yoloPermissionMode = findAutoApproveMode(spec.label, spec.permissionModes, 'permissionModes')
     const launchPermissionModes = (spec.launchPermissionModes ?? spec.permissionModes) as readonly LaunchModeOf<TModes, TLaunchModes>[]
     const capabilities = new Set<Capability>()
@@ -147,7 +208,13 @@ function defineFlavor<
         yoloPermissionMode,
         decisionToolNamePrefix: spec.decisionToolNamePrefix,
         creatable: spec.creatable,
+        nativeIdDedupPolicy: spec.nativeIdDedupPolicy,
         steering: spec.steering,
+        nativeSessionIdField: spec.nativeSessionIdField,
+        nativeTranscriptImport: spec.nativeTranscriptImport,
+        nativeChatStore: spec.nativeChatStore,
+        machineScopedNativeId: spec.machineScopedNativeId,
+        nativeIdRecoveryFromMessages: spec.nativeIdRecoveryFromMessages,
     }
 }
 
@@ -165,6 +232,12 @@ function isCursorAcpSession(metadata: SteeringSessionMetadata): boolean {
 const agy = defineFlavor({
     label: 'Antigravity',
     supportsModelChange: true,
+    nativeIdDedupPolicy: 'native-id',
+    nativeSessionIdField: 'agySessionId',
+    nativeTranscriptImport: null,
+    nativeChatStore: null,
+    machineScopedNativeId: true,
+    nativeIdRecoveryFromMessages: null,
     modelField: { kind: 'select', optionSource: 'machine' },
     settingsFields: [],
     effort: { wireField: 'effort', valueSource: 'runtime-first', field: { kind: 'select', optionSource: 'model' }, displayWireField: 'effort', defaultWhenUnset: false, withModelChange: true, launchGatedBySelectedModel: true },
@@ -182,6 +255,12 @@ const agy = defineFlavor({
 const claude = defineFlavor({
     label: 'Claude',
     supportsModelChange: true,
+    nativeIdDedupPolicy: 'native-id',
+    nativeSessionIdField: 'claudeSessionId',
+    nativeTranscriptImport: null,
+    nativeChatStore: null,
+    machineScopedNativeId: true,
+    nativeIdRecoveryFromMessages: NativeIdRecovery.Claude,
     modelField: { kind: 'select', optionSource: 'static' },
     settingsFields: [],
     effort: { wireField: 'effort', valueSource: 'runtime-first', field: { kind: 'select', optionSource: 'static' }, displayWireField: 'effort', defaultWhenUnset: true, withModelChange: true, launchGatedBySelectedModel: false },
@@ -199,6 +278,12 @@ const claude = defineFlavor({
 const codex = defineFlavor({
     label: 'Codex',
     supportsModelChange: true,
+    nativeIdDedupPolicy: 'native-id',
+    nativeSessionIdField: 'codexSessionId',
+    nativeTranscriptImport: 'codex',
+    nativeChatStore: null,
+    machineScopedNativeId: true,
+    nativeIdRecoveryFromMessages: NativeIdRecovery.Codex,
     modelField: { kind: 'select', optionSource: 'machine' },
     settingsFields: [
         { id: 'serviceTier', kind: 'select', optionSource: 'model' },
@@ -219,6 +304,12 @@ const codex = defineFlavor({
 const dsh = defineFlavor({
     label: 'DeepSeek Harness',
     supportsModelChange: true,
+    nativeIdDedupPolicy: 'confirmed-dsh',
+    nativeSessionIdField: 'dshSessionId',
+    nativeTranscriptImport: null,
+    nativeChatStore: null,
+    machineScopedNativeId: true,
+    nativeIdRecoveryFromMessages: null,
     modelField: null,
     settingsFields: [],
     effort: { wireField: 'modelReasoningEffort', valueSource: 'fixed-presets', field: null, displayWireField: null, defaultWhenUnset: false, withModelChange: false, launchGatedBySelectedModel: false },
@@ -238,6 +329,12 @@ const dsh = defineFlavor({
 const copilot = defineFlavor({
     label: 'Copilot',
     supportsModelChange: true,
+    nativeIdDedupPolicy: 'native-id',
+    nativeSessionIdField: 'copilotSessionId',
+    nativeTranscriptImport: null,
+    nativeChatStore: null,
+    machineScopedNativeId: true,
+    nativeIdRecoveryFromMessages: null,
     modelField: { kind: 'select', optionSource: 'directory' },
     settingsFields: [],
     effort: { wireField: 'effort', valueSource: 'runtime', field: null, displayWireField: 'effort', defaultWhenUnset: false, withModelChange: false, launchGatedBySelectedModel: false },
@@ -254,6 +351,12 @@ const copilot = defineFlavor({
 const cursor = defineFlavor({
     label: 'Cursor',
     supportsModelChange: true,
+    nativeIdDedupPolicy: 'native-id',
+    nativeSessionIdField: 'cursorSessionId',
+    nativeTranscriptImport: null,
+    nativeChatStore: 'cursor',
+    machineScopedNativeId: true,
+    nativeIdRecoveryFromMessages: null,
     modelField: { kind: 'dependent-select', optionSource: 'machine' },
     settingsFields: [],
     effort: null,
@@ -271,6 +374,12 @@ const cursor = defineFlavor({
 const gemini = defineFlavor({
     label: 'Gemini',
     supportsModelChange: true,
+    nativeIdDedupPolicy: 'native-id',
+    nativeSessionIdField: 'geminiSessionId',
+    nativeTranscriptImport: null,
+    nativeChatStore: null,
+    machineScopedNativeId: false,
+    nativeIdRecoveryFromMessages: null,
     modelField: { kind: 'select', optionSource: 'static' },
     settingsFields: [],
     effort: null,
@@ -288,6 +397,12 @@ const gemini = defineFlavor({
 const grok = defineFlavor({
     label: 'Grok Build',
     supportsModelChange: true,
+    nativeIdDedupPolicy: 'native-id',
+    nativeSessionIdField: 'grokSessionId',
+    nativeTranscriptImport: null,
+    nativeChatStore: null,
+    machineScopedNativeId: true,
+    nativeIdRecoveryFromMessages: null,
     modelField: { kind: 'select', optionSource: 'directory' },
     settingsFields: [],
     effort: { wireField: 'effort', valueSource: 'runtime-first', field: { kind: 'select', optionSource: 'model' }, displayWireField: 'effort', defaultWhenUnset: true, withModelChange: false, launchGatedBySelectedModel: false },
@@ -305,6 +420,13 @@ const grok = defineFlavor({
 const kimi = defineFlavor({
     label: 'Kimi',
     supportsModelChange: true,
+    // Kimi can publish an id before the journal confirms it.
+    nativeIdDedupPolicy: null,
+    nativeSessionIdField: 'kimiSessionId',
+    nativeTranscriptImport: null,
+    nativeChatStore: null,
+    machineScopedNativeId: true,
+    nativeIdRecoveryFromMessages: null,
     modelField: { kind: 'select', optionSource: 'directory' },
     settingsFields: [],
     effort: { wireField: 'effort', valueSource: 'runtime', field: null, displayWireField: 'effort', defaultWhenUnset: false, withModelChange: false, launchGatedBySelectedModel: false },
@@ -319,6 +441,12 @@ const kimi = defineFlavor({
 })
 
 const minimax = defineFlavor({
+    nativeIdDedupPolicy: null,
+    nativeSessionIdField: 'minimaxSessionId',
+    nativeTranscriptImport: null,
+    nativeChatStore: null,
+    machineScopedNativeId: true,
+    nativeIdRecoveryFromMessages: null,
     supportsModelChange: true,
     launchPermissionModes: null,
     label: 'MiniMax Code',
@@ -337,6 +465,12 @@ const minimax = defineFlavor({
 const opencode = defineFlavor({
     label: 'OpenCode',
     supportsModelChange: true,
+    nativeIdDedupPolicy: 'native-id',
+    nativeSessionIdField: 'opencodeSessionId',
+    nativeTranscriptImport: null,
+    nativeChatStore: null,
+    machineScopedNativeId: true,
+    nativeIdRecoveryFromMessages: null,
     modelField: { kind: 'select', optionSource: 'directory' },
     settingsFields: [],
     effort: { wireField: 'modelReasoningEffort', valueSource: 'runtime', field: { kind: 'select', optionSource: 'model' }, displayWireField: 'modelReasoningEffort', defaultWhenUnset: true, withModelChange: false, launchGatedBySelectedModel: false },
@@ -354,6 +488,12 @@ const opencode = defineFlavor({
 const pi = defineFlavor({
     label: 'Pi',
     supportsModelChange: true,
+    nativeIdDedupPolicy: 'native-id',
+    nativeSessionIdField: 'piSessionId',
+    nativeTranscriptImport: 'pi',
+    nativeChatStore: null,
+    machineScopedNativeId: true,
+    nativeIdRecoveryFromMessages: null,
     modelField: { kind: 'grouped-select', optionSource: 'machine' },
     settingsFields: [],
     effort: { wireField: 'effort', valueSource: 'runtime-first', field: { kind: 'select', optionSource: 'static' }, displayWireField: 'effort', defaultWhenUnset: false, withModelChange: false, launchGatedBySelectedModel: false },
@@ -375,6 +515,14 @@ export const Flavors = {
 } satisfies Record<string, FlavorTraits>
 
 export type AgentFlavor = keyof typeof Flavors
+
+/** Flavor keys whose declarations include a native id field. */
+type NativeIdFlavor = {
+    [K in AgentFlavor]: typeof Flavors[K]['nativeSessionIdField'] extends NativeSessionIdField ? K : never
+}[AgentFlavor]
+
+/** Native id metadata key declared by a flavor. */
+type NativeIdFieldOf<T extends NativeIdFlavor> = typeof Flavors[T]['nativeSessionIdField']
 
 // Object.keys is not typed per key and z.enum needs a non-empty tuple.
 export const AGENT_FLAVORS = Object.keys(Flavors) as unknown as readonly [AgentFlavor, ...AgentFlavor[]]
@@ -405,6 +553,12 @@ const UNKNOWN_FLAVOR_TRAITS: FlavorTraits = {
     decisionToolNamePrefix: null,
     creatable: false,
     steering: null,
+    nativeIdDedupPolicy: null,
+    nativeSessionIdField: null,
+    nativeTranscriptImport: null,
+    nativeChatStore: null,
+    machineScopedNativeId: false,
+    nativeIdRecoveryFromMessages: null,
 }
 
 function traitsOf(flavor: string | null | undefined): FlavorTraits {
@@ -492,6 +646,166 @@ export function applyClaudeGlmBranding(enabled: boolean): void {
 // anthropic-compatible endpoint serves GLM 5.3 Flash when no model is set);
 // the create form names its no-pick option after it instead of "Default".
 export const CLAUDE_GLM_DEFAULT_MODEL_LABEL = 'GLM 5.3 Flash'
+/** A known flavor that declares a field never resolves to null; anything else may. */
+export function getNativeSessionIdField<T extends AgentFlavor>(
+    flavor: T
+): NativeSessionIdField | Extract<typeof Flavors[T]['nativeSessionIdField'], null>
+export function getNativeSessionIdField(flavor: string | null | undefined): NativeSessionIdField | null
+export function getNativeSessionIdField(flavor: string | null | undefined): NativeSessionIdField | null {
+    return traitsOf(flavor).nativeSessionIdField
+}
+
+export function getNativeIdDedupPolicy(flavor: string | null | undefined): NativeIdDedupPolicy {
+    return traitsOf(flavor).nativeIdDedupPolicy
+}
+
+/** True when a declared native id field belongs to a machine-scoped flavor. */
+export function isMachineScopedNativeIdField(field: NativeSessionIdField): boolean {
+    return isMachineScopedNativeId(getFlavorForNativeIdField(field))
+}
+
+const NATIVE_ID_FIELDS: readonly NativeSessionIdField[] = AGENT_FLAVORS
+    .map((flavor) => getNativeSessionIdField(flavor))
+    .filter((field): field is NativeSessionIdField => field !== null)
+
+/** All declared native id keys, in declaration order. */
+export function getNativeIdFields(): readonly NativeSessionIdField[] {
+    return NATIVE_ID_FIELDS
+}
+
+// Rows without a known flavor have no declared field. A session summary shows
+// the first id it finds in this order. Pi is absent: legacy rows predate it.
+const LEGACY_NATIVE_ID_FIELDS_IN_DISPLAY_ORDER: readonly NativeSessionIdField[] = [
+    'codexSessionId', 'claudeSessionId', 'geminiSessionId', 'opencodeSessionId',
+    'grokSessionId', 'agySessionId', 'cursorSessionId', 'kimiSessionId', 'minimaxSessionId',
+    'copilotSessionId', 'dshSessionId'
+]
+
+// The hub deduplicates rows without a known flavor by the first id it finds
+// in this order. It differs from the display order: Cursor precedes
+// Antigravity, Pi is included, and Kimi and DSH ids are never merged by their
+// raw value.
+const LEGACY_NATIVE_ID_FIELDS_IN_DEDUP_ORDER: readonly NativeSessionIdField[] = [
+    'codexSessionId', 'claudeSessionId', 'geminiSessionId', 'opencodeSessionId',
+    'grokSessionId', 'cursorSessionId', 'piSessionId', 'agySessionId',
+    'copilotSessionId'
+]
+
+/** Fields that can hold a row's raw dedup id: its declared field, or the legacy dedup order. */
+function getNativeIdDedupFieldsForFlavor(flavor: string | null | undefined): readonly NativeSessionIdField[] {
+    if (!isKnownFlavor(flavor)) return LEGACY_NATIVE_ID_FIELDS_IN_DEDUP_ORDER
+    const field = getNativeSessionIdField(flavor)
+    return field !== null && getNativeIdDedupPolicy(flavor) === 'native-id' ? [field] : []
+}
+
+type NativeIdMetadata = Partial<Record<NativeSessionIdField, string>> & {
+    flavor?: string | null
+}
+
+/** Resolves the key and value a row is deduplicated by when its id is merged by raw value. */
+export function resolveNativeIdForDedup(
+    metadata: NativeIdMetadata | null | undefined
+): { field: NativeSessionIdField; value: string } | null {
+    if (!metadata) return null
+    for (const field of getNativeIdDedupFieldsForFlavor(metadata.flavor)) {
+        const value = metadata[field]
+        if (typeof value === 'string' && value.length > 0) return { field, value }
+    }
+    return null
+}
+
+/** Native id identity the hub merges rows by, with every part that keeps two rows apart. */
+export type NativeIdDedupIdentity = {
+    field: NativeSessionIdField
+    value: string
+    /** Recorded machine for a machine-scoped field; null when the field is not scoped or no machine is recorded. */
+    machineId: string | null
+}
+
+type NativeIdDedupMetadata = NativeIdMetadata & {
+    machineId?: string | null
+}
+
+/** Resolves the full raw dedup identity of a row from its stored metadata. */
+export function resolveNativeIdDedupIdentity(
+    metadata: NativeIdDedupMetadata | null | undefined
+): NativeIdDedupIdentity | null {
+    const resolved = resolveNativeIdForDedup(metadata)
+    if (!resolved || !metadata) return null
+    const machineId = isMachineScopedNativeIdField(resolved.field)
+        && typeof metadata.machineId === 'string'
+        && metadata.machineId.length > 0
+        ? metadata.machineId
+        : null
+    return { field: resolved.field, value: resolved.value, machineId }
+}
+
+export function isSameNativeIdDedupIdentity(
+    a: NativeIdDedupIdentity | null,
+    b: NativeIdDedupIdentity | null
+): boolean {
+    if (a === null || b === null) return a === b
+    return a.field === b.field
+        && a.value === b.value
+        && a.machineId === b.machineId
+}
+
+/** Legacy native id keys a summary reads for rows whose flavor is missing or unknown. */
+export function getLegacyNativeIdFieldsInDisplayOrder(): readonly NativeSessionIdField[] {
+    return LEGACY_NATIVE_ID_FIELDS_IN_DISPLAY_ORDER
+}
+
+const FLAVOR_BY_NATIVE_ID_FIELD = new Map<NativeSessionIdField, AgentFlavor>(
+    AGENT_FLAVORS.flatMap((flavor) => {
+        const field = getNativeSessionIdField(flavor)
+        return field === null ? [] : [[field, flavor] as const]
+    })
+)
+
+/** Flavor that declares a native id field, for callers holding only a metadata key. */
+export function getFlavorForNativeIdField(field: NativeSessionIdField | null | undefined): AgentFlavor | undefined {
+    return field === null || field === undefined ? undefined : FLAVOR_BY_NATIVE_ID_FIELD.get(field)
+}
+
+export function isMachineScopedNativeId(flavor: string | null | undefined): boolean {
+    return traitsOf(flavor).machineScopedNativeId
+}
+
+export function getNativeIdRecoverySource(flavor: string | null | undefined): NativeIdRecoverySource | null {
+    return traitsOf(flavor).nativeIdRecoveryFromMessages
+}
+
+export function recoversNativeIdFromMessages(flavor: string | null | undefined): boolean {
+    return getNativeIdRecoverySource(flavor) !== null
+}
+
+export function getNativeTranscriptImport(flavor: string | null | undefined): NativeTranscriptImport {
+    return traitsOf(flavor).nativeTranscriptImport
+}
+
+export function getNativeChatStore(flavor: string | null | undefined): NativeChatStore {
+    return traitsOf(flavor).nativeChatStore
+}
+
+export function getNativeSessionId(
+    metadata: Metadata | null | undefined,
+    flavor: string | null | undefined
+): string | undefined {
+    const field = getNativeSessionIdField(flavor)
+    if (!field || !metadata) return undefined
+    const value = metadata[field]
+    return typeof value === 'string' ? value : undefined
+}
+
+/** Returns metadata with `id` stored in the flavor's declared native id field. */
+export function withNativeSessionId<T extends NativeIdFlavor>(
+    metadata: Metadata,
+    flavor: T,
+    id: string
+): Metadata & Record<NativeIdFieldOf<T>, string> {
+    const field: NativeIdFieldOf<T> = Flavors[flavor].nativeSessionIdField
+    return { ...metadata, [field]: id } as Metadata & Record<NativeIdFieldOf<T>, string>
+}
 
 // --- Convenience functions ---
 export function supportsModelChange(flavor: string | null | undefined): boolean {

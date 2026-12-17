@@ -58,11 +58,12 @@ const UNKNOWN_FLAVOR_BADGE = {
     colors: 'bg-[var(--app-secondary-bg)] text-[var(--app-hint)]',
 }
 
-export function AgentFlavorIcon({ flavor, className, avatar = false }: {
+export function AgentFlavorIcon({ flavor, className, avatar = false, 'data-testid': dataTestId }: {
     flavor?: string | null
     className?: string
     /** Fill the session avatar with the mark and use its theme foreground. */
     avatar?: boolean
+    'data-testid'?: string
 }) {
     const normalized = (flavor ?? '').trim().toLowerCase()
     const claudeGlmBranded = useClaudeGlmBranding()
@@ -71,6 +72,7 @@ export function AgentFlavorIcon({ flavor, className, avatar = false }: {
         return (
             <span
                 aria-hidden="true"
+                data-testid={dataTestId}
                 className={`inline-flex items-center justify-center leading-none ${avatar ? 'text-[var(--app-fg)]' : 'text-[#24292f] dark:text-[#e6edf3]'} ${sizeClass}`}
             >
                 <CopilotIcon size="100%" />
@@ -84,6 +86,7 @@ export function AgentFlavorIcon({ flavor, className, avatar = false }: {
         return (
             <span
                 aria-hidden="true"
+                data-testid={dataTestId}
                 className={`inline-flex items-center justify-center leading-none ${sizeClass}`}
             >
                 <Logo size="100%" />
@@ -95,6 +98,7 @@ export function AgentFlavorIcon({ flavor, className, avatar = false }: {
         return (
             <span
                 aria-hidden="true"
+                data-testid={dataTestId}
                 className={`inline-flex items-center justify-center leading-none text-[var(--app-fg)] ${sizeClass}`}
             >
                 <PiLogo avatar={avatar} />
@@ -106,6 +110,7 @@ export function AgentFlavorIcon({ flavor, className, avatar = false }: {
     return (
         <span
             aria-hidden="true"
+            data-testid={dataTestId}
             className={`inline-flex items-center justify-center rounded-sm text-[8px] font-semibold leading-none ${badge.colors} ${sizeClass}`}
         >
             {badge.label}

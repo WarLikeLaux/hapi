@@ -39,6 +39,8 @@ import { useFeatures } from '@/hooks/queries/useFeatures'
 import { useSessionInputTranslation } from '@/hooks/useSessionInputTranslation'
 import {
     DEFAULT_PR_CHIP_DISPLAY,
+    getNativeSessionId,
+    getNativeTranscriptImport,
     getPrimaryGithubPrRef,
     resolveGithubPrChipDisplay
 } from '@hapi/protocol'
@@ -282,6 +284,13 @@ export function SessionHeader(props: {
     }) > 0
     const agentFlavor = session.metadata?.flavor ?? null
     const agentLabel = agentFlavor?.trim() || null
+    const showAgentLabel = headerMetadata.agent && agentLabel !== null
+    const showAgentIcon = headerMetadata.agentIcon && agentLabel !== null
+    const agentIcon = showAgentIcon ? (
+        <span role="img" aria-label={agentLabel ?? undefined} className="inline-flex shrink-0">
+            <AgentFlavorIcon flavor={agentFlavor} className="h-3.5 w-3.5" data-testid="session-header-agent-icon" />
+        </span>
+    ) : null
     const reasoningEffort = getReasoningEffortForFlavor(
         agentFlavor,
         session.modelReasoningEffort,
@@ -293,12 +302,10 @@ export function SessionHeader(props: {
     const speedLabel = getSessionSpeedLabel(agentFlavor, props.serviceTier ?? session.serviceTier, session.model)
     const createdAtLabel = headerMetadata.createdAt ? formatSessionHeaderTimestamp(session.createdAt, locale) : null
     const updatedAtLabel = headerMetadata.updatedAt ? formatSessionHeaderTimestamp(session.updatedAt, locale) : null
-    const codexSessionId = session.metadata?.flavor === 'codex'
-        ? session.metadata.codexSessionId?.trim() || null
-        : null
-    const piSessionId = session.metadata?.flavor === 'pi'
-        ? session.metadata.piSessionId?.trim() || null
-        : null
+    const nativeId = getNativeSessionId(session.metadata, agentFlavor)?.trim() || null
+    const nativeTranscriptImport = getNativeTranscriptImport(agentFlavor)
+    const codexSessionId = nativeTranscriptImport === 'codex' ? nativeId : null
+    const piSessionId = nativeTranscriptImport === 'pi' ? nativeId : null
     const { machines } = useMachines(api, Boolean(api))
     const machineLabelsById = useMachineLabels(machines)
     const machineLabel = useMemo(
@@ -565,7 +572,7 @@ export function SessionHeader(props: {
             aria-haspopup="dialog"
             onClick={() => setDetailsOpen(true)}
         >
-            {headerMetadata.agent && agentLabel ? <AgentFlavorIcon flavor={session.metadata?.flavor} className="h-3.5 w-3.5 shrink-0 -translate-y-px" /> : null}
+            {agentIcon}
             <span data-testid={showMobileModel ? 'session-header-mobile-model' : undefined} className={showMobileModel && agentFlavor === 'opencode' ? 'line-clamp-2 [overflow-wrap:anywhere]' : 'truncate'}>{mobileSummary}</span>
             {showMobileModel && isModelChanging ? <ModelChangingStatus /> : null}
         </button>
@@ -641,13 +648,11 @@ export function SessionHeader(props: {
                             ) : null}
                             {headerMetadata.model && modelChip ? (
                                 <span data-testid="session-header-model" className="inline-flex items-center gap-1.5">
-                                    <AgentFlavorIcon flavor={agentFlavor} className="h-3.5 w-3.5 shrink-0" />
+                                    {agentIcon}
                                     <span>{modelChip}</span>
                                     {isModelChanging ? <ModelChangingStatus /> : null}
                                 </span>
-                            ) : headerMetadata.agent && agentLabel ? (
-                                <AgentFlavorIcon flavor={session.metadata?.flavor} className="h-3.5 w-3.5 shrink-0" />
-                            ) : null}
+                            ) : agentIcon}
                             {headerMetadata.branch && gitBranch ? (
                                 <span data-testid="session-header-branch" className="inline-flex max-w-[18rem] items-center gap-1" title={gitBranch}>
                                     <GitBranchIcon />
@@ -768,7 +773,7 @@ export function SessionHeader(props: {
                         <DialogTitle className="break-words leading-snug">{title}</DialogTitle>
                     </DialogHeader>
                     <dl className="mt-4 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
-                        {agentLabel ? <><dt className="text-[var(--app-hint)]">{t('session.item.agent')}</dt><dd className="min-w-0 break-all">{agentLabel}</dd></> : null}
+                        {showAgentLabel ? <><dt className="text-[var(--app-hint)]">{t('session.item.agent')}</dt><dd className="min-w-0 break-all">{agentLabel}</dd></> : null}
                         {modelDetailsLabel ? <><dt className="text-[var(--app-hint)]">{t('session.item.model')}</dt><dd className="min-w-0 break-all">{modelDetailsLabel}</dd></> : null}
                         {gitBranch ? <><dt className="text-[var(--app-hint)]">{t('session.item.branch')}</dt><dd className="min-w-0 break-all select-text">{gitBranch}</dd></> : null}
                         {reasoningEffort ? <><dt className="text-[var(--app-hint)]">{t('settings.display.sessionHeader.reasoning')}</dt><dd className="min-w-0 break-all">{formatCodexReasoningEffortLabel(reasoningEffort)}</dd></> : null}
