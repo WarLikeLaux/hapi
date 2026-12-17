@@ -74,9 +74,10 @@ export function getProjectLabelHue(projectIdentity: string): number {
     return PROJECT_LABEL_HUES[(hash >>> 0) % PROJECT_LABEL_HUES.length]
 }
 
-export function SessionProjectBadge({ label, path, testId, className, colorHue, title = path }: {
+export function SessionProjectBadge({ label, path, testId, className, colorHue, avatarDataUrl, title = path }: {
     title?: string
     colorHue?: number | null
+    avatarDataUrl?: string | null
     label: string
     path?: string
     testId: string
@@ -94,6 +95,7 @@ export function SessionProjectBadge({ label, path, testId, className, colorHue, 
                 '--session-project-border': `light-dark(hsl(${hue} 70% 72%), hsl(${hue} 68% 45%))`,
             } as CSSProperties}
         >
+            {avatarDataUrl && <img src={avatarDataUrl} alt="" draggable={false} className="mr-1 inline-block size-4 rounded-full align-middle" />}
             {label}
         </span>
     )
