@@ -136,6 +136,14 @@ export type ProjectPreference = {
     hidden?: boolean
 }
 
+export type ProjectIdentity = Pick<ProjectPreference, 'machineId' | 'path'>
+
+export type ProjectDeletionPreview = {
+    sessionCount: number
+    activeCount: number
+    revision: string
+}
+
 export type ModelPreference = {
     agent: AgentFlavor
     modelId: string
@@ -1680,6 +1688,18 @@ export class ApiClient {
 
     async saveProjectPreferences(projects: ProjectPreference[]): Promise<{ projects: ProjectPreference[] }> {
         return await this.request('/api/project-preferences', { method: 'PUT', body: JSON.stringify(projects) })
+    }
+
+    async previewProjectDeletion(project: ProjectIdentity, signal?: AbortSignal): Promise<ProjectDeletionPreview> {
+        return await this.request('/api/project-preferences/delete-preview', {
+            method: 'POST', body: JSON.stringify(project), signal,
+        })
+    }
+
+    async deleteProject(project: ProjectIdentity, revision: string): Promise<{ projects: ProjectPreference[]; deletedSessionIds: string[] }> {
+        return await this.request('/api/project-preferences/project', {
+            method: 'DELETE', body: JSON.stringify({ ...project, revision }),
+        })
     }
 
     async getModelPreferences(): Promise<{ preferences: ModelPreference[] }> {

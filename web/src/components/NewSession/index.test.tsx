@@ -1054,6 +1054,22 @@ describe('NewSession launch preferences', () => {
         expect(onAddChat).toHaveBeenCalledOnce()
     })
 
+    it('places project and model management together in the footer', async () => {
+        const { ActionButtons } = await vi.importActual<typeof import('./ActionButtons')>('./ActionButtons')
+        const onManageProjects = vi.fn()
+        const onManageModels = vi.fn()
+        render(<ActionButtons isPending={false} isDisabled={false} canCreate={false}
+            onCancel={() => {}} onCreate={() => {}} onManageProjects={onManageProjects}
+            onManageModels={onManageModels} showManageModelsOnMobile />)
+        const projects = screen.getByRole('button', { name: 'newSession.projects.manage' })
+        const models = screen.getByRole('button', { name: 'Manage models' })
+        expect(projects.parentElement).toBe(models.parentElement)
+        fireEvent.click(projects)
+        fireEvent.click(models)
+        expect(onManageProjects).toHaveBeenCalledOnce()
+        expect(onManageModels).toHaveBeenCalledOnce()
+    })
+
     it('finishes naming a group after adding chats and keeps the first chat model and Fast setting', async () => {
         const launch = vi.fn().mockResolvedValue({ state: 'succeeded', sessionId: 'started' })
         const { createGroup } = await renderComposer(launch)

@@ -417,7 +417,7 @@ export function createWebApp(options: {
         options.getSyncEngine()?.publishMachineOrderChanged(namespace)
     }))
     app.route('/api', createModelPreferenceRoutes(options.store))
-    app.route('/api', createProjectPreferenceRoutes(options.store))
+    app.route('/api', createProjectPreferenceRoutes(options.store, options.getSyncEngine))
     app.route('/api', createBrowserTitleRoutes(options.store))
     app.route('/api', createQuotasRoutes(options.getSyncEngine))
     app.route('/api', createStorageRoutes(configuration.dbPath))

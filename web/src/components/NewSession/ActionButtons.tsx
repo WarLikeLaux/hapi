@@ -18,6 +18,8 @@ export function ActionButtons(props: {
     showManageModelsOnMobile?: boolean
 }) {
     const { t } = useTranslation()
+    const showModels = (!props.managing || props.manageModelsOpen) && Boolean(props.onManageModels)
+    const showProjects = (!props.managing || props.manageProjectsOpen) && Boolean(props.onManageProjects)
 
     return (
         <div className="flex w-full flex-wrap justify-end gap-2 px-3 pt-3 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
@@ -25,14 +27,17 @@ export function ActionButtons(props: {
                 <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 5v14M5 12h14" /></svg>
                 {t('batch.addAnother')}
             </Button> : null}
-            {(!props.managing || props.manageModelsOpen) && props.onManageModels ? <Button variant="outline" onClick={props.onManageModels} aria-expanded={props.manageModelsOpen} className={props.manageModelsOpen || props.showManageModelsOnMobile ? 'max-sm:px-3' : 'max-sm:hidden'}>
-                {t(props.manageModelsOpen ? 'newSession.models.hide' : 'newSession.models.manage')}
-            </Button> : null}
-            <div className="flex items-center justify-end gap-2">
-            {(!props.managing || props.manageProjectsOpen) && props.onManageProjects ? <Button variant="outline" onClick={props.onManageProjects} aria-expanded={props.manageProjectsOpen} disabled={props.isDisabled} className={props.manageProjectsOpen ? 'max-sm:px-3' : 'max-sm:hidden'}>
-                {t(props.manageProjectsOpen ? 'newSession.projects.close' : 'newSession.projects.manage')}
-            </Button> : null}
-            {!props.managing ? <><Button
+            {showModels || showProjects ? <div className="flex flex-wrap items-center justify-end gap-2 max-sm:w-full">
+                {showModels ? <Button variant="outline" type="button" onClick={props.onManageModels} aria-expanded={props.manageModelsOpen}
+                    className={props.manageModelsOpen || props.showManageModelsOnMobile ? 'max-sm:px-3' : 'max-sm:hidden'}>
+                    {t(props.manageModelsOpen ? 'newSession.models.hide' : 'newSession.models.manage')}
+                </Button> : null}
+                {showProjects ? <Button variant="outline" type="button" onClick={props.onManageProjects} aria-expanded={props.manageProjectsOpen}
+                    disabled={props.isDisabled} className="max-sm:px-3">
+                    {t(props.manageProjectsOpen ? 'newSession.projects.close' : 'newSession.projects.manage')}
+                </Button> : null}
+            </div> : null}
+            {!props.managing ? <div className="flex flex-wrap items-center justify-end gap-2"><Button
                 variant="secondary"
                 className="max-sm:px-3"
                 onClick={props.onCancel}
@@ -54,8 +59,7 @@ export function ActionButtons(props: {
                 ) : (
                     (props.createLabel ?? t('newSession.create'))
                 )}
-            </Button></> : null}
-            </div>
+            </Button></div> : null}
         </div>
     )
 }

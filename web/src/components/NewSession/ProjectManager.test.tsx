@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import type { ProjectPreference } from '@/api/client'
@@ -21,7 +22,10 @@ const row = (machineId: string, path: string, status: CreateSessionProject['stat
     activity: 0,
 })
 
-function renderManager(known: CreateSessionProject[] = [], checkMachinePathsExists = vi.fn()) {
+function renderManager(known: CreateSessionProject[] = [], checkMachinePathsExists = vi.fn(), {
+    previewProjectDeletion = vi.fn(),
+    removeProject = vi.fn(),
+} = {}) {
     const save = vi.fn()
     function App() {
         const [projects, setProjects] = useState<ProjectPreference[]>([])
@@ -31,9 +35,10 @@ function renderManager(known: CreateSessionProject[] = [], checkMachinePathsExis
             rows.set(key, { ...(rows.get(key) ?? row(project.machineId, project.path, 'available')), ...project })
         }
         return <ProjectManager machineId="m1" machines={machines} projects={projects} knownProjects={[...rows.values()]}
-            api={{ checkMachinePathsExists }} onSelect={vi.fn()} onClose={vi.fn()} save={async next => { save(next); setProjects(next) }} />
+            api={{ checkMachinePathsExists, previewProjectDeletion }} removeProject={removeProject} onSelect={vi.fn()} onClose={vi.fn()} save={async next => { save(next); setProjects(next) }} />
     }
-    render(<App />)
+    const client = new QueryClient()
+    render(<QueryClientProvider client={client}><App /></QueryClientProvider>)
     return save
 }
 
@@ -95,6 +100,44 @@ describe('project management', () => {
         } finally {
             viewport.narrow = false
         }
+    })
+
+    it.each([false, true])('confirms the exact project and reviewed history before deletion (hidden: %s)', async hidden => {
+        const path = '/code/hapi'
+        const previewProjectDeletion = vi.fn().mockResolvedValue({ sessionCount: 2, activeCount: 1, revision: 'reviewed-revision' })
+        const removeProject = vi.fn().mockResolvedValue(undefined)
+        renderManager([
+            { ...row('m2', path, 'offline'), hidden },
+            row('m1', path, 'available'),
+        ], vi.fn(), { previewProjectDeletion, removeProject })
+
+        function openDelete() {
+            if (hidden) {
+                fireEvent.click(screen.getByRole('button', { name: 'newSession.projects.delete · hapi · Lenovo' }))
+            } else {
+                fireEvent.click(screen.getByRole('button', { name: 'newSession.projects.actions · hapi · Lenovo' }))
+                fireEvent.click(screen.getByRole('button', { name: 'newSession.projects.delete' }))
+            }
+            return within(screen.getByRole('dialog', { name: 'newSession.projects.deleteTitle' }))
+        }
+        if (hidden) fireEvent.click(screen.getByRole('button', { name: 'newSession.projects.hiddenList 1' }))
+        const first = openDelete()
+        expect(first.getByText('Lenovo')).toBeVisible()
+        expect(first.getByText(path)).toBeVisible()
+        expect(first.getByRole('button', { name: 'newSession.projects.delete' })).toBeDisabled()
+        await waitFor(() => expect(previewProjectDeletion).toHaveBeenLastCalledWith({ machineId: 'm2', path }, expect.any(AbortSignal)))
+        fireEvent.click(first.getByRole('button', { name: 'button.cancel' }))
+        expect(removeProject).not.toHaveBeenCalled()
+
+        const dialog = openDelete()
+        const confirm = dialog.getByRole('button', { name: 'newSession.projects.delete' })
+        await waitFor(() => expect(confirm).toBeEnabled())
+        expect(dialog.getByText(/newSession.projects.deleteActive/)).toBeVisible()
+        fireEvent.click(confirm)
+        await waitFor(() => expect(removeProject).toHaveBeenCalledWith({ machineId: 'm2', path }, 'reviewed-revision'))
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+        if (hidden) fireEvent.click(screen.getByRole('button', { name: 'newSession.projects.visibleList' }))
+        expect(screen.getByRole('button', { name: 'newSession.projects.actions · hapi · R3' })).toBeVisible()
     })
 
     it('hides directly from a row and keeps the search and selected view during hide and restore', async () => {

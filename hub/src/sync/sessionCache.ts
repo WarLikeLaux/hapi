@@ -2216,53 +2216,55 @@ export class SessionCache {
     }
 
     async deleteSession(sessionId: string): Promise<void> {
-        const session = this.sessions.get(sessionId)
-        if (!session) {
-            throw new Error('Session not found')
-        }
+        this.deleteSessions([sessionId])
+    }
 
-        if (session.active) {
-            throw new Error('Cannot delete active session')
-        }
+    deleteSessions(sessionIds: readonly string[], forgetProject?: () => void): void {
+        const deleted = this.store.runInTransaction(() => {
+            const rows = sessionIds.map(sessionId => {
+                const session = this.sessions.get(sessionId)
+                if (!session) throw new Error('Session not found')
+                if (session.active) throw new Error('Cannot delete active session')
+                if (this.store.sessionJobs.getPrimaryRunning(sessionId)) {
+                    throw new Error('Cannot delete a session while an attached job is running. Complete or clear it first.')
+                }
 
-        if (this.store.sessionJobs.getPrimaryRunning(sessionId)) {
-            throw new Error(
-                'Cannot delete a session while an attached job is running. Complete or clear it first.'
-            )
-        }
-
-        const scratchlistAttachments = this.store.scratchlist
-            .list(sessionId)
-            .flatMap((entry) => entry.attachments)
-
-        const deleted = this.store.sessions.deleteSession(sessionId, session.namespace)
-        if (!deleted) {
-            throw new Error('Failed to delete session')
-        }
-        // Explicit delete ends the conversation; ids merged into it must not
-        // resolve to a different row later.
-        this.store.sessionRedirects.deleteTargeting(sessionId, session.namespace)
-
-        this.sessions.delete(sessionId)
-        this.deferredHistoryRecovery.delete(sessionId)
-        this.lastBroadcastAtBySessionId.delete(sessionId)
-        this.todoBackfillAttemptedSessionIds.delete(sessionId)
-        this.pendingThinkingUntilBySessionId.delete(sessionId)
-        this.idleBoundaryAtBySessionId.delete(sessionId)
-        this.agentProgressAtBySessionId.delete(sessionId)
-        this.attachedJobEmitVersion.delete(sessionId)
-
-        void import('../scratchlistAttachments/storage').then(async ({
-            deleteScratchlistAttachmentFiles,
-            deleteScratchlistSessionAttachmentDir,
-            getHapiHomeDir,
-        }) => {
-            const hapiHome = getHapiHomeDir()
-            await deleteScratchlistAttachmentFiles(hapiHome, scratchlistAttachments)
-            await deleteScratchlistSessionAttachmentDir(hapiHome, session.namespace, sessionId)
+                const attachments = this.store.scratchlist.list(sessionId).flatMap(entry => entry.attachments)
+                if (!this.store.sessions.deleteSession(sessionId, session.namespace)) {
+                    throw new Error('Failed to delete session')
+                }
+                // A deleted conversation's merged IDs must no longer resolve to it.
+                this.store.sessionRedirects.deleteTargeting(sessionId, session.namespace)
+                return { sessionId, namespace: session.namespace, attachments }
+            })
+            forgetProject?.()
+            return rows
         })
 
-        this.publisher.emit({ type: 'session-removed', sessionId, namespace: session.namespace })
+        for (const { sessionId, namespace, attachments } of deleted) {
+            this.sessions.delete(sessionId)
+            this.deferredHistoryRecovery.delete(sessionId)
+            this.lastBroadcastAtBySessionId.delete(sessionId)
+            this.todoBackfillAttemptedSessionIds.delete(sessionId)
+            this.pendingThinkingUntilBySessionId.delete(sessionId)
+            this.idleBoundaryAtBySessionId.delete(sessionId)
+            this.agentProgressAtBySessionId.delete(sessionId)
+            this.attachedJobEmitVersion.delete(sessionId)
+
+            void import('../scratchlistAttachments/storage').then(async ({
+                deleteScratchlistAttachmentFiles,
+                deleteScratchlistSessionAttachmentDir,
+                getHapiHomeDir,
+            }) => {
+                const hapiHome = getHapiHomeDir()
+                await deleteScratchlistAttachmentFiles(hapiHome, attachments)
+                await deleteScratchlistSessionAttachmentDir(hapiHome, namespace, sessionId)
+            })
+        }
+
+        for (const { sessionId, namespace } of deleted) {
+            this.publisher.emit({ type: 'session-removed', sessionId, namespace })
+        }
     }
 
     /**

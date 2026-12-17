@@ -2400,8 +2400,7 @@ export function NewSession(props: {
                 {hasProjectShortcuts || props.machines.length > 0 || projectPicker.projects.length > 0 ? <div className="px-3 pt-3">
                     <MachineProjectShortcuts working={projectPicker.working} recent={projectPicker.recent}
                         checking={projectPicker.checking} machineId={machineId} directory={trimmedDirectory}
-                        isDisabled={isFormDisabled} onSelect={handleMachineProjectClick}
-                        onManage={() => setProjectManagerOpen(true)} />
+                        isDisabled={isFormDisabled} onSelect={handleMachineProjectClick} />
                 </div> : props.machines.length === 0 ? <p role="status" className="px-3 pt-3 text-xs text-[var(--app-hint)]">
                     {t(props.isLoading ? 'loading.machines' : 'misc.noMachines')}
                 </p> : null}
@@ -2432,7 +2431,7 @@ export function NewSession(props: {
             ) : null}
             {!props.editor && projectManagerOpen ? <div className="pt-3">
                 {projectPreferences.loading ? <p role="status" className="px-3 py-2 text-xs text-[var(--app-hint)]">{t('newSession.projects.loading')}</p> : projectPreferences.error ? <p role="alert" className="px-3 py-2 text-xs text-red-600">{t('newSession.projects.loadError')} <button type="button" className="underline" onClick={() => void projectPreferences.retry()}>{t('button.retry')}</button></p> : <ProjectManager machineId={machineId} machines={projectPicker.inventory} projects={projectPreferences.projects}
-                    knownProjects={projectPicker.projects} api={props.api} save={projectPreferences.save}
+                    knownProjects={projectPicker.projects} api={props.api} save={projectPreferences.save} removeProject={projectPreferences.removeProject}
                     onClose={() => setProjectManagerOpen(false)}
                     onSelect={(machine, path) => { handleMachineProjectClick(machine, path); setProjectManagerOpen(false) }} />}
             </div> : null}

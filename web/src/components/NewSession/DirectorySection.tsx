@@ -70,7 +70,8 @@ function PathChip(props: {
         >
             <span className="max-w-[200px] truncate">{props.aliases?.[props.path] || basename(props.path)}</span>
             {props.host ? <span className="flex shrink-0 items-center gap-1 border-l border-current/25 pl-1.5 text-[10px]">
-                <MachineDeviceIcon label={props.host.toUpperCase()} />{props.host}{props.offline ? ` · ${props.offline}` : null}
+                <MachineDeviceIcon label={props.host.toUpperCase()} />
+                <span className="[text-box:trim-both_cap_alphabetic]">{props.host}{props.offline ? ` · ${props.offline}` : null}</span>
             </span> : null}
         </button>
     )
@@ -195,17 +196,11 @@ export function MachineProjectShortcuts(props: {
     directory: string
     isDisabled: boolean
     onSelect: (machineId: string, path: string) => void
-    onManage: () => void
 }) {
     const { t } = useTranslation()
     const labelId = useId()
     return <section aria-labelledby={labelId} className="flex flex-col gap-1">
-        <div className="flex items-center justify-between gap-2">
-            <h2 id={labelId} className="text-sm font-medium">{t('newSession.projects.title')}</h2>
-            <button type="button" disabled={props.isDisabled} onClick={props.onManage}
-                className="min-h-8 rounded-md border border-[var(--app-border)] px-2 text-xs text-[var(--app-link)] disabled:opacity-50 sm:hidden"
-            >{t('newSession.projects.all')}</button>
-        </div>
+        <h2 id={labelId} className="text-sm font-medium">{t('newSession.projects.title')}</h2>
         {props.checking && !props.working.length && !props.recent.length
             ? <p role="status" className="text-xs text-[var(--app-hint)]">{t('newSession.projects.checking')}</p>
             : null}
@@ -274,7 +269,8 @@ export function DirectorySection(props: {
                 </label>
                 {props.machineLabel ? <span id={`${inputId}-machine`} title={props.machineLabel}
                     className="flex min-w-0 items-center gap-1 border-l border-[var(--app-border)] pl-2 text-xs text-[var(--app-hint)]">
-                    <MachineDeviceIcon label={props.machineLabel.toUpperCase()} /><span className="truncate">{props.machineLabel}</span>
+                    <MachineDeviceIcon label={props.machineLabel.toUpperCase()} />
+                    <span className="min-w-0 overflow-x-clip text-ellipsis whitespace-nowrap [text-box:trim-both_cap_alphabetic]">{props.machineLabel}</span>
                 </span> : null}
             </div>
             <div className="flex items-start gap-2">

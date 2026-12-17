@@ -24,7 +24,7 @@ export function ProjectGlyph({ children }: { children: ReactNode }) {
 export function ProjectMachineBadge({ host }: { host: string }) {
     return <span className="inline-flex max-w-[42%] shrink-0 items-center gap-1 rounded-full border border-[var(--app-border)] bg-[var(--app-subtle-bg)] px-1.5 py-px text-[11px] font-medium leading-tight text-[var(--app-hint)]" title={host}>
         <MachineDeviceIcon label={host.toUpperCase()} />
-        <span className="truncate">{host}</span>
+        <span className="min-w-0 overflow-x-clip text-ellipsis whitespace-nowrap [text-box:trim-both_cap_alphabetic]">{host}</span>
     </span>
 }
 
@@ -71,6 +71,7 @@ type ProjectActionsProps = {
     onMove: (direction: 'up' | 'down') => Promise<boolean>
     onChange: (patch: Partial<ProjectPreference>) => Promise<boolean>
     onSelect: () => void
+    onDelete: () => void
 }
 
 export function ProjectActions(props: ProjectActionsProps) {
@@ -107,7 +108,7 @@ export function ProjectActions(props: ProjectActionsProps) {
     </Popover.Root>
 }
 
-function ProjectActionList({ project, busy, onChange, onClose, onSelect, onMove, canMoveUp, canMoveDown }: ProjectActionsProps & { onClose: () => void }) {
+function ProjectActionList({ project, busy, onChange, onClose, onSelect, onDelete, onMove, canMoveUp, canMoveDown }: ProjectActionsProps & { onClose: () => void }) {
     const { t } = useTranslation()
     const [alias, setAlias] = useState<string | null>(null)
     const [saveError, setSaveError] = useState(false)
@@ -178,6 +179,13 @@ function ProjectActionList({ project, busy, onChange, onClose, onSelect, onMove,
             <ProjectGlyph><path d="m12 3 2.7 5.5 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z" /></ProjectGlyph>
             {t(project.isDefault ? 'newSession.projects.clearDefault' : 'newSession.projects.setDefault')}
         </button>
+        <div className="mt-1 border-t border-[var(--app-divider)] pt-1">
+            <button type="button" className={`${actionClass} text-[var(--app-badge-error-text)]`} disabled={busy}
+                onClick={() => { onClose(); onDelete() }}>
+                <ProjectGlyph><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5" /></ProjectGlyph>
+                {t('newSession.projects.delete')}
+            </button>
+        </div>
         {saveError && <p role="alert" className="px-2.5 py-2 text-xs text-red-600 dark:text-red-400">{t('newSession.projects.error')}</p>}
     </>
 }
