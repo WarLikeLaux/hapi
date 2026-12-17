@@ -64,7 +64,7 @@ describe('HAPI caller tools over HTTP MCP', () => {
             if (path?.startsWith('/api/project-preferences/')) {
                 projectCalls.push({ method: req.method, path, body })
                 if (path.startsWith('/api/project-preferences/inventory')) {
-                    return reply({ machines: [{ machineId: project.machineId, projects: [{ ...project, chatCount: 2 }] }] })
+                    return reply({ machines: [{ machineId: project.machineId, projects: [{ ...project, manualOrder: 3, chatCount: 2 }] }] })
                 }
                 if (path === '/api/project-preferences/shortcut') {
                     if (req.method === 'POST') return reply({ project: body, added: true })
@@ -170,16 +170,19 @@ describe('HAPI caller tools over HTTP MCP', () => {
         const call = (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args }) as Promise<ToolReply>
         const list = await call('list_projects', { machineId: project.machineId, checkFolders: false })
         expect(list.isError).toBe(false)
-        expect(JSON.parse(list.content[0]!.text!)).toEqual({ machines: [{ machineId: project.machineId, projects: [{ ...project, chatCount: 2 }] }] })
+        expect(JSON.parse(list.content[0]!.text!)).toEqual({ machines: [{ machineId: project.machineId, projects: [{ ...project, manualOrder: 3, chatCount: 2 }] }] })
         expect((await call('add_project', { path: project.path })).isError).toBe(true)
         expect((await call('add_project', project)).isError).toBe(false)
-        const update = { ...project, alias: 'Renamed', pinned: true, hidden: true }
+        const update = { ...project, manualOrder: 1, alias: 'Renamed', pinned: true, hidden: true }
+        const reset = { ...project, manualOrder: null }
         expect((await call('update_project', update)).isError).toBe(false)
+        expect((await call('update_project', reset)).isError).toBe(false)
         expect((await call('remove_project', project)).isError).toBe(false)
         expect(projectCalls).toEqual([
             { method: 'GET', path: '/api/project-preferences/inventory?machineId=runner-one&checkFolders=false', body: {} },
             { method: 'POST', path: '/api/project-preferences/shortcut', body: project },
             { method: 'PATCH', path: '/api/project-preferences/shortcut', body: update },
+            { method: 'PATCH', path: '/api/project-preferences/shortcut', body: reset },
             { method: 'DELETE', path: '/api/project-preferences/shortcut', body: project },
         ])
     })

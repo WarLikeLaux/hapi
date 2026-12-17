@@ -41,6 +41,20 @@ describe('getProjectPaths', () => {
         ] })).toEqual({ workPaths: ['/code/personal', '/code/corp'], recentPaths: ['/code/other', '/code/recent'] })
     })
 
+    it('keeps manual order within each pin group ahead of session counts and activity', () => {
+        const base = { machineId: 'm1', alias: null, priority: false, section: 'work', isDefault: false } as const
+        const projects = [
+            { ...base, path: '/pin', priority: true },
+            { ...base, path: '/first', priority: true, manualOrder: 1 },
+            { ...base, path: '/quiet', manualOrder: 0 },
+            { ...base, path: '/busy' },
+            { ...base, path: '/recent', section: 'recent' as const, manualOrder: 0 },
+        ]
+        expect(getProjectPaths([session('a', '/quiet'), session('b', '/busy'), session('c', '/busy'),
+            session('d', '/recent'), session('e', '/new', { lastUserMessageAt: Date.now() })], 'm1', { projects }))
+            .toEqual({ workPaths: ['/first', '/pin', '/quiet', '/busy'], recentPaths: ['/recent', '/new'] })
+    })
+
     it('omits a hidden project even if its sessions would normally qualify', () => {
         const sessions = [session('a', '/code/hidden'), session('b', '/code/hidden'), session('c', '/code/hidden')]
         expect(getProjectPaths(sessions, 'm1', { projects: [{ machineId: 'm1', path: '/code/hidden', alias: null, section: 'auto', priority: false, isDefault: false, hidden: true }] })).toEqual({ workPaths: [], recentPaths: [] })

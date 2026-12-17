@@ -76,7 +76,7 @@ describe('project preferences', () => {
             app.route('/api', createProjectPreferenceRoutes(store, () => null))
             const first = await headers('default')
             const other = await headers('other')
-            const projects = [{ machineId: 'm1', path: '/code/hapi', alias: 'HAPI', section: 'work', priority: true, isDefault: true }]
+            const projects = [{ machineId: 'm1', path: '/code/hapi', alias: 'HAPI', section: 'work', manualOrder: 2, priority: true, isDefault: true }]
             expect((await app.request('/api/project-preferences', { method: 'PUT', headers: first, body: JSON.stringify(projects) })).status).toBe(200)
             expect(await (await app.request('/api/project-preferences', { headers: first })).json()).toEqual({ projects })
             expect(await (await app.request('/api/project-preferences', { headers: other })).json()).toEqual({ projects: [] })
@@ -182,6 +182,28 @@ describe('project deletion', () => {
                 machines: [{ projects: [{ ...target, chatCount: 1, configured: false }] }],
             })
             expect(events).toEqual(['default', 'default'])
+        } finally { f.engine.stop(); f.store.close() }
+    })
+
+    it('lists, updates and resets only the requested project rank', async () => {
+        const f = await fixture()
+        try {
+            const other = { ...project, machineId: 'm2' }
+            f.add('other host', other)
+            for (const manualOrder of [-1, 0.5, '2']) {
+                expect((await f.shortcut('PATCH', { ...other, manualOrder })).status).toBe(400)
+            }
+            expect((await f.shortcut('PATCH', { ...other, manualOrder: 0 })).status).toBe(200)
+            await f.shortcut('PATCH', { ...other, alias: 'Rem' })
+            expect(await (await f.inventory('?machineId=m2')).json()).toMatchObject({
+                machines: [{ projects: [{ ...other, alias: 'Rem', manualOrder: 0 }] }],
+            })
+            expect(await (await f.shortcut('PATCH', { ...other, manualOrder: null })).json()).toMatchObject({
+                project: { ...other, alias: 'Rem', manualOrder: null },
+            })
+            const [untouched, reset] = f.store.projectPreferences.list('default')
+            expect(untouched).toEqual(preference)
+            expect(reset).not.toHaveProperty('manualOrder')
         } finally { f.engine.stop(); f.store.close() }
     })
 
