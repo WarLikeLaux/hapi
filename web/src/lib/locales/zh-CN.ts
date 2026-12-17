@@ -883,6 +883,8 @@ export default {
   'newSession.moreAgents': '更多 Agent',
   'newSession.hideOtherAgents': '收起其他 Agent',
   'newSession.directoryOutsideWorkspaceRoots': '目录必须位于此机器配置的任一 workspace root 内。',
+  'newSession.manage': '管理',
+  'newSession.models.title': '模型',
   'newSession.model': '模型',
   'newSession.models.manage': '管理模型',
   'newSession.models.hide': '收起模型',

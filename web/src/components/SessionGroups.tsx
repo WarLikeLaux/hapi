@@ -1,3 +1,4 @@
+import { SelectControl } from '@/components/ui/select-control'
 import { SessionGroupActions } from '@/components/SessionGroupActions'
 import { SessionItemActions } from '@/components/SessionItemActions'
 import type { ApiClient } from '@/api/client'
@@ -76,7 +77,7 @@ function GroupChatSwitcher({ members, selectedSessionId, onSelect }: {
     if (native) return <>
         {arrow}
         <select aria-label={t('groups.jump')} title={t('groups.jump')}
-            className={cn('absolute inset-0 w-full cursor-pointer appearance-none bg-transparent text-transparent focus:outline-none [&>option]:text-[var(--app-fg)] [&>option]:bg-[var(--app-bg)]', !pointerFocus && 'focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--app-link)]')}
+            className={cn('app-select absolute inset-0 w-full cursor-pointer appearance-none bg-transparent text-transparent focus:outline-none [&>option]:text-[var(--app-fg)] [&>option]:bg-[var(--app-bg)]', !pointerFocus && 'focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--app-link)]')}
             onPointerDown={() => setPointerFocus(true)} onKeyDown={() => setPointerFocus(false)} onBlur={() => setPointerFocus(false)}
             value={selectedSessionId ?? ''} onChange={event => onSelect(event.target.value)}>
             <option value="" disabled>{t('groups.jump')}</option>
@@ -97,7 +98,7 @@ function GroupChatSwitcher({ members, selectedSessionId, onSelect }: {
         </Popover.Trigger>
         <Popover.Portal>
             <Popover.Content ref={menu} role="menu" aria-label={t('groups.jump')} side="bottom" align="end" sideOffset={6} collisionPadding={8}
-                className="z-50 max-h-[min(24rem,var(--radix-popover-content-available-height))] w-80 max-w-[calc(100vw-1rem)] overflow-y-auto overscroll-contain rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] p-1 text-[var(--app-fg)] shadow-lg"
+                className="z-50 max-h-[min(24rem,var(--radix-popover-content-available-height))] w-80 max-w-[calc(100vw-1rem)] overflow-y-auto overscroll-contain app-select-menu"
                 onOpenAutoFocus={event => {
                     event.preventDefault()
                     const current = menu.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')
@@ -133,7 +134,7 @@ function GroupChatSwitcher({ members, selectedSessionId, onSelect }: {
                     const selected = selectedSessionId === member.sessionId
                     return <button key={member.sessionId} type="button" role="menuitemradio" aria-checked={selected} tabIndex={-1}
                         title={getSessionTitle(member.session)}
-                        className={cn('flex min-h-10 w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-[var(--app-subtle-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--app-link)]', selected && 'bg-[var(--app-secondary-bg)]')}
+                        className="app-select-item"
                         onClick={() => { setOpen(false); onSelect(member.sessionId) }}>
                         {member.pinned ? <GroupIcon pin /> : null}
                         <span className="min-w-0 flex-1 whitespace-normal break-words leading-5 [overflow-wrap:anywhere]">{getSessionTitle(member.session)}</span>
@@ -368,11 +369,11 @@ export function SessionGroupWorkspace(props: {
                         className={cn(control, member.pinned && 'text-[var(--app-link)] bg-[var(--app-secondary-bg)]')} onClick={() => void update(props.group.members.map(m => m.sessionId === member.sessionId ? { ...m, pinned: !m.pinned } : m))}><GroupIcon pin /></button>
                     <button type="button" className={control} aria-label={t('groups.moveLeft')} disabled={props.pending || index === 0 || members[index - 1]?.pinned !== member.pinned} onClick={() => move(index, -1)}><svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m15 18-6-6 6-6" /></svg></button>
                     <button type="button" className={control} aria-label={t('groups.moveRight')} disabled={props.pending || index === members.length - 1 || members[index + 1]?.pinned !== member.pinned} onClick={() => move(index, 1)}><svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m9 18 6-6-6-6" /></svg></button>
-                    <select aria-label={t('groups.moveChat', { name: getSessionTitle(member.session) })} value={props.group.id} disabled={props.pending} className={cn(field, 'w-28 truncate pl-2 pr-5 sm:w-40')} onChange={e => {
+                    <SelectControl containerClassName="w-28 sm:w-40" aria-label={t('groups.moveChat', { name: getSessionTitle(member.session) })} value={props.group.id} disabled={props.pending} onChange={e => {
                         const target = props.groups.find(g => g.id === e.target.value)
                         if (target) void props.onUpdate(target, { ...target, members: [...target.members, { sessionId: member.sessionId, pinned: false }] })
                         else void update(props.group.members.filter(m => m.sessionId !== member.sessionId))
-                    }}><option value="">{t('groups.standalone')}</option>{props.groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select>
+                    }}><option value="">{t('groups.standalone')}</option>{props.groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</SelectControl>
                 </div>)}
             </div>
             <div id="group-manage-add-panel" role="tabpanel" aria-labelledby="group-manage-add"

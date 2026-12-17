@@ -199,8 +199,7 @@ export function VoicePersonaControls(props: {
                             {props.t('settings.voice.character.preset.label')}
                         </span>
                         <SelectControl value={prefs.preset}
-                            onChange={(e) => setPreset(e.target.value as VoicePersonalityPresetId)}
-                            className="rounded-md border border-[var(--app-border)] bg-[var(--app-bg)] py-2 pl-2 text-sm text-[var(--app-fg)]">
+                            onChange={(e) => setPreset(e.target.value as VoicePersonalityPresetId)}>
                             {VOICE_PERSONALITY_PRESETS.map((preset) => (
                                 <option key={preset.id} value={preset.id}>{props.t(preset.labelKey)}</option>
                             ))}

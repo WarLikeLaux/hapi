@@ -1,0 +1,130 @@
+.app-select-menu {
+    padding: 0.25rem;
+    border: 1px solid var(--app-border);
+    border-radius: 0.75rem;
+    color: var(--app-fg);
+    background: var(--app-bg);
+    box-shadow: var(--select-shadow);
+}
+
+:root {
+    --select-shadow: 0 8px 24px rgb(0 0 0 / 18%), 0 2px 6px rgb(0 0 0 / 10%);
+}
+
+.app-select-item {
+    width: 100%;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    text-align: left;
+}
+
+.app-select option,
+.app-select-item {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-height: 2.5rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: 0.5rem;
+    color: var(--app-fg);
+    background: transparent;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+:is(.app-select option, .app-select-item):disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+:is(.app-select option, .app-select-item):enabled:hover {
+    background: var(--app-subtle-bg);
+}
+
+.app-select option:checked,
+.app-select-item:is([aria-checked="true"], [aria-selected="true"]) {
+    color: var(--app-link);
+    background: color-mix(in srgb, var(--app-link) 12%, var(--app-bg));
+}
+
+:is(.app-select option, .app-select-item):focus-visible {
+    outline: 2px solid var(--app-link);
+    outline-offset: -2px;
+}
+
+@media (max-width: 640px) {
+    .app-select option,
+    .app-select-item {
+        min-height: 2.75rem;
+    }
+}
+
+/* Keep the browser's selection, keyboard and focus behavior, including the
+   platform picker on engines without customizable select support. */
+@supports (appearance: base-select) {
+    .app-select,
+    .app-select::picker(select) {
+        appearance: base-select;
+    }
+
+    .app-select {
+        contain: paint;
+        align-items: center;
+        align-content: center;
+    }
+
+    /* The browser forces overflow:visible on base-select. Fade long values
+       before the chevron while keeping the full label in the menu. */
+    .app-select-field::after {
+        content: "";
+        position: absolute;
+        inset: 0 0 0 auto;
+        width: 2.5rem;
+        background: linear-gradient(to right, transparent, var(--app-bg) 30%);
+        pointer-events: none;
+    }
+
+    .app-select-compact::after {
+        width: 1.25rem;
+    }
+
+    .app-select::picker-icon {
+        display: none;
+    }
+
+    .app-select:open {
+        border-color: var(--app-link);
+    }
+
+    .app-select::picker(select) {
+        width: max-content;
+        min-width: min(max(anchor-size(width), 10rem), 24rem, calc(100vw - 1.5rem));
+        max-width: min(24rem, calc(100vw - 1.5rem));
+        max-height: min(22rem, 50dvh);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        margin-block: 0.25rem;
+        padding: 0.25rem;
+        border: 1px solid var(--app-border);
+        border-radius: 0.75rem;
+        color: var(--app-fg);
+        background: var(--app-bg);
+        box-shadow: var(--select-shadow);
+        font: inherit;
+        font-size: 0.875rem;
+        line-height: 1.25rem;
+    }
+
+    .app-select option::checkmark {
+        content: "";
+        order: 1;
+        flex-shrink: 0;
+        width: 0.45rem;
+        height: 0.8rem;
+        margin: 0 0.25rem 0.15rem auto;
+        border: solid var(--app-link);
+        border-width: 0 2px 2px 0;
+        transform: rotate(45deg);
+    }
+}

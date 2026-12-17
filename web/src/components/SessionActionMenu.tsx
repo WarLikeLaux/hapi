@@ -508,11 +508,6 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
     // the text-to-border distance is symmetric without counting the icon twice.
     const baseItemClassName = ACTION_MENU_ITEM_CLASS
 
-    // Submenu options keep the same left inset but a normal right inset; the
-    // check mark sits at the trailing edge via ml-auto.
-    const contextOptionClassName =
-        'flex w-full items-center gap-3 rounded-md py-2 pl-3 pr-3 text-left text-base transition-colors hover:bg-[var(--app-subtle-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)]'
-
     // The Context trigger hugs its current value and chevron to the right
     // edge, so it uses a tight pr-2 instead of the mirrored text inset.
     const contextTriggerClassName =
@@ -634,14 +629,14 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
                             ref={contextSubmenuRef}
                             role="menu"
                             aria-label={t('sessions.context.setLabel')}
-                            className="absolute left-full top-0 z-50 w-max min-w-40 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] p-1 shadow-lg animate-menu-pop"
+                            className="absolute left-full top-0 z-50 w-max min-w-40 app-select-menu animate-menu-pop"
                             style={contextSubmenuStyle}
                         >
                             <button
                                 type="button"
                                 role="menuitemradio"
                                 aria-checked={!currentContext || currentContext === 'all'}
-                                className={contextOptionClassName}
+                                className="app-select-item"
                                 onClick={() => handleContextSelect(null)}
                                 onKeyDown={handleContextOptionKeyDown}
                             >
@@ -659,7 +654,7 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
                                         type="button"
                                         role="menuitemradio"
                                         aria-checked={isCurrent}
-                                        className={contextOptionClassName}
+                                        className="app-select-item"
                                         onClick={() => handleContextSelect(ctx.id)}
                                         onKeyDown={handleContextOptionKeyDown}
                                     >

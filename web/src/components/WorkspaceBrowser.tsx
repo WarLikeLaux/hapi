@@ -332,8 +332,7 @@ export function WorkspaceBrowser(props: {
                     setMachineId(e.target.value || null)
                 }}
                 disabled={machinesLoading}
-                containerClassName="flex-1"
-                className="bg-transparent text-sm text-[var(--app-fg)] outline-none"
+                containerClassName="max-w-sm flex-1"
             >
                 {machines.map(m => (
                     <option key={m.id} value={m.id}>
@@ -390,7 +389,7 @@ export function WorkspaceBrowser(props: {
                         <SelectControl
                             value={selectedRoot ?? ''}
                             onChange={e => openDirectory(e.target.value, e.target.value)}
-                            className="bg-transparent text-xs text-[var(--app-hint)] outline-none"
+                            containerClassName="max-w-sm" compact
                         >
                             {workspaceRoots.map((root) => (
                                 <option key={root} value={root}>

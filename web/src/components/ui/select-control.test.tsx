@@ -18,6 +18,21 @@ describe('SelectControl', () => {
         expect(chevron).toHaveClass('pointer-events-none', 'right-3')
     })
 
+    it('keeps the compact chevron clear of the value and preserves disabled options', () => {
+        render(
+            <SelectControl compact aria-label="Speed" defaultValue="ultrafast" className="px-1">
+                <option value="standard" disabled>Standard</option>
+                <option value="ultrafast">Ultrafast</option>
+            </SelectControl>
+        )
+
+        const select = screen.getByRole('combobox', { name: 'Speed' })
+        expect(select).toHaveClass('app-select', 'appearance-none', 'pr-5', 'h-8')
+        expect(select.nextElementSibling).toHaveClass('right-1', 'pointer-events-none')
+        expect(select).toHaveDisplayValue('Ultrafast')
+        expect(screen.getByRole('option', { name: 'Standard' })).toBeDisabled()
+    })
+
     it('preserves native select behavior and wrapper sizing classes', () => {
         const onChange = vi.fn()
 

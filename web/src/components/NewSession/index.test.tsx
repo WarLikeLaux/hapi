@@ -413,9 +413,10 @@ vi.mock('./ModelSelector', () => ({
     )
 }))
 vi.mock('./ActionButtons', () => ({
-    ActionButtons: (props: { onCreate: () => void; onAddChat?: () => void; onChooseFolder?: () => void; onManageModels?: () => void; manageModelsOpen?: boolean; canCreate: boolean; isDisabled: boolean }) => (
+    ActionButtons: (props: { onCreate: () => void; onAddChat?: () => void; onChooseFolder?: () => void; onManage?: () => void; onManageModels?: () => void; manageModelsOpen?: boolean; canCreate: boolean; isDisabled: boolean }) => (
         <>
             {props.onAddChat ? <button type="button" disabled={props.isDisabled} onClick={props.onAddChat}>batch.addAnother</button> : null}
+            {props.onManage ? <button type="button" onClick={props.onManage}>Manage</button> : null}
             {props.onManageModels ? <button type="button" onClick={props.onManageModels}>{props.manageModelsOpen ? 'Hide models' : 'Manage models'}</button> : null}
             <button type="button" data-testid="create" disabled={!props.canCreate} onClick={props.onCreate}>create</button>
             {props.onChooseFolder ? <button type="button" data-testid="browse" onClick={props.onChooseFolder}>browse</button> : null}
@@ -992,6 +993,8 @@ describe('NewSession launch preferences', () => {
         expect(screen.getByRole('radio', { name: 'Current machine' })).toBeChecked()
         fireEvent.click(screen.getByRole('radio', { name: 'New machine' }))
         const launchButton = screen.getByRole('button', { name: 'batch.launchCount' })
+        expect(launchButton.parentElement).toBe(screen.getByRole('button', { name: 'batch.singleChat' }).parentElement)
+        expect(launchButton.parentElement).not.toHaveClass('flex-wrap')
         await waitFor(() => expect(launchButton).toBeEnabled())
         fireEvent.click(launchButton)
         await waitFor(() => expect(launch).toHaveBeenCalledTimes(2))
@@ -1176,13 +1179,13 @@ describe('NewSession launch preferences', () => {
         expect(onAddChat).toHaveBeenCalledOnce()
     })
 
-    it('places project and model management together in the footer', async () => {
+    it('keeps separate project and model management on the desktop', async () => {
         const { ActionButtons } = await vi.importActual<typeof import('./ActionButtons')>('./ActionButtons')
         const onManageProjects = vi.fn()
         const onManageModels = vi.fn()
         render(<ActionButtons isPending={false} isDisabled={false} canCreate={false}
             onCancel={() => {}} onCreate={() => {}} onManageProjects={onManageProjects}
-            onManageModels={onManageModels} showManageModelsOnMobile />)
+            onManageModels={onManageModels} />)
         const projects = screen.getByRole('button', { name: 'newSession.projects.manage' })
         const models = screen.getByRole('button', { name: 'Manage models' })
         expect(projects.parentElement).toBe(models.parentElement)
@@ -1190,6 +1193,43 @@ describe('NewSession launch preferences', () => {
         fireEvent.click(models)
         expect(onManageProjects).toHaveBeenCalledOnce()
         expect(onManageModels).toHaveBeenCalledOnce()
+    })
+
+    it('uses a single Manage button in the phone action row', async () => {
+        const { ActionButtons } = await vi.importActual<typeof import('./ActionButtons')>('./ActionButtons')
+        const onManage = vi.fn()
+        render(<ActionButtons isPending={false} isDisabled={false} canCreate onManage={onManage}
+            onCancel={vi.fn()} onCreate={vi.fn()} onManageProjects={vi.fn()} onManageModels={vi.fn()} onAddChat={vi.fn()} />)
+        const add = screen.getByRole('button', { name: 'batch.addAnother' })
+        const manage = screen.getByRole('button', { name: 'newSession.manage' })
+        const create = screen.getByRole('button', { name: 'newSession.create' })
+        expect(screen.getAllByRole('button')).toHaveLength(4)
+        expect(add).not.toHaveClass('max-sm:hidden')
+        expect(manage.parentElement).toBe(add.parentElement)
+        expect(manage.parentElement).not.toHaveClass('flex-wrap')
+        expect(create.parentElement).not.toHaveClass('flex-wrap')
+        fireEvent.click(manage)
+        expect(onManage).toHaveBeenCalledOnce()
+    })
+
+    it('switches mobile management tabs and closes back to the group draft', async () => {
+        mocks.narrowViewport = true
+        render(<NewSession api={api} machines={[machine]} initialMachineId={machine.id} initialDirectory="C:\repo"
+            onSuccess={mocks.onSuccess} onCancel={() => {}} />)
+        const group = screen.getByRole('textbox', { name: /^groups\.name/ })
+        fireEvent.change(group, { target: { value: 'Compare' } })
+        await screen.findByRole('button', { name: 'Manage models' })
+        fireEvent.click(screen.getByRole('button', { name: 'Manage' }))
+        const models = screen.getByRole('tab', { name: 'newSession.models.title', selected: true })
+        expect(screen.getByRole('textbox', { name: 'Search models' })).toBeVisible()
+        fireEvent.click(screen.getByRole('tab', { name: 'newSession.projects.title' }))
+        expect(screen.getByRole('tabpanel', { name: 'newSession.projects.title' })).toBeVisible()
+        expect(screen.getByRole('region', { name: 'newSession.projects.all' })).toBeVisible()
+        fireEvent.keyDown(screen.getByRole('tab', { selected: true }), { key: 'ArrowLeft' })
+        expect(models).toHaveFocus()
+        fireEvent.click(screen.getByRole('button', { name: 'button.close' }))
+        expect(screen.queryByRole('tablist')).toBeNull()
+        expect(screen.getByRole('textbox', { name: /^groups\.name/ })).toHaveValue('Compare')
     })
 
     it('finishes naming a group after adding chats and keeps the first chat model and Fast setting', async () => {

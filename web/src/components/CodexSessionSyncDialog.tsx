@@ -292,7 +292,7 @@ export function CodexSessionSyncDialog(props: {
                         <label className="block min-w-0 text-xs text-[var(--app-hint)]">
                             <span className="mb-1 block">{t('codexSync.confirm.cwdFilter')}</span>
                             <SelectControl
-                                className="h-8 rounded-md border border-[var(--app-border)] bg-[var(--app-bg)] pl-2 text-xs text-[var(--app-fg)] outline-none focus:ring-2 focus:ring-[var(--app-link)]"
+                                compact
                                 value={workdirFilter}
                                 disabled={isPending || isLoading || workdirOptions.length === 0}
                                 onChange={(event) => setWorkdirFilter(event.target.value)}
