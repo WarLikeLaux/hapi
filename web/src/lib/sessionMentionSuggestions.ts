@@ -1,4 +1,5 @@
 import type { Suggestion } from '@/hooks/useActiveSuggestions'
+import type { ProjectAliasLookup } from './sessionProjectLabel'
 import type { SessionSummary } from '@/types/api'
 import { buildSessionReferenceText, matchSessionsForMention } from './sessionReference'
 import { getSessionTitle } from './sessionTitle'
@@ -8,6 +9,7 @@ export function buildSessionMentionSuggestions(args: {
     sessions: readonly SessionSummary[]
     query: string
     excludeId?: string
+    aliasFor?: ProjectAliasLookup
     resolveMachineLabel: (machineId: string | null) => string
     inactiveCollapsed: boolean
     inactiveLabel: string
@@ -16,6 +18,7 @@ export function buildSessionMentionSuggestions(args: {
     const matches = matchSessionsForMention(args.sessions, args.query, {
         excludeId: args.excludeId,
         resolveMachineLabel: args.resolveMachineLabel,
+        aliasFor: args.aliasFor,
         limit: Infinity,
     })
     const active = matches.filter(session => session.active).slice(0, 20)

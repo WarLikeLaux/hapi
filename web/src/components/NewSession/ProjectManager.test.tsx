@@ -76,6 +76,22 @@ describe('project management', () => {
         expect(within(screen.getByRole('dialog')).getByText('newSession.projects.folderOffline')).toBeVisible()
     })
 
+    it('saves the chosen color, resets to auto and rejects non-image uploads', async () => {
+        const save = renderManager([row('m1', '/code/hapi', 'available')])
+        fireEvent.click(screen.getByRole('button', { name: 'newSession.projects.actions · hapi · R3' }))
+        const panel = within(screen.getByRole('dialog'))
+        fireEvent.change(panel.getByLabelText('project.uploadAvatar'), {
+            target: { files: [new File(['invalid'], 'file.svg', { type: 'image/svg+xml' })] },
+        })
+        expect(await panel.findByRole('alert')).toHaveTextContent('project.invalidAvatar')
+        expect(save).not.toHaveBeenCalled()
+        fireEvent.click(panel.getAllByRole('button', { name: 'project.swatch' })[0])
+        await waitFor(() => expect(panel.getByRole('button', { name: 'project.auto' })).toBeEnabled())
+        expect(save).toHaveBeenLastCalledWith([expect.objectContaining({ machineId: 'm1', path: '/code/hapi', colorHue: 0 })])
+        fireEvent.click(panel.getByRole('button', { name: 'project.auto' }))
+        await waitFor(() => expect(save).toHaveBeenLastCalledWith([expect.objectContaining({ colorHue: null })]))
+    })
+
     it.each([false, true])('edits a project in its own action panel (narrow: %s)', async narrow => {
         viewport.narrow = narrow
         try {

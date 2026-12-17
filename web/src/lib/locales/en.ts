@@ -149,6 +149,13 @@ export default {
   "batch.launchCount": "Launch {count} chats",
 
   // Loading states
+  'project.uploadAvatar': 'Upload avatar',
+  'project.replaceAvatar': 'Replace',
+  'project.removeAvatar': 'Remove avatar',
+  'project.invalidAvatar': 'Choose a PNG, JPEG or WebP up to 10 MB.',
+  'project.color': 'Badge color',
+  'project.auto': 'Auto',
+  'project.swatch': 'Color {n}',
   'loading': 'Loading…',
   'authorizing': 'Authorizing…',
   'loading.session': 'Loading session…',

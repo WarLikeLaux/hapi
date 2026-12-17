@@ -11,6 +11,7 @@ describe('session project labels', () => {
             path: '/work/hapi-worktrees/fix-resume',
             worktree: { basePath: '/work/hapi' },
         })).toBe('/work/hapi')
+        expect(getSessionProjectLabel('/work/hapi', 'Rem')).toBe('Rem')
         expect(getSessionProjectLabel('/work/hapi')).toBe('work/hapi')
     })
 

@@ -1,3 +1,4 @@
+import type { ProjectAliasLookup } from './sessionProjectLabel'
 import type { SessionSummary } from '@/types/api'
 import { normalizeSearch, prepareSidebarSessions, sessionMatchesQuery } from '@/components/SessionList'
 import { truncateGraphemes } from '@/lib/graphemes'
@@ -28,6 +29,7 @@ export type MatchSessionsForMentionOptions = {
     excludeId?: string
     limit?: number
     /** Same resolver share/sidebar pass into `sessionMatchesQuery`. */
+    aliasFor?: ProjectAliasLookup
     resolveMachineLabel?: (machineId: string | null) => string
 }
 
@@ -90,7 +92,7 @@ export function matchSessionsForMention(
         }
 
         const machineLabel = resolveMachineLabel(session.metadata?.machineId ?? null)
-        if (!sessionMatchesQuery(session, normalized, machineLabel)) continue
+        if (!sessionMatchesQuery(session, normalized, machineLabel, options.aliasFor)) continue
         scored.push({ session, score: scoreMatchedSession(session, normalized) })
     }
 

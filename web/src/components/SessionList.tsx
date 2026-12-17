@@ -12,6 +12,7 @@ import {
 } from '@/hooks/useBlockedAlertMode'
 import { playBlockedAlertSound, unlockBlockedAlertAudioContext } from '@/lib/blockedAlertSound'
 import { safeCopyToClipboard } from '@/lib/clipboard'
+import { ProjectAppearance } from '@/components/ProjectAppearance'
 import { useProjectPreferences } from '@/hooks/useProjectPreferences'
 import { SessionItemActions } from '@/components/SessionItemActions'
 import { SESSION_LIST_ITEM_CLASS, SessionWorkingIcon } from '@/components/SessionRowLayout'
@@ -23,7 +24,7 @@ import * as Popover from '@radix-ui/react-popover'
 import { SessionListScrollAnchor } from './SessionListScrollAnchor'
 import type { SessionSummary } from '@/types/api'
 import { SESSION_LIFECYCLE_PARKED } from '@hapi/protocol'
-import type { ApiClient } from '@/api/client'
+import type { ApiClient, ProjectPreference } from '@/api/client'
 import {
     buildSessionSearchScoreIndex,
     sessionMatchesQuery,
@@ -141,7 +142,7 @@ import { getSessionTitle, hasSessionTitleSignal } from '@/lib/sessionTitle'
 import { getWorktreeSessionLabel } from '@/lib/sessionWorktreeLabel'
 import { formatReopenError } from '@/lib/reopenError'
 import { resolveCursorReopenGate } from '@/lib/sessionResume'
-import { disambiguateProjectGroupTitles, type ProjectGroupTitleInput } from '@/lib/sessionProjectLabel'
+import { defaultProjectPreference, disambiguateProjectGroupTitles, projectName, type ProjectGroupTitleInput } from '@/lib/sessionProjectLabel'
 import { retargetSharePendingTransfer } from '@/lib/sharePendingState'
 import type { Machine } from '@/types/api'
 import { getMachinePlatform, presentMachineHealth } from '@/lib/machineHealth'
@@ -204,7 +205,7 @@ type SessionGroup = {
 
 type ProjectMenuState = {
     key: string
-    title: string
+    machineId: string | null
     directory: string
     sessions: SessionSummary[]
     anchorPoint: { x: number; y: number }
@@ -1062,6 +1063,8 @@ function ProjectTrashIcon(props: { className?: string }) {
 
 function ProjectActionMenu(props: {
     state: ProjectMenuState | null
+    title: string
+    appearance?: ReactNode
     onClose: () => void
     onDelete: (target: ProjectMenuState) => void
     currentContext?: SessionContextId
@@ -1082,11 +1085,11 @@ function ProjectActionMenu(props: {
     return (
         <div
             ref={menuRef}
-            className="fixed z-50 box-border w-max max-w-[calc(100vw-16px)] rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] p-1 shadow-lg animate-menu-pop"
+            className="fixed z-50 box-border w-80 max-w-[calc(100vw-16px)] max-h-[calc(100dvh-16px)] overflow-y-auto rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] p-1 shadow-lg animate-menu-pop"
             style={menuStyle}
         >
-            <div className="max-w-64 truncate px-3 py-1.5 text-xs font-medium text-[var(--app-hint)]" title={target.title}>
-                {target.title}
+            <div className="max-w-64 truncate px-3 py-1.5 text-xs font-medium text-[var(--app-hint)]" title={target.directory}>
+                {props.title}
             </div>
             {props.onSetContext ? (
                 <div className="border-b border-[var(--app-border)] pb-1 mb-1">
@@ -1101,6 +1104,7 @@ function ProjectActionMenu(props: {
                 </div>
             ) : null}
             <div role="menu">
+                {props.appearance}
                 <button
                     type="button"
                     role="menuitem"
@@ -1696,6 +1700,7 @@ function SessionItem(props: {
     showDetailedStatus?: boolean
     inRunningSection?: boolean
     projectLabel?: string
+    project?: ProjectPreference
     machineLabel?: string
     activityTimeBasis?: SessionActivityTimeBasis
     lastSeenVersion: number
@@ -1794,6 +1799,7 @@ function SessionItem(props: {
                     lastSeenVersion={lastSeenVersion}
                     scheduleTooltipId={scheduleId}
                     inRunningSection={inRunningSection}
+                    project={props.project}
                     projectLabel={projectLabel}
                     projectPath={projectLabel ? getSessionProjectDirectory(s) : undefined}
                     machineLabel={machineLabel}
@@ -2052,12 +2058,11 @@ export function SessionList(props: {
 
     const openProjectMenu = (
         group: SessionGroup,
-        title: string,
         point: { x: number; y: number }
     ) => {
         setProjectMenu({
             key: group.key,
-            title,
+            machineId: group.machineId,
             directory: group.directory,
             sessions: props.sessions.filter((session) => getSessionProjectKey(session) === group.key),
             anchorPoint: point,
@@ -2094,6 +2099,8 @@ export function SessionList(props: {
         [props.sessions, selectedSessionId]
     )
     const projectPreferences = useProjectPreferences(api)
+    const { projectFor, aliasFor } = projectPreferences
+    const sessionProject = (session: SessionSummary) => projectFor(session.metadata?.machineId, getSessionProjectDirectory(session))
     const projectDisplayNames = useMemo(() => {
         const projectsByKey = new Map<string, ProjectGroupTitleInput>()
         for (const session of sidebarSessions) {
@@ -2106,11 +2113,11 @@ export function SessionList(props: {
         }
 
         const names = disambiguateProjectGroupTitles([...projectsByKey.values()])
-        for (const project of projectPreferences.projects) {
-            if (project.alias) names.set(getProjectKey(project.machineId, project.path), project.alias)
+        for (const { key, machineId, directory } of projectsByKey.values()) {
+            names.set(key, projectName({ path: directory, alias: aliasFor(machineId, directory) }, names.get(key)))
         }
         return names
-    }, [sidebarSessions, projectPreferences.projects])
+    }, [sidebarSessions, aliasFor])
     const getProjectDisplayName = (session: SessionSummary): string =>
         projectDisplayNames.get(getSessionProjectKey(session)) ?? basename(getSessionProjectDirectory(session))
     // Every session visible in the sidebar counts, active (working) ones
@@ -2205,9 +2212,9 @@ export function SessionList(props: {
     )
     const searchScoreIndex = useMemo(
         () => hasTextQuery && !excluding
-            ? buildSessionSearchScoreIndex(projectTimeScopedSessions, normalizedQuery, resolveMachineLabel)
+            ? buildSessionSearchScoreIndex(projectTimeScopedSessions, normalizedQuery, resolveMachineLabel, aliasFor)
             : null,
-        [hasTextQuery, excluding, projectTimeScopedSessions, normalizedQuery, machineLabelsById] // eslint-disable-line react-hooks/exhaustive-deps
+        [hasTextQuery, excluding, projectTimeScopedSessions, normalizedQuery, machineLabelsById, aliasFor] // eslint-disable-line react-hooks/exhaustive-deps
     )
     const visibleSessions = useMemo(
         () => {
@@ -2218,7 +2225,7 @@ export function SessionList(props: {
                     sessionMatchesQuery(
                         session,
                         normalizedQuery,
-                        resolveMachineLabel(session.metadata?.machineId ?? null)
+                        resolveMachineLabel(session.metadata?.machineId ?? null), aliasFor
                     ) !== excluding
                 ))
             if (hasTextQuery && searchScoreIndex) {
@@ -2226,7 +2233,7 @@ export function SessionList(props: {
             }
             return matched
         },
-        [allSessions, excluding, hasTextQuery, isFiltering, normalizedQuery, searchScoreIndex, timeScopedSessions, machineLabelsById] // eslint-disable-line react-hooks/exhaustive-deps
+        [allSessions, excluding, hasTextQuery, isFiltering, normalizedQuery, searchScoreIndex, timeScopedSessions, machineLabelsById, aliasFor] // eslint-disable-line react-hooks/exhaustive-deps
     )
     const allGroups = useMemo(
         () => showProjectGroups ? groupSessionsByDirectory(contextFilteredSessions, projectDisplayNames) : [],
@@ -2274,7 +2281,7 @@ export function SessionList(props: {
                     searchScoreIndex
                 )
                 : projectTimeScopedSessions.filter(session => !excluding || !sessionMatchesQuery(
-                    session, normalizedQuery, resolveMachineLabel(session.metadata?.machineId ?? null)
+                    session, normalizedQuery, resolveMachineLabel(session.metadata?.machineId ?? null), aliasFor
                 ))
             : contextFilteredSessions
         return activeMachineFilter === null
@@ -2290,6 +2297,7 @@ export function SessionList(props: {
         isFiltering,
         machineLabelsById,
         normalizedQuery,
+        aliasFor,
         projectTimeScopedSessions,
         searchScoreIndex,
         timeRange?.end,
@@ -2302,8 +2310,8 @@ export function SessionList(props: {
         if (!matchesMachineFilter(session)) return false
         if (session.globalPinned && !isFiltering && !showBlockedOnly) return false
         if (timeRange && !sessionMatchesTimeRange(session, timeRange)) return false
-        return !hasTextQuery || sessionMatchesQuery(session, normalizedQuery, resolveMachineLabel(session.metadata?.machineId ?? null)) !== excluding
-    }), [blockedSessions, matchesMachineFilter, revealBlockedSessionId, showBlockedOnly, isFiltering, timeRange, hasTextQuery, normalizedQuery, excluding, machineLabelsById])
+        return !hasTextQuery || sessionMatchesQuery(session, normalizedQuery, resolveMachineLabel(session.metadata?.machineId ?? null), aliasFor) !== excluding
+    }), [blockedSessions, matchesMachineFilter, revealBlockedSessionId, showBlockedOnly, isFiltering, timeRange, hasTextQuery, normalizedQuery, excluding, machineLabelsById, aliasFor])
     const pinnedBlockedIds = useMemo(() => blockedSessions.filter(session => session.globalPinned).map(session => session.id), [blockedSessions])
     const globalPinnedSessions = useMemo(() => {
         const pinned = sortSessionsByUserActivity(
@@ -2514,6 +2522,19 @@ export function SessionList(props: {
         )
     }
 
+    const projectTitle = (target: Pick<ProjectMenuState, 'key' | 'machineId' | 'directory'> | null) => {
+        if (!target) return ''
+        const label = projectDisplayNames.get(target.key) ?? basename(target.directory)
+        return showMachineFilterBar && activeMachineFilter === null
+            ? `${label} · ${resolveMachineLabel(target.machineId)}`
+            : label
+    }
+    const menuProject = projectMenu?.machineId && projectMenu.directory !== 'Other' && api
+        && !projectPreferences.loading && !projectPreferences.error
+        ? projectFor(projectMenu.machineId, projectMenu.directory)
+            ?? defaultProjectPreference(projectMenu.machineId, projectMenu.directory)
+        : null
+
     const renderSessionRow = (s: SessionSummary, key?: string, timeBasis: SessionActivityTimeBasis = 'agent') => (
         <SessionItem
             key={key ?? s.id}
@@ -2525,6 +2546,7 @@ export function SessionList(props: {
             selected={s.id === selectedSessionId}
             showDetailedStatus={showDetailedStatus}
             inRunningSection
+            project={sessionProject(s)}
             projectLabel={getProjectDisplayName(s)}
             machineLabel={getSessionMachineLabel(s)}
             activityTimeBasis={timeBasis}
@@ -2718,11 +2740,7 @@ export function SessionList(props: {
         const canShowFewerSessions = previousLimit < currentLimit && collapseCount > 0
         const expandCount = Math.min(sessionPreviewLimit, hiddenSessionCount)
         const canStartInGroupDirectory = group.directory !== 'Other'
-        // With multiple machines in the unfiltered view, disambiguate
-        // same-named directories by suffixing the machine label.
-        const groupTitle = showMachineFilterBar && activeMachineFilter === null
-            ? `${group.displayName} · ${resolveMachineLabel(group.machineId)}`
-            : group.displayName
+        const groupTitle = projectTitle(group)
         return (
             <div key={group.key} data-session-scroll-anchor>
                 <div
@@ -2730,7 +2748,7 @@ export function SessionList(props: {
                     onClick={() => toggleGroup(group.key, isCollapsed)}
                     onContextMenu={(event) => {
                         event.preventDefault()
-                        openProjectMenu(group, groupTitle, {
+                        openProjectMenu(group, {
                             x: event.clientX,
                             y: event.clientY,
                         })
@@ -2777,6 +2795,7 @@ export function SessionList(props: {
                                     />
                                 ) : null}
                                 <SessionItem
+                                    project={sessionProject(s)}
                                     session={s}
                                     onSelect={props.onSelect}
                                     showPath={false}
@@ -3643,6 +3662,7 @@ export function SessionList(props: {
                                             selected={s.id === selectedSessionId}
                                             showDetailedStatus={showDetailedStatus}
                                             inRunningSection
+                                            project={sessionProject(s)}
                                             projectLabel={getProjectDisplayName(s)}
                                             machineLabel={getSessionMachineLabel(s)}
                                             activityTimeBasis="user"
@@ -3716,6 +3736,16 @@ export function SessionList(props: {
                 onConfirm={async () => setGroupActionError(null)} isPending={false} centerTitle /> : null}
             <ProjectActionMenu
                 state={projectMenu}
+                title={projectTitle(projectMenu)}
+                appearance={menuProject && <ProjectAppearance inMenu project={menuProject} label={projectName(menuProject)}
+                    onChange={async patch => {
+                        const projects = projectPreferences.projects
+                        const next = { ...menuProject, ...patch }
+                        await projectPreferences.save(projects.includes(menuProject)
+                            ? projects.map(project => project === menuProject ? next : project)
+                            : [...projects, next])
+                        return true
+                    }} />}
                 onClose={() => setProjectMenu(null)}
                 onDelete={setProjectDeleteTarget}
             />
@@ -3727,7 +3757,7 @@ export function SessionList(props: {
                 title={t('sessions.project.deleteTitle')}
                 description={t('sessions.project.deleteDescription', {
                     count: projectDeleteTarget?.sessions.length ?? 0,
-                    name: projectDeleteTarget?.title ?? '',
+                    name: projectTitle(projectDeleteTarget),
                 })}
                 confirmLabel={t('sessions.project.deleteConfirm')}
                 confirmingLabel={t('sessions.project.deleting')}

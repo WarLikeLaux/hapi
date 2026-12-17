@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render as renderWithTestingLibrary, screen, waitFor, within } from '@testing-library/react'
-import type { ReactNode } from 'react'
+import { useMemo, type ReactNode } from 'react'
+import { createProjectLookup } from '@/lib/sessionProjectLabel'
 import type { ApiClient } from '@/api/client'
 import type { ClaudeModelSummary, CodexModelsResponse, Machine, OpencodeModelsResponse, PiModelSummary, SessionSummary } from '@/types/api'
 import { setClaudeGlmBranded } from '@/lib/claudeGlmBranding'
@@ -105,7 +106,13 @@ vi.mock('@/lib/use-translation', () => ({
         return (modelManagerLabels[key] ?? key).replace('{model}', params?.model ?? '')
     } })
 }))
-vi.mock('@/hooks/useProjectPreferences', () => ({ useProjectPreferences: () => ({ projects: mocks.projectPreferences, loading: mocks.projectsLoading, error: null, save: vi.fn() }) }))
+vi.mock('@/hooks/useProjectPreferences', () => ({
+    useProjectPreferences: () => ({
+        projects: mocks.projectPreferences,
+        ...useMemo(() => createProjectLookup(mocks.projectPreferences), [mocks.projectPreferences]),
+        loading: mocks.projectsLoading, error: null, save: vi.fn(),
+    }),
+}))
 vi.mock('@/lib/toast-context', () => ({
     useToast: () => ({ addToast: mocks.addToast })
 }))

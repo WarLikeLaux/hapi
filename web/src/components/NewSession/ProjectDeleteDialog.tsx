@@ -3,8 +3,9 @@ import { useQuery } from '@tanstack/react-query'
 import { ApiError, apiErrorMessage, type ApiClient, type ProjectIdentity } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
+import { projectName } from '@/lib/sessionProjectLabel'
 import { useTranslation } from '@/lib/use-translation'
-import { ProjectMachineBadge, projectName } from './ProjectManagerControls'
+import { ProjectMachineBadge } from './ProjectManagerControls'
 import type { CreateSessionProject } from './useCreateSessionProjects'
 
 export function ProjectDeleteDialog({ project, api, onDelete, onClose }: {
@@ -64,7 +65,7 @@ export function ProjectDeleteDialog({ project, api, onDelete, onClose }: {
         <div className="mt-3 space-y-1 rounded-lg bg-[var(--app-bg)] p-2.5">
             <div className="flex flex-wrap items-center gap-2">
                 <ProjectMachineBadge host={project.host} />
-                <span className="min-w-0 break-all text-sm font-medium">{projectName(project)}</span>
+                <span className="min-w-0 break-all text-sm font-medium" title={project.path}>{projectName(project)}</span>
             </div>
             <p className="max-h-24 overflow-y-auto break-all text-xs text-[var(--app-hint)]">{project.path}</p>
         </div>

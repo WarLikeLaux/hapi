@@ -5,8 +5,9 @@ import { Autocomplete } from '@/components/ChatInput/Autocomplete'
 import { FloatingOverlay } from '@/components/ChatInput/FloatingOverlay'
 import { MachineDeviceIcon } from '@/components/MachineDeviceIcon'
 import { getProjectLabelHue } from '@/components/SessionRowSummary'
+import type { ProjectPreference } from '@/api/client'
+import { projectName } from '@/lib/sessionProjectLabel'
 import { useTranslation } from '@/lib/use-translation'
-import { basename } from '@/utils/path'
 import { DirectoryInput } from './DirectoryInput'
 import type { CreateSessionProject } from './useCreateSessionProjects'
 
@@ -45,11 +46,12 @@ function PathChip(props: {
     path: string
     isDisabled: boolean
     onPathClick: (path: string) => void
-    aliases?: Record<string, string>
+    project?: ProjectPreference
     selected?: boolean
     host?: string
     offline?: string
 }) {
+    const hue = props.project?.colorHue ?? getProjectLabelHue(props.path)
     return (
         <button
             key={props.path}
@@ -60,15 +62,15 @@ function PathChip(props: {
             style={{
                 // Same hue hashing as the session list project
                 // badges, so one project keeps its color in both.
-                '--session-project-fg': `light-dark(hsl(${getProjectLabelHue(props.path)} 78% 27%), hsl(${getProjectLabelHue(props.path)} 95% 88%))`,
-                '--session-project-bg': `light-dark(hsl(${getProjectLabelHue(props.path)} 92% 89%), hsl(${getProjectLabelHue(props.path)} 68% 30%))`,
-                '--session-project-border': `light-dark(hsl(${getProjectLabelHue(props.path)} 70% 72%), hsl(${getProjectLabelHue(props.path)} 68% 45%))`,
+                '--session-project-fg': `light-dark(hsl(${hue} 78% 27%), hsl(${hue} 95% 88%))`,
+                '--session-project-bg': `light-dark(hsl(${hue} 92% 89%), hsl(${hue} 68% 30%))`,
+                '--session-project-border': `light-dark(hsl(${hue} 70% 72%), hsl(${hue} 68% 45%))`,
             } as CSSProperties}
             title={props.host ? `${props.host} · ${props.path}` : props.path}
             aria-label={props.host ? [props.path, props.host, props.offline].filter(Boolean).join(' · ') : props.path}
             aria-pressed={props.selected}
         >
-            <span className="max-w-[200px] truncate">{props.aliases?.[props.path] || basename(props.path)}</span>
+            <span className="max-w-[200px] truncate">{projectName(props.project ?? props)}</span>
             {props.host ? <span className="flex shrink-0 items-center gap-1 border-l border-current/25 pl-1.5 text-[10px]">
                 <MachineDeviceIcon label={props.host.toUpperCase()} />
                 <span className="[text-box:trim-both_cap_alphabetic]">{props.host}{props.offline ? ` · ${props.offline}` : null}</span>
@@ -82,7 +84,7 @@ type PathRowProps = {
     paths: readonly string[]
     isDisabled: boolean
     onPathClick: (path: string) => void
-    aliases?: Record<string, string>
+    projectForPath?: (path: string) => ProjectPreference | undefined
 }
 
 function PathRow(props: PathRowProps) {
@@ -95,7 +97,7 @@ function PathRow(props: PathRowProps) {
                     <PathChip
                         key={path}
                         path={path}
-                        aliases={props.aliases}
+                        project={props.projectForPath?.(path)}
                         isDisabled={props.isDisabled}
                         onPathClick={props.onPathClick}
                     />
@@ -215,7 +217,7 @@ export function MachineProjectShortcuts(props: {
                 path={project.path}
                 host={project.host}
                 offline={project.status === 'offline' ? t('newSession.projects.offline') : undefined}
-                aliases={project.alias ? { [project.path]: project.alias } : undefined}
+                project={project}
                 isDisabled={measurement || props.isDisabled || project.status !== 'available'}
                 selected={!measurement && project.machineId === props.machineId && project.path === props.directory}
                 onPathClick={path => { props.onSelect(project.machineId, path); close?.() }}
@@ -243,7 +245,7 @@ export function DirectorySection(props: {
     workPaths: string[]
     recentPaths: string[]
     showShortcutHint?: boolean
-    aliases?: Record<string, string>
+    projectForPath?: (path: string) => ProjectPreference | undefined
     statusMessage?: string | null
     statusTone?: 'warning' | 'error' | null
     onDirectoryChange: (value: string) => void
@@ -340,7 +342,7 @@ export function DirectorySection(props: {
                 </p>
             ) : null}
             <PathRow
-                aliases={props.aliases}
+                projectForPath={props.projectForPath}
                 label={t('newSession.working')}
                 paths={props.workPaths}
                 isDisabled={props.isDisabled}
@@ -352,7 +354,7 @@ export function DirectorySection(props: {
                 items={props.recentPaths}
                 isDisabled={props.isDisabled}
                 renderChip={(path, measurement, close) => <PathChip
-                    key={path} path={path} aliases={props.aliases} isDisabled={measurement || props.isDisabled}
+                    key={path} path={path} project={props.projectForPath?.(path)} isDisabled={measurement || props.isDisabled}
                     onPathClick={chosen => { props.onPathClick(chosen); close?.() }}
                 />}
             />

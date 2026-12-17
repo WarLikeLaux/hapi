@@ -25,6 +25,10 @@ vi.mock('@/hooks/queries/useMachines', () => ({
     useMachines: () => ({ machines: [] }),
 }))
 
+vi.mock('@/hooks/useProjectPreferences', () => ({
+    useProjectPreferences: () => ({ aliasFor: () => undefined }),
+}))
+
 vi.mock('@/hooks/useMachineLabels', () => ({
     useMachineLabels: () => ({}),
 }))

@@ -1,5 +1,6 @@
 import type { SessionSummary } from '@/types/api'
 import { compareSessionsByOrderKeyDesc, getPrimaryGithubPrRef, isWildcardSearch, matchesSearchQuery } from '@hapi/protocol'
+import type { ProjectAliasLookup } from '@/lib/sessionProjectLabel'
 import { getSessionTitle } from '@/lib/sessionTitle'
 import { getWorktreeSessionLabel } from '@/lib/sessionWorktreeLabel'
 
@@ -58,9 +59,12 @@ export function tokenizeSearchQuery(query: string): string[] {
 
 export function collectSessionSearchFields(
     session: SessionSummary,
-    machineLabel: string
+    machineLabel: string,
+    aliasFor?: ProjectAliasLookup
 ): FieldValues {
+    const directory = session.metadata?.worktree?.basePath ?? session.metadata?.path
     const pathParts = [
+        directory ? aliasFor?.(session.metadata?.machineId, directory) : undefined,
         session.metadata?.path,
         session.metadata?.worktree?.basePath,
         session.metadata?.worktree?.worktreePath,
@@ -175,7 +179,8 @@ export type SessionSearchScoreIndex = {
 export function buildSessionSearchScoreIndex(
     sessions: readonly SessionSummary[],
     query: string,
-    resolveMachineLabel: (machineId: string | null) => string
+    resolveMachineLabel: (machineId: string | null) => string,
+    aliasFor?: ProjectAliasLookup
 ): SessionSearchScoreIndex {
     const scores = new Map<string, number>()
     const matchedIds = new Set<string>()
@@ -193,7 +198,8 @@ export function buildSessionSearchScoreIndex(
     for (const session of sessions) {
         const fields = collectSessionSearchFields(
             session,
-            resolveMachineLabel(session.metadata?.machineId ?? null)
+            resolveMachineLabel(session.metadata?.machineId ?? null),
+            aliasFor
         )
         const { matched, score } = scoreSessionSearchFields(fields, terms, normalized, wildcard)
         if (!matched) continue
@@ -286,10 +292,11 @@ export function rankSessionGroupsBySearchRelevance<T extends {
 export function sessionMatchesQuery(
     session: SessionSummary,
     query: string,
-    machineLabel: string
+    machineLabel: string,
+    aliasFor?: ProjectAliasLookup
 ): boolean {
     if (!query) return true
-    const fields = collectSessionSearchFields(session, machineLabel)
+    const fields = collectSessionSearchFields(session, machineLabel, aliasFor)
     const values = Object.values(fields).flat()
     if (isWildcardSearch(query)) {
         return values.some((value) => matchesSearchQuery(value, query))

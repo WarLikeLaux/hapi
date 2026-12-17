@@ -2,6 +2,7 @@ import { useCallback, useMemo } from 'react'
 import type { ApiClient } from '@/api/client'
 import type { Machine, MachineDirectoryEntry, SessionSummary } from '@/types/api'
 import { basename, findContainingDirectoryRoot, getPathDisplayNames, isSameDirectory, isWindowsPath, normalizeDirectoryPath } from '@/utils/path'
+import { projectName, type ProjectAliasLookup } from '@/lib/sessionProjectLabel'
 import type { Suggestion } from './useActiveSuggestions'
 
 export type DirectorySearchTarget = {
@@ -69,7 +70,8 @@ export function useDirectoryAutocomplete(
     api: Pick<ApiClient, 'listMachineDirectory'>,
     machine: Machine | null | undefined,
     verifiedPaths: readonly string[],
-    hiddenPaths: ReadonlySet<string>
+    hiddenPaths: ReadonlySet<string>,
+    aliasFor?: ProjectAliasLookup
 ) {
     const machineId = machine?.id
     const listDirectory = useMemo(() => {
@@ -108,7 +110,9 @@ export function useDirectoryAutocomplete(
                 : children
         }))
 
-        const knownPaths = verifiedPaths.filter(path => path.toLowerCase().includes(lowered))
+        const knownPaths = verifiedPaths.filter(path =>
+            path.toLowerCase().includes(lowered) || aliasFor?.(machineId, path)?.toLowerCase().includes(lowered)
+        )
         const paths = [...new Set([...matches.flat(), ...knownPaths])].filter(path => !hiddenPaths.has(path))
         if (nameOnly) {
             const isExact = (path: string) => basename(path).toLowerCase() === lowered
@@ -116,8 +120,11 @@ export function useDirectoryAutocomplete(
         }
         const visiblePaths = paths.slice(0, 8)
         const labels = getPathDisplayNames(visiblePaths)
-        return visiblePaths.map(path => ({ key: path, text: path, label: labels.get(path) ?? path, title: path }))
-    }, [machine, listDirectory, verifiedPaths, hiddenPaths])
+        return visiblePaths.map(path => ({
+            key: path, text: path, title: path,
+            label: projectName({ path, alias: aliasFor?.(machineId, path) }, labels.get(path) ?? path)
+        }))
+    }, [machine, machineId, listDirectory, verifiedPaths, hiddenPaths, aliasFor])
 }
 
 export function useDirectorySuggestions(

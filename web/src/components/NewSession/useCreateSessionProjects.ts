@@ -1,3 +1,4 @@
+import { defaultProjectPreference } from '@/lib/sessionProjectLabel'
 import { useMemo } from 'react'
 import { useQueries } from '@tanstack/react-query'
 import type { ApiClient, ProjectPreference } from '@/api/client'
@@ -19,9 +20,7 @@ export function projectKey(machineId: string, path: string): string {
     return JSON.stringify([machineId, path])
 }
 
-export function defaultProjectPreference(machineId: string, path: string): ProjectPreference {
-    return { machineId, path, alias: null, section: 'auto', priority: false, isDefault: false }
-}
+export { defaultProjectPreference }
 
 export function useCreateSessionProjects(
     api: ApiClient,

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { useAppContext } from '@/lib/app-context'
 import { useSessions } from '@/hooks/queries/useSessions'
+import { useProjectPreferences } from '@/hooks/useProjectPreferences'
 import { useMachines } from '@/hooks/queries/useMachines'
 import { useMachineLabels } from '@/hooks/useMachineLabels'
 import { useTranslation } from '@/lib/use-translation'
@@ -118,6 +119,7 @@ export default function SharePage() {
     const [load, setLoad] = useState<LoadState>({ state: 'loading' })
     const { sessions, isLoading: sessionsLoading } = useSessions(api, { includeHistory: true })
     const { machines } = useMachines(api, true)
+    const { aliasFor } = useProjectPreferences(api)
     const machineLabelsById = useMachineLabels(machines)
     const { sessionPreviewLimit } = useSessionPreviewLimit()
     const [searchQuery, setSearchQuery] = useState('')
@@ -212,8 +214,9 @@ export default function SharePage() {
             searchQuery,
             resolveMachineLabel,
             sessionPreviewLimit,
+            aliasFor,
         )
-    }, [sessionsSnapshot, searchQuery, resolveMachineLabel, sessionPreviewLimit])
+    }, [sessionsSnapshot, searchQuery, resolveMachineLabel, sessionPreviewLimit, aliasFor])
 
     const hiddenActiveCount = useMemo(() => {
         if (!sessionsSnapshot || isSearching) return 0

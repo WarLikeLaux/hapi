@@ -1101,7 +1101,7 @@ export function NewSession(props: {
         setDirectoryCreationConfirmed(false)
     }, [machineId, sessionType, trimmedDirectory])
 
-    const getSuggestions = useDirectoryAutocomplete(props.api, selectedMachine, verifiedPaths, hiddenPaths)
+    const getSuggestions = useDirectoryAutocomplete(props.api, selectedMachine, verifiedPaths, hiddenPaths, projectPreferences.aliasFor)
 
     const activeQuery = (!isDirectoryFocused || suppressSuggestions) ? null : directory
 

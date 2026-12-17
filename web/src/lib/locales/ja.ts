@@ -1,5 +1,12 @@
 export default {
   // 読み込み状態
+  'project.uploadAvatar': 'アバターをアップロード',
+  'project.replaceAvatar': '変更',
+  'project.removeAvatar': 'アバターを削除',
+  'project.invalidAvatar': '10 MB 以下の PNG、JPEG、WebP を選択してください。',
+  'project.color': 'バッジの色',
+  'project.auto': '自動',
+  'project.swatch': '色 {n}',
   'loading': '読み込み中…',
   'authorizing': '認証中…',
   'loading.session': 'セッションを読み込み中…',

@@ -1,10 +1,12 @@
 import { useState, type ReactNode } from 'react'
 import * as Popover from '@radix-ui/react-popover'
 import type { ProjectPreference } from '@/api/client'
+import { ProjectAppearance } from '@/components/ProjectAppearance'
 import { MachineDeviceIcon } from '@/components/MachineDeviceIcon'
 import { CheckIcon, CloseIcon, InfoIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { projectName } from '@/lib/sessionProjectLabel'
 import { useTranslation } from '@/lib/use-translation'
 import { basename } from '@/utils/path'
 import type { CreateSessionProject, ProjectPathStatus } from './useCreateSessionProjects'
@@ -13,8 +15,6 @@ export const projectControl = 'min-h-9 rounded-lg border border-[var(--app-borde
 export const projectIconButton = 'inline-flex size-10 shrink-0 items-center justify-center rounded-full text-[var(--app-hint)] transition-colors hover:bg-[var(--app-secondary-bg)] hover:text-[var(--app-fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)] disabled:opacity-40 sm:size-8'
 const popoverSurface = 'z-50 rounded-xl border border-[var(--app-border)] bg-[var(--app-dialog-bg)] text-[var(--app-fg)] shadow-xl'
 const actionClass = 'flex min-h-10 w-full items-center gap-2 rounded-md px-2.5 py-1 text-left text-sm hover:bg-[var(--app-subtle-bg)] focus-visible:outline-2 focus-visible:outline-[var(--app-link)] disabled:opacity-40'
-
-export const projectName = (project: ProjectPreference) => project.alias || basename(project.path)
 
 export function ProjectGlyph({ children }: { children: ReactNode }) {
     return <svg aria-hidden="true" className="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -126,11 +126,12 @@ function ProjectActionList({ project, busy, onChange, onClose, onSelect, onDelet
     return <>
         <div className="mb-1.5 border-b border-[var(--app-divider)] px-2.5 pb-2.5 pt-1.5">
             <div className="flex items-center gap-2 pr-9 sm:pr-0">
-                <span className="min-w-0 truncate text-sm font-semibold" title={projectName(project)}>{projectName(project)}</span>
+                <span className="min-w-0 truncate text-sm font-semibold" title={project.path}>{projectName(project)}</span>
                 <ProjectMachineBadge host={project.host} />
             </div>
             <p className="mt-1 break-all text-xs text-[var(--app-hint)]">{project.path}</p>
         </div>
+        <ProjectAppearance project={project} label={projectName(project)} disabled={busy} onChange={onChange} />
         {available && <button type="button" className={`${actionClass} text-[var(--app-link)]`} disabled={busy} onClick={onSelect}>
             <CheckIcon />{t('newSession.projects.choose')}
         </button>}

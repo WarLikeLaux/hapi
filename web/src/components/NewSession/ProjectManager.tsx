@@ -5,9 +5,10 @@ import { CloseIcon, PlusIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { useNarrowViewport } from '@/hooks/useNarrowViewport'
+import { projectName } from '@/lib/sessionProjectLabel'
 import { useTranslation } from '@/lib/use-translation'
 import { ProjectDeleteDialog } from './ProjectDeleteDialog'
-import { ProjectActions, ProjectFolderStatus, ProjectGlyph, ProjectMachineBadge, projectControl, projectIconButton, projectName } from './ProjectManagerControls'
+import { ProjectActions, ProjectFolderStatus, ProjectGlyph, ProjectMachineBadge, projectControl, projectIconButton } from './ProjectManagerControls'
 import { defaultProjectPreference, projectKey, type CreateSessionProject } from './useCreateSessionProjects'
 
 const textButton = 'border-transparent text-[var(--app-hint)] hover:text-[var(--app-fg)]'
@@ -226,7 +227,7 @@ export function ProjectManager(props: {
                 const isChecked = checked.includes(project.key)
                 const info = <>
                     <span className="flex min-w-0 items-center gap-1.5">
-                        <span className="truncate text-sm font-medium" title={name}>{name}</span>
+                        <span className="truncate text-sm font-medium" title={project.path}>{name}</span>
                         {project.priority && <span className="shrink-0 rounded px-1 text-[11px] text-[var(--app-link)]">{t('newSession.projects.pinned')}</span>}
                         {project.isDefault && <span className={`max-w-[52%] shrink-0 truncate text-[11px] ${verifiedDefault ? 'text-[var(--app-link)]' : 'text-[var(--app-hint)]'}`}
                             title={t(verifiedDefault ? 'newSession.projects.defaultSet' : 'newSession.projects.savedDefaultHint')}>
@@ -291,7 +292,7 @@ export function ProjectManager(props: {
                 {confirmation.map(project => <li key={project.key} className="px-2.5 py-2">
                     <div className="flex flex-wrap items-center gap-2">
                         <ProjectMachineBadge host={project.host} />
-                        <span className="min-w-0 break-all text-xs font-medium">{projectName(project)}</span>
+                        <span className="min-w-0 break-all text-xs font-medium" title={project.path}>{projectName(project)}</span>
                     </div>
                     <p className="mt-1 break-all text-xs text-[var(--app-hint)]">{project.path}</p>
                     {project.isDefault && <p className="mt-1 text-xs text-[var(--app-hint)]">{t('newSession.projects.cleanupClearsDefault')}</p>}
