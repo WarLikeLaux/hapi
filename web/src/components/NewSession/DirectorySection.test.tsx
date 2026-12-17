@@ -1,7 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { getProjectLabelHue } from '@/components/SessionRowSummary'
-import { DirectorySection } from './DirectorySection'
+import { defaultProjectPreference, projectKey } from './useCreateSessionProjects'
+import { DirectorySection, MachineProjectShortcuts } from './DirectorySection'
 
 vi.mock('@/lib/use-translation', () => ({
     useTranslation: () => ({ t: (key: string) => key })
@@ -62,6 +63,34 @@ describe('DirectorySection', () => {
 
         fireEvent.click(recentPath)
         expect(onPathClick).toHaveBeenCalledWith(path)
+    })
+
+    it('shows saved avatars on the three Teletype shortcuts and preserves selection by machine and path', () => {
+        const base = '/home/warlikelaux/code/teletypeapp-api'
+        const avatarDataUrl = 'data:image/png;base64,test'
+        const project = (host: string, path: string, alias: string) => ({
+            ...defaultProjectPreference(host, path), alias, host, key: projectKey(host, path),
+            activity: 0, status: 'available' as const,
+        })
+        const teletype = [
+            project('R3', base, 'rem'),
+            project('R3', base + '-php8', 'ram'),
+            project('R3', base + '-php86', 'php86'),
+        ].map(item => ({ ...item, avatarDataUrl }))
+        const working = [...teletype, project('Other', base, 'rem')]
+        const onSelect = vi.fn()
+        render(<MachineProjectShortcuts working={working} recent={[]} preferences={working}
+            checking={false} isDisabled={false} machineId="R3" directory="" onSelect={onSelect} />)
+
+        for (const { path, alias } of teletype) {
+            const chip = screen.getByRole('button', { name: path + ' · R3' })
+            expect(chip).toHaveTextContent(alias)
+            expect(chip.querySelector('img')).toHaveAttribute('src', avatarDataUrl)
+            expect(chip.style.getPropertyValue('--session-project-bg')).toContain(`hsl(${getProjectLabelHue(path)} `)
+            fireEvent.click(chip)
+            expect(onSelect).toHaveBeenLastCalledWith('R3', path)
+        }
+        expect(screen.getByRole('button', { name: base + ' · Other' }).querySelector('img')).toBeNull()
     })
 
     it('colors recent path chips with the same project hue as the session list', () => {

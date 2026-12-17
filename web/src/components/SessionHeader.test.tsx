@@ -104,11 +104,12 @@ describe('SessionHeader', () => {
     it('updates both project badges live and restores the folder name when the alias is removed', async () => {
         const path = '/home/warlikelaux/code/teletypeapp-api'
         const client = new QueryClient()
-        const update = (alias: string | null) => client.setQueryData(queryKeys.projectPreferences, {
+        const avatarDataUrl = 'data:image/png;base64,test'
+        const update = (alias: string | null, avatar: string | null = null) => client.setQueryData(queryKeys.projectPreferences, {
             projects: [
                 { machineId: 'other', path, alias: 'Other machine' },
                 { machineId: 'r3', path: '/another/teletypeapp-api', alias: 'Other folder' },
-                { machineId: 'r3', path, alias },
+                { machineId: 'r3', path, alias, avatarDataUrl: avatar },
             ]
         })
         update(null)
@@ -123,12 +124,13 @@ describe('SessionHeader', () => {
         expect(screen.queryByTestId('session-header-mobile-project')).toBeNull()
 
         for (const alias of ['Rem', 'Renamed']) {
-            act(() => { update(alias) })
+            act(() => { update(alias, avatarDataUrl) })
             await waitFor(() => expect(badge.textContent).toBe(alias))
             const mobile = screen.getByTestId('session-header-mobile-project')
             expect(mobile.textContent).toBe(alias)
             expect(screen.getByTestId('session-header-mobile-model')).toBeInTheDocument()
             for (const label of [badge, mobile]) {
+                expect(label.querySelector('img')).toHaveAttribute('src', avatarDataUrl)
                 expect(label).toHaveAttribute('title', path)
                 expect(label.style.getPropertyValue('--session-project-bg')).toBe(color)
             }
@@ -136,6 +138,7 @@ describe('SessionHeader', () => {
 
         act(() => { update(null) })
         await waitFor(() => expect(badge.textContent).toBe('teletypeapp-api'))
+        expect(badge.querySelector('img')).toBeNull()
         expect(screen.queryByTestId('session-header-mobile-project')).toBeNull()
         expect(badge).toHaveAttribute('title', path)
     })

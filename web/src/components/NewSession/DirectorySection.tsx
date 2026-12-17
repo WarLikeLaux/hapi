@@ -75,6 +75,9 @@ function PathChip(props: {
             aria-pressed={props.order?.editing ? props.order.selected : props.selected}
         >
             {props.order?.pinned && <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 16v5m-6-5h12l-3-4V5h2V3H7v2h2v7z" /></svg>}
+            {props.project?.avatarDataUrl && (
+                <img src={props.project.avatarDataUrl} alt="" draggable={false} className="-my-0.5 size-5 shrink-0 rounded-full" />
+            )}
             <span className="max-w-[200px] truncate">{projectName(props.project ?? props)}</span>
             {props.host ? <span className="flex shrink-0 items-center gap-1 border-l border-current/25 pl-1.5 text-[10px]">
                 <MachineDeviceIcon label={props.host.toUpperCase()} />

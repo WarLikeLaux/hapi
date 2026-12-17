@@ -261,7 +261,7 @@ export function SessionHeader(props: {
         observer.observe(titleEl)
         observer.observe(buttonsEl)
         return () => observer.disconnect()
-    }, [title, projectAlias, headerMetadata.project])
+    }, [title, projectAlias, project?.avatarDataUrl, headerMetadata.project])
     const worktreeBranch = session.metadata?.worktree?.branch?.trim() || null
     const gitBranchScope = `${session.metadata?.machineId ?? session.id}:${session.metadata?.path ?? session.id}`
     const liveGitBranch = useSessionGitBranch(api, session.id, session.active, Boolean(api), gitBranchScope)
@@ -562,7 +562,7 @@ export function SessionHeader(props: {
     }
 
     const mobileProject = headerMetadata.project && projectAlias && projectDirectory ? (
-        <SessionProjectBadge label={projectAlias} path={projectDirectory} colorHue={project?.colorHue}
+        <SessionProjectBadge label={projectAlias} path={projectDirectory} colorHue={project?.colorHue} avatarDataUrl={project?.avatarDataUrl}
             testId="session-header-mobile-project" className="max-w-[35%] shrink-0 text-xs" />
     ) : null
 
@@ -632,7 +632,7 @@ export function SessionHeader(props: {
                         <div className="hidden flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[var(--app-hint)] sm:flex">
                             {isParking ? <span role="status">{t('dialog.park.confirming')}</span> : null}
                             {projectLabel && projectDirectory ? (
-                                <SessionProjectBadge label={projectLabel} path={projectDirectory} colorHue={project?.colorHue}
+                                <SessionProjectBadge label={projectLabel} path={projectDirectory} colorHue={project?.colorHue} avatarDataUrl={project?.avatarDataUrl}
                                     testId="session-header-project" className="max-w-[12rem]" />
                             ) : null}
                             {showMachine ? (
