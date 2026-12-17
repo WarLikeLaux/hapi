@@ -99,6 +99,10 @@ const SENSITIVE_TOOL_NAME_HINTS = [
     'launch agent',
     'spawn_peer',
     'spawn peer',
+    'add_project', 'add project',
+    'remove_project', 'remove project',
+    'update_project', 'update project',
+    'delete_project', 'delete project',
 ];
 const AUTO_APPROVE_WRITE_TOOL_HINTS = [
     'write',

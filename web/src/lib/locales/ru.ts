@@ -514,7 +514,7 @@ export default {
   'newSession.projects.loadError': 'Не удалось загрузить проекты.',
   'newSession.projects.close': 'Закрыть проекты',
   'newSession.projects.manage': 'Управление проектами',
-  'newSession.projects.hint': 'Добавьте папку, чтобы выбирать её без истории сессий. Приоритетные проекты идут первыми.',
+  'newSession.projects.hint': 'Добавленные папки остаются в этом списке. Закрепите проект, чтобы он был в быстром списке без чатов.',
   'newSession.projects.absolutePath': 'Укажите абсолютный путь на выбранной машине.',
   'newSession.projects.path': 'Полный путь проекта',
   'newSession.projects.add': 'Добавить',

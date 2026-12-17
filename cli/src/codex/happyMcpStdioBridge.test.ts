@@ -65,14 +65,19 @@ describe('runHappyMcpStdioBridge tool forwarding', () => {
         expect(description).toContain('cannot be used to read, inspect, or analyze image contents')
     })
 
-    it.each(['change_title', 'create_group', 'list_groups', 'get_group', 'list_launch_options', 'launch_agent', 'get_usage', 'close_session'])('forwards %s arguments through the stdio bridge', async (name) => {
+    it.each(['change_title', 'create_group', 'list_groups', 'get_group', 'list_launch_options', 'launch_agent', 'list_projects', 'delete_project', 'get_usage', 'close_session'])('forwards %s arguments through the stdio bridge', async (name) => {
         await runHappyMcpStdioBridge(['--url', 'http://127.0.0.1:43006', '--tools', name])
-        const args = name === 'launch_agent'
-            ? { project: '/code/project', message: 'Implement task', requestId: 'task-1', serviceTier: 'standard' }
-            : name === 'get_usage' ? { range: 'all', sessionIdPrefix: 'caller', timeZone: 'Asia/Omsk' }
-            : name === 'create_group' ? { name: 'HAPI', requestId: 'group-1' }
-            : name === 'change_title' ? { title: 'Координатор', pin: true }
-                : name === 'get_group' ? { groupId: 'group-hapi' } : name === 'close_session' || name === 'list_groups' ? {} : { machineId: 'runner-one' }
+        const examples = {
+            launch_agent: { project: '/code/project', message: 'Implement task', requestId: 'task-1', serviceTier: 'standard' },
+            get_usage: { range: 'all', sessionIdPrefix: 'caller', timeZone: 'Asia/Omsk' },
+            create_group: { name: 'HAPI', requestId: 'group-1' },
+            change_title: { title: 'Координатор', pin: true },
+            get_group: { groupId: 'group-hapi' },
+            delete_project: { machineId: 'runner-one', path: '/code/project', confirm: true, revision: 'a'.repeat(64) },
+            list_groups: {},
+            close_session: {},
+        }
+        const args = examples[name as keyof typeof examples] ?? { machineId: 'runner-one' }
         const schema = harness.configs.get(name)?.inputSchema as { parse(value: unknown): Record<string, unknown> }
         const result = await harness.tools.get(name)?.(schema.parse(args))
         expect(result).toEqual({ content: [{ type: 'text', text: 'forwarded' }], isError: false })
@@ -157,6 +162,7 @@ describe('runHappyMcpStdioBridge tool forwarding', () => {
             'list_groups',
             'list_launch_options',
             'launch_agent',
+            'list_projects', 'add_project', 'remove_project', 'update_project', 'delete_project',
             'read_title_state',
             'unlock_title',
             'display_image',
@@ -298,7 +304,8 @@ describe('runHappyMcpStdioBridge tool forwarding', () => {
         // filtering rather than an empty seed.
         const peerTools = [
             'ping_peer', 'inspect_peer', 'list_peers',
-            'create_group', 'list_groups', 'get_group', 'list_launch_options', 'launch_agent'
+            'create_group', 'list_groups', 'get_group', 'list_launch_options', 'launch_agent',
+            'list_projects', 'add_project', 'remove_project', 'update_project', 'delete_project'
         ]
         await runHappyMcpStdioBridge(['--url', 'http://127.0.0.1:43006'])
 

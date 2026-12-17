@@ -795,7 +795,7 @@ describe('NewSession launch preferences', () => {
     it('chooses, browses and launches the project on its machine when both machines have the same path', async () => {
         const path = 'C:\\work\\hapi'
         mocks.projectPreferences = [{
-            machineId: machine.id, path, alias: 'HAPI', section: 'work', priority: false, isDefault: false,
+            machineId: machine.id, path, alias: 'HAPI', section: 'work', priority: true, isDefault: false,
         }]
         mocks.sessions = [{ id: 'first-session-after-move', metadata: { path, machineId: secondMachine.id }, updatedAt: 1 } as SessionSummary]
         mocks.spawnSession.mockResolvedValue({ type: 'success', sessionId: 'remote-project' })
@@ -841,10 +841,10 @@ describe('NewSession launch preferences', () => {
         const unknown = 'C:\\work\\no-access'
         const configured = { alias: null, isDefault: false, section: 'work' } as const
         mocks.projectPreferences = [
-            { ...configured, machineId: machine.id, path, priority: false },
+            { ...configured, machineId: machine.id, path, priority: true },
             { ...configured, machineId: secondMachine.id, path, priority: true },
             { ...configured, machineId: secondMachine.id, path: missing, priority: true },
-            { ...configured, machineId: secondMachine.id, path: unknown, priority: false },
+            { ...configured, machineId: secondMachine.id, path: unknown, priority: true },
         ]
         mocks.checkProjectPaths.mockImplementation(async (id: string) => id === secondMachine.id
             ? { exists: { [path]: true, [missing]: false, [unknown]: false }, missingPaths: [missing] }
@@ -2564,7 +2564,7 @@ describe('NewSession launch preferences', () => {
         const nextDirectory = 'C:\\other'
         mocks.existingProjectPaths = [nextDirectory]
         mocks.checkPathsExists.mockResolvedValue({ exists: { [nextDirectory]: true } })
-        mocks.projectPreferences = [{ machineId: machine.id, path: nextDirectory, alias: 'Other project', section: 'work', priority: false, isDefault: false }]
+        mocks.projectPreferences = [{ machineId: machine.id, path: nextDirectory, alias: 'Other project', section: 'work', priority: true, isDefault: false }]
         const modelId = 'opencode-go/deepseek-v4.1-flash'
         const models: OpencodeModelsResponse = {
             success: true,

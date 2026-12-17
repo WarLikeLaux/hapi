@@ -24,7 +24,8 @@ import { FORK_PREVIEW_TAIL_ROWS, type ForkBoundary, type ForkBoundaryErrorCode, 
 import type { UsageQueryAgent, UsageQueryAgentSettings, UsageQueryResult, UsageQuerySettingsResponse, UsageQueryTemplate } from '@hapi/protocol/usageQuery'
 import type { SessionStopPreparationLease } from '@hapi/protocol/rpcMethods'
 import type { ListLocalSessionsRpcResponse, LocalSessionFlavor } from '@hapi/protocol/localTranscript'
-import type { ProjectPreference } from '../store/projectPreferenceStore'
+import type { ProjectIdentity } from '@hapi/protocol/apiTypes'
+import { projectIdentityFromMetadata, sameProject } from '../store/projectPreferenceStore'
 import type { StoredMessage } from '../store/types'
 import type { HapiSessionExportResult } from '@hapi/protocol/sessionExport'
 import type { RpcRegistry } from '../socket/rpcRegistry'
@@ -101,7 +102,6 @@ import {
 import { getConfiguration } from '../configuration'
 import { getSettingsFile, readSettingsOrThrowCached } from '../config/settings'
 
-type ProjectIdentity = Pick<ProjectPreference, 'machineId' | 'path'>
 
 export class ProjectDeletionConflict extends Error {
     constructor(readonly code: 'project_deletion_changed' | 'project_deletion_blocked', message: string, cause?: unknown) {
@@ -717,6 +717,10 @@ export class SyncEngine {
 
     publishMachineOrderChanged(namespace: string): void {
         this.eventPublisher.emit({ type: 'machine-order-updated', namespace })
+    }
+
+    publishProjectPreferencesChanged(namespace: string): void {
+        this.eventPublisher.emit({ type: 'project-preferences-updated', namespace })
     }
 
     getSessionsByNamespace(namespace: string): Session[] {
@@ -4951,9 +4955,8 @@ export class SyncEngine {
     private projectDeletionPlan(namespace: string, project: ProjectIdentity) {
         const sessionIds = this.store.sessions.getSessionsByNamespace(namespace)
             .filter(session => {
-                const metadata = session.metadata as Session['metadata']
-                return metadata?.machineId === project.machineId
-                    && typeof metadata.path === 'string' && metadata.path.trim() === project.path
+                const identity = projectIdentityFromMetadata(session.metadata)
+                return identity && sameProject(identity, project)
             })
             .map(session => session.id)
             .sort()
@@ -4999,11 +5002,16 @@ export class SyncEngine {
         }
 
         const groupsChanged = plan.sessionIds.some(id => this.groups.forSession(namespace, id))
+        let preferencesChanged = false
         this.sessionCache.deleteSessions(plan.sessionIds, () => {
             const preferences = this.store.projectPreferences.list(namespace)
-            const next = preferences.filter(item => item.machineId !== project.machineId || item.path !== project.path)
-            if (next.length !== preferences.length) this.store.projectPreferences.save(namespace, next)
+            const next = preferences.filter(item => !sameProject(item, project))
+            if (next.length !== preferences.length) {
+                this.store.projectPreferences.save(namespace, next)
+                preferencesChanged = true
+            }
         })
+        if (preferencesChanged) this.publishProjectPreferencesChanged(namespace)
         if (groupsChanged) this.publishGroupsChanged(namespace)
         for (const id of plan.sessionIds) {
             this.releaseSessionEnumerations(id)

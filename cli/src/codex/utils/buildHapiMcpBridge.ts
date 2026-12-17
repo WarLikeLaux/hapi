@@ -136,7 +136,7 @@ export async function buildHapiMcpBridge(
         };
     }
     if (!isPeerToolsDisabled()) {
-        for (const name of ['list_groups', 'get_group', 'list_launch_options']) {
+        for (const name of ['list_groups', 'get_group', 'list_launch_options', 'list_projects']) {
             if (enabledTools.has(name)) tools[name] = { approval_mode: 'approve' };
         }
     }

@@ -16,7 +16,7 @@ import { startHappyServer } from '@/claude/utils/startHappyServer'
 
 type ToolReply = { isError?: boolean; content: Array<{ type: string; text?: string }> }
 
-describe('agent launch over HTTP MCP', () => {
+describe('HAPI caller tools over HTTP MCP', () => {
     let hub: Server
     let stopMcp: () => void
     let mcpUrl: string
@@ -28,6 +28,9 @@ describe('agent launch over HTTP MCP', () => {
     let loseSpawnResponse: boolean
     let rejectMessageOnce: boolean
     let available: boolean
+    let projectCalls: { method: string | undefined; path: string; body: Record<string, unknown> }[]
+    const project = { machineId: 'runner-one', path: '/code/project' }
+    const revision = 'a'.repeat(64)
 
     beforeEach(async () => {
         clients = []
@@ -38,6 +41,7 @@ describe('agent launch over HTTP MCP', () => {
         loseSpawnResponse = false
         rejectMessageOnce = false
         available = true
+        projectCalls = []
         const machine = { id: 'runner-one', metadata: { host: 'dev', workspaceRoots: ['/code'] } }
         const sessions = [
             { id: 'caller', active: true, metadata: { machineId: machine.id, path: '/code/project', flavor: 'codex' } },
@@ -57,6 +61,23 @@ describe('agent launch over HTTP MCP', () => {
                 return reply({ token: 'test-jwt' })
             }
             if (req.headers.authorization !== 'Bearer test-jwt') return reply({ error: 'unauthorized' }, 401)
+            if (path?.startsWith('/api/project-preferences/')) {
+                projectCalls.push({ method: req.method, path, body })
+                if (path.startsWith('/api/project-preferences/inventory')) {
+                    return reply({ machines: [{ machineId: project.machineId, projects: [{ ...project, chatCount: 2 }] }] })
+                }
+                if (path === '/api/project-preferences/shortcut') {
+                    if (req.method === 'POST') return reply({ project: body, added: true })
+                    if (req.method === 'PATCH') return reply({ project: body })
+                    if (req.method === 'DELETE') return reply({ ...body, removed: true })
+                }
+                if (path === '/api/project-preferences/delete-preview' && req.method === 'POST') {
+                    return reply({ sessionCount: 2, activeCount: 1, revision })
+                }
+                if (path === '/api/project-preferences/project' && req.method === 'DELETE' && body.revision === revision) {
+                    return reply({ deletedSessionIds: ['one', 'two'] })
+                }
+            }
             const group = { id: 'group-hapi', name: 'HAPI', version: 2, updatedAt: 100, members: [{ sessionId: 'caller', pinned: true }, { sessionId: 'spawned', pinned: false }] }
             if (path === '/api/groups' && req.method === 'POST') {
                 groupBodies.push(body)
@@ -140,6 +161,43 @@ describe('agent launch over HTTP MCP', () => {
         expect(result.isError).toBe(false)
         const options = JSON.parse(result.content[0]!.text!)
         expect(options.machines[0]).toMatchObject({ id: 'runner-one', projects: ['/code', '/code/other', '/code/project'], agents: [{ agent: 'codex', available: true, defaultModelName: 'Configured Codex' }, { agent: 'claude', available: true }], discoveryErrors: [] })
+    })
+
+    it('lists project data read-only and routes shortcut changes independently of chat deletion', async () => {
+        const client = await connect()
+        const listed = (await client.listTools()).tools.find(tool => tool.name === 'list_projects')
+        expect(listed?.annotations?.readOnlyHint).toBe(true)
+        const call = (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args }) as Promise<ToolReply>
+        const list = await call('list_projects', { machineId: project.machineId, checkFolders: false })
+        expect(list.isError).toBe(false)
+        expect(JSON.parse(list.content[0]!.text!)).toEqual({ machines: [{ machineId: project.machineId, projects: [{ ...project, chatCount: 2 }] }] })
+        expect((await call('add_project', { path: project.path })).isError).toBe(true)
+        expect((await call('add_project', project)).isError).toBe(false)
+        const update = { ...project, alias: 'Renamed', pinned: true, hidden: true }
+        expect((await call('update_project', update)).isError).toBe(false)
+        expect((await call('remove_project', project)).isError).toBe(false)
+        expect(projectCalls).toEqual([
+            { method: 'GET', path: '/api/project-preferences/inventory?machineId=runner-one&checkFolders=false', body: {} },
+            { method: 'POST', path: '/api/project-preferences/shortcut', body: project },
+            { method: 'PATCH', path: '/api/project-preferences/shortcut', body: update },
+            { method: 'DELETE', path: '/api/project-preferences/shortcut', body: project },
+        ])
+    })
+
+    it('reports the deletion count and requires both confirmation and the reviewed revision', async () => {
+        const client = await connect()
+        const call = (args: Record<string, unknown>) => client.callTool({ name: 'delete_project', arguments: args }) as Promise<ToolReply>
+        for (const args of [project, { ...project, confirm: false, revision }, { ...project, confirm: true }]) {
+            const refused = await call(args)
+            expect(refused.isError).toBe(true)
+            expect(JSON.parse(refused.content[0]!.text!)).toMatchObject({ ...project, chatCount: 2, activeChatCount: 1, revision })
+        }
+        expect(projectCalls.every(call => call.method === 'POST' && call.path.endsWith('/delete-preview'))).toBe(true)
+        expect(projectCalls).toHaveLength(3)
+        const deleted = await call({ ...project, confirm: true, revision })
+        expect(deleted.isError).toBe(false)
+        expect(JSON.parse(deleted.content[0]!.text!)).toEqual({ ...project, deletedChatCount: 2, deletedSessionIds: ['one', 'two'] })
+        expect(projectCalls.at(-1)).toEqual({ method: 'DELETE', path: '/api/project-preferences/project', body: { ...project, revision } })
     })
 
     it('launches with native model/effort, maximum permissions and delivers the initial task', async () => {

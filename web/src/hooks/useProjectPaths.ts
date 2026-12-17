@@ -6,13 +6,6 @@ import { resolveSessionContext, type SessionContextId } from '@/lib/sessionConte
 
 export const WORK_PROJECT_PATHS_LIMIT = 10
 
-/**
- * Minimum lifetime session count for a project to appear in the Create Session
- * chip lists. One-off or throwaway directories (e.g. /tmp/random-… or a 30-second
- * scratch repo) get filtered out so they do not crowd the picker.
- */
-export const MIN_SESSIONS_FOR_PICKER = 3
-
 export interface ProjectPaths {
     /** Projects classified by `workContextAliases` (or the work-context default), highest session count first. */
     workPaths: string[]
@@ -49,18 +42,15 @@ interface PathStats {
 
 /**
  * Distinct project directories on the selected machine, split into a "Working"
- * row (work-context paths, ordered by lifetime session count) and a "Recent"
- * row (everything else, ordered by recent activity). Both are filtered to
- * projects with at least {@link MIN_SESSIONS_FOR_PICKER} lifetime sessions and
- * working projects are capped at {@link workLimit}; the Recent row fits its
- * visible choices to the viewport and keeps the remaining projects accessible.
+ * row (work-context paths, ordered by chat count) and a "Recent" row
+ * (everything else, ordered by recent activity). Visible projects qualify
+ * after their first chat. Only pins stay in the picker with zero chats.
  */
 export function getProjectPaths(
     sessions: readonly SessionSummary[],
     machineId: string | null,
     options: SessionContextOptionsForPaths = {},
-    workLimit: number = WORK_PROJECT_PATHS_LIMIT,
-    minSessions: number = MIN_SESSIONS_FOR_PICKER
+    workLimit: number = WORK_PROJECT_PATHS_LIMIT
 ): ProjectPaths {
     const { workAliases = null, projectOverrides = null, projects = [] } = options
 
@@ -91,7 +81,10 @@ export function getProjectPaths(
     }
     const preferences = new Map(configured.map(project => [project.path, project]))
     const classified = [...statsByPath.entries()]
-        .filter(([path, stats]) => !preferences.get(path)?.hidden && (stats.totalSessions >= minSessions || preferences.has(path)))
+        .filter(([path, stats]) => {
+            const preference = preferences.get(path)
+            return !preference?.hidden && (stats.totalSessions > 0 || preference?.priority)
+        })
         .map(([path, stats]) => ({
             path,
             stats,

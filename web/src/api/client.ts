@@ -1,3 +1,4 @@
+import type { ProjectIdentity, ProjectPreference } from '@hapi/protocol/apiTypes'
 import { parseMessageImageReference } from '@hapi/protocol'
 import type { CodexServiceTier } from '@hapi/protocol/schemas'
 import { HubClock } from '@/lib/hubClock'
@@ -126,17 +127,7 @@ export type RetryIndeterminateMessageResponse =
     | { status: 'invoked'; message: DecryptedMessage }
     | { status: 'not-found' }
 
-export type ProjectPreference = {
-    machineId: string
-    path: string
-    alias: string | null
-    section: 'auto' | 'work' | 'recent'
-    priority: boolean
-    isDefault: boolean
-    hidden?: boolean
-}
-
-export type ProjectIdentity = Pick<ProjectPreference, 'machineId' | 'path'>
+export type { ProjectIdentity, ProjectPreference } from '@hapi/protocol/apiTypes'
 
 export type ProjectDeletionPreview = {
     sessionCount: number

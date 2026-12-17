@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SessionSummary } from '@/types/api'
-import { getProjectPaths, MIN_SESSIONS_FOR_PICKER, WORK_PROJECT_PATHS_LIMIT } from './useProjectPaths'
+import { getProjectPaths, WORK_PROJECT_PATHS_LIMIT } from './useProjectPaths'
 
 function session(
     id: string,
@@ -51,21 +51,17 @@ describe('getProjectPaths', () => {
         expect(getProjectPaths(sessions, null)).toEqual({ workPaths: [], recentPaths: [] })
     })
 
-    it('hides paths with fewer than MIN_SESSIONS_FOR_PICKER lifetime sessions', () => {
-        const sessions = [
-            // 3 sessions on /repo/keep → shown
-            session('a', '/repo/keep', { lastUserMessageAt: 100 }),
-            session('b', '/repo/keep', { lastUserMessageAt: 110 }),
-            session('c', '/repo/keep', { lastUserMessageAt: 120 }),
-            // 2 sessions on /repo/drop → hidden
-            session('d', '/repo/drop', { lastUserMessageAt: 200 }),
-            session('e', '/repo/drop', { lastUserMessageAt: 210 }),
-            // 1 session on /repo/once → hidden
-            session('f', '/repo/once', { lastUserMessageAt: 300 }),
-        ]
-        const { workPaths, recentPaths } = getProjectPaths(sessions, 'm1')
-        expect(recentPaths).toEqual(['/repo/keep'])
-        expect(workPaths).toEqual([])
+    it('shows a project after its first chat and removes it after the last unless the user pinned it', () => {
+        const path = '/repo/moved'
+        const sessions = [session('first', path)]
+        expect(getProjectPaths(sessions, 'm1').recentPaths).toEqual([path])
+        expect(getProjectPaths([], 'm1').recentPaths).toEqual([])
+
+        const saved = { machineId: 'm1', path, alias: 'Moved', section: 'recent', priority: false, isDefault: true } as const
+        expect(getProjectPaths(sessions, 'm1', { projects: [saved] }).recentPaths).toEqual([path])
+        expect(getProjectPaths([], 'm1', { projects: [saved] }).recentPaths).toEqual([])
+        expect(getProjectPaths([], 'm1', { projects: [{ ...saved, priority: true }] }).recentPaths).toEqual([path])
+        expect(getProjectPaths(sessions, 'm1', { projects: [{ ...saved, priority: true, isDefault: false, hidden: true }] }).recentPaths).toEqual([])
     })
 
     it('splits paths by work classification using the work alias list', () => {
@@ -182,8 +178,4 @@ describe('getProjectPaths', () => {
         expect(result.recentPaths).toEqual([])
     })
 
-    it('exposes the threshold and cap as constants', () => {
-        expect(MIN_SESSIONS_FOR_PICKER).toBe(3)
-        expect(WORK_PROJECT_PATHS_LIMIT).toBe(10)
-    })
 })

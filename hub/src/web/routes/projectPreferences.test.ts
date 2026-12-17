@@ -1,7 +1,7 @@
 import { describe, expect, it, spyOn } from 'bun:test'
 import { Hono } from 'hono'
 import { Database } from 'bun:sqlite'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SignJWT } from 'jose'
@@ -64,6 +64,10 @@ describe('project deletion', () => {
         app.use('/api/*', createAuthMiddleware(secret))
         app.route('/api', createProjectPreferenceRoutes(store, () => engine))
         const auth = await headers('default')
+        const inventory = (query = '') => app.request(`/api/project-preferences/inventory${query}`, { headers: auth })
+        const shortcut = (method: string, body: unknown) => app.request('/api/project-preferences/shortcut', {
+            method, headers: auth, body: JSON.stringify(body),
+        })
         const preview = (target = project) => app.request('/api/project-preferences/delete-preview', {
             method: 'POST', headers: auth, body: JSON.stringify(target),
         })
@@ -76,20 +80,116 @@ describe('project deletion', () => {
             return session.id
         }
         store.projectPreferences.save('default', [preference])
-        return { store, engine, add, preview, remove }
+        return { store, engine, add, preview, remove, inventory, shortcut }
     }
+
+    it('lists counted chats and saved shortcuts by machine, without changing preferences', async () => {
+        const f = await fixture()
+        try {
+            const empty = { ...preference, path: '/code/manual', isDefault: false, priority: true, hidden: true }
+            const other = { ...project, machineId: 'm2' }
+            f.store.machines.getOrCreateMachine('m1', { host: 'R3' }, null, 'default')
+            f.store.machines.getOrCreateMachine('m2', { host: 'R4' }, null, 'default')
+            f.store.machines.getOrCreateMachine('m3', { host: 'Private' }, null, 'other')
+            f.store.projectPreferences.save('default', [preference, empty])
+            f.add('archived')
+            f.add('another', { ...project, path: project.path + ' ' })
+            f.add('same path on other machine', other)
+            f.add('separate namespace', project, 'other')
+            const check = spyOn(f.engine, 'checkPathsExist').mockResolvedValue({
+                exists: { [project.path]: true, [empty.path]: false },
+                missingPaths: [empty.path],
+            })
+            spyOn(f.engine, 'getMachineByNamespace').mockImplementation((id, namespace) =>
+                id === 'm1' && namespace === 'default' ? { active: true } as never : undefined,
+            )
+
+            const response = await f.inventory()
+            expect(response.status).toBe(200)
+            expect(response.headers.get('Cache-Control')).toBe('no-store')
+            const { machines } = await response.json() as { machines: { machineId: string; projects: unknown[] }[] }
+            expect(machines).toEqual(expect.arrayContaining([
+                expect.objectContaining({ machineId: 'm1', machine: 'R3', online: true, projects: [
+                    expect.objectContaining({ ...project, name: 'project', chatCount: 2, isDefault: true, folderStatus: 'available', configured: true }),
+                    expect.objectContaining({ ...empty, chatCount: 0, pinned: true, folderStatus: 'missing', configured: true }),
+                ] }),
+                expect.objectContaining({ machineId: 'm2', machine: 'R4', online: false, projects: [
+                    expect.objectContaining({ ...other, chatCount: 1, hidden: false, folderStatus: 'offline', configured: false }),
+                ] }),
+            ]))
+            expect(machines).toHaveLength(2)
+            expect(check.mock.calls).toEqual([['m1', [project.path, empty.path]]])
+            expect(await (await f.inventory('?machineId=m1&checkFolders=false')).json()).toMatchObject({
+                machines: [{ machineId: 'm1', projects: [{ folderStatus: 'unknown' }, { folderStatus: 'unknown' }] }],
+            })
+            expect(check.mock.calls).toHaveLength(1)
+            expect(f.store.projectPreferences.list('default')).toEqual([preference, empty])
+        } finally { f.engine.stop(); f.store.close() }
+    })
+
+    it('adds and removes a shortcut on one machine while retaining its chats and other preferences', async () => {
+        const f = await fixture()
+        try {
+            const target = { ...project, machineId: 'm2' }
+            f.store.machines.getOrCreateMachine('m2', { host: 'R4' }, null, 'default')
+            f.store.machines.getOrCreateMachine('private', { host: 'Private' }, null, 'other')
+            const events: string[] = []
+            f.engine.subscribe(event => {
+                if (event.type === 'project-preferences-updated') events.push(event.namespace)
+            })
+            expect((await f.shortcut('POST', { ...target, machineId: 'private' })).status).toBe(404)
+            expect(await (await f.shortcut('POST', target)).json()).toMatchObject({ added: true, project: { ...target, pinned: false } })
+            expect(await (await f.shortcut('POST', target)).json()).toMatchObject({ added: false })
+            const id = f.add('chat', target)
+            expect(await (await f.shortcut('DELETE', target)).json()).toEqual({ ...target, removed: true })
+            expect(await (await f.shortcut('DELETE', target)).json()).toEqual({ ...target, removed: false })
+            expect(f.store.projectPreferences.list('default')).toEqual([preference])
+            expect(f.store.messages.getMessages(id)).toHaveLength(1)
+            expect(await (await f.inventory('?machineId=m2')).json()).toMatchObject({
+                machines: [{ projects: [{ ...target, chatCount: 1, configured: false }] }],
+            })
+            expect(events).toEqual(['default', 'default'])
+        } finally { f.engine.stop(); f.store.close() }
+    })
+
+    it('updates alias, section, priority and visibility on existing projects and clears a hidden default', async () => {
+        const f = await fixture()
+        try {
+            const id = f.add('kept chat')
+            const edited = { ...project, alias: 'Renamed', section: 'work', priority: true, hidden: true }
+            expect(await (await f.shortcut('PATCH', edited)).json()).toMatchObject({
+                project: { ...edited, name: 'Renamed', pinned: true, isDefault: false },
+            })
+            const shown = { ...project, hidden: false, pinned: false, alias: null }
+            expect(await (await f.shortcut('PATCH', shown)).json()).toMatchObject({
+                project: { ...shown, name: 'project', priority: false, section: 'work', isDefault: false },
+            })
+            expect((await f.shortcut('PATCH', { ...project, priority: true, pinned: false })).status).toBe(400)
+            expect((await f.shortcut('PATCH', { ...shown, path: '/code/typo' })).status).toBe(404)
+            const automatic = { ...project, path: '/code/automatic' }
+            f.add('first chat on automatic', automatic)
+            expect(await (await f.shortcut('PATCH', { ...automatic, hidden: true })).json()).toMatchObject({
+                project: { ...automatic, hidden: true },
+            })
+            expect(f.store.messages.getMessages(id)).toHaveLength(1)
+        } finally { f.engine.stop(); f.store.close() }
+    })
 
     it('deletes only the confirmed machine and path, its preference and messages', async () => {
         const f = await fixture()
+        const path = mkdtempSync(join(tmpdir(), 'hapi-project-delete-'))
+        const identity = { ...project, path }
+        const file = join(path, 'keep.txt')
         try {
-            const target = f.add('archived')
-            const active = f.add('active')
+            writeFileSync(file, 'Preserve the project files')
+            const target = f.add('archived', identity)
+            const active = f.add('active', identity)
             f.engine.handleSessionAlive({ sid: active, time: Date.now() })
-            const otherMachine = f.add('other machine', { machineId: 'm2', path: project.path })
-            const nested = f.add('other path', { ...project, path: `${project.path}/nested` })
-            const otherNamespace = f.add('other namespace', project, 'other')
-            const otherPreference = { ...preference, machineId: 'm2', isDefault: false }
-            f.store.projectPreferences.save('default', [preference, otherPreference])
+            const otherMachine = f.add('other machine', { ...identity, machineId: 'm2' })
+            const nested = f.add('other path', { ...identity, path: join(path, 'nested') })
+            const otherNamespace = f.add('other namespace', identity, 'other')
+            const otherPreference = { ...preference, path, machineId: 'm2', isDefault: false }
+            f.store.projectPreferences.save('default', [{ ...preference, path }, otherPreference])
             f.store.projectPreferences.save('other', [preference])
             const events: string[] = []
             f.engine.subscribe(event => {
@@ -103,9 +203,9 @@ describe('project deletion', () => {
             const archive = spyOn(f.engine, 'archiveSession').mockImplementation(async id => {
                 f.engine.handleSessionEnd({ sid: id, time: Date.now() })
             })
-            const summary = await (await f.preview()).json() as ReturnType<SyncEngine['previewProjectDeletion']>
+            const summary = await (await f.preview(identity)).json() as ReturnType<SyncEngine['previewProjectDeletion']>
             expect(summary).toMatchObject({ sessionCount: 2, activeCount: 1 })
-            const response = await f.remove(summary.revision)
+            const response = await f.remove(summary.revision, identity)
             expect(response.status).toBe(200)
             expect(await response.json()).toEqual({ projects: [otherPreference], deletedSessionIds: [target, active].sort() })
             expect(archive.mock.calls).toEqual([[active]])
@@ -118,7 +218,11 @@ describe('project deletion', () => {
                 expect(f.store.messages.getMessages(id)).toHaveLength(1)
             }
             expect(f.store.projectPreferences.list('other')).toEqual([preference])
-        } finally { f.engine.stop(); f.store.close() }
+            expect(readFileSync(file, 'utf8')).toBe('Preserve the project files')
+            expect(await (await f.inventory('?machineId=m1')).json()).toMatchObject({
+                machines: [{ projects: [{ path: join(path, 'nested') }] }],
+            })
+        } finally { f.engine.stop(); f.store.close(); rmSync(path, { recursive: true, force: true }) }
     })
 
     it('rejects a stale confirmation and preserves matching history', async () => {

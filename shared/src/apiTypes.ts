@@ -1118,6 +1118,38 @@ export const MachineListDirectoryRequestSchema = z.object({
 
 export type MachineListDirectoryRequest = z.infer<typeof MachineListDirectoryRequestSchema>
 
+export const ProjectIdentitySchema = z.object({
+    machineId: z.string().trim().min(1).max(256),
+    path: z.string().trim().min(1).max(4096).refine(path => path.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(path) || path.startsWith('\\\\')),
+})
+
+export const ProjectPreferenceSchema = ProjectIdentitySchema.extend({
+    alias: z.string().trim().max(80).nullable(),
+    section: z.enum(['auto', 'work', 'recent']),
+    priority: z.boolean(),
+    isDefault: z.boolean(),
+    hidden: z.boolean().optional(),
+})
+
+export const ProjectUpdateSchema = ProjectIdentitySchema.extend({
+    alias: ProjectPreferenceSchema.shape.alias.optional(),
+    section: ProjectPreferenceSchema.shape.section.optional(),
+    priority: z.boolean().optional(),
+    pinned: z.boolean().optional(),
+    hidden: z.boolean().optional(),
+}).refine(
+    ({ priority, pinned }) => priority === undefined || pinned === undefined || priority === pinned,
+    'Priority and pinned refer to the same setting and must agree',
+).refine(
+    ({ alias, section, priority, pinned, hidden }) => [alias, section, priority, pinned, hidden].some(value => value !== undefined),
+    'Specify at least one project setting',
+)
+
+export const ProjectDeletionRevisionSchema = z.string().regex(/^[0-9a-f]{64}$/)
+
+export type ProjectIdentity = z.infer<typeof ProjectIdentitySchema>
+export type ProjectPreference = z.infer<typeof ProjectPreferenceSchema>
+
 export const MachinePathsExistsRequestSchema = z.object({
     paths: z.array(z.string().min(1)).max(1000)
 })

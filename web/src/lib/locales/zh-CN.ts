@@ -29,7 +29,7 @@ export default {
   'newSession.projects.loadError': '无法加载项目。',
   'newSession.projects.close': '关闭项目',
   'newSession.projects.manage': '管理项目',
-  'newSession.projects.hint': '添加文件夹以始终显示，不受会话历史影响。优先项目显示在列表开头。',
+  'newSession.projects.hint': '添加的文件夹会保留在此列表中。固定项目后，即使没有会话，它也会显示在快捷选择列表中。',
   'newSession.projects.absolutePath': '请输入所选机器上的绝对路径。',
   'newSession.projects.path': '项目完整路径',
   'newSession.projects.add': '添加',

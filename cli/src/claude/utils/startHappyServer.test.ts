@@ -1228,7 +1228,8 @@ describe('startHappyServer peer tools kill switch', () => {
         expect(names).not.toContain('list_peers')
         expect(names).not.toContain('ping_peer')
         expect(names).not.toContain('inspect_peer')
-        for (const tool of ['create_group', 'list_groups', 'get_group', 'list_launch_options', 'launch_agent']) {
+        for (const tool of ['create_group', 'list_groups', 'get_group', 'list_launch_options', 'launch_agent',
+            'list_projects', 'add_project', 'remove_project', 'update_project', 'delete_project']) {
             expect(names).not.toContain(tool)
         }
         expect(names).toEqual(expect.arrayContaining(['display_image', 'display_video', 'display_media']))

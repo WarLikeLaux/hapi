@@ -752,6 +752,13 @@ export function useSSE(options: {
                 return
             }
 
+            if (event.type === 'project-preferences-updated') {
+                if (handlesNamespaceQueries) {
+                    void queryClient.invalidateQueries({ queryKey: queryKeys.projectPreferences })
+                }
+                return
+            }
+
             if (event.type === 'groups-updated') {
                 if (handlesNamespaceQueries) {
                     void queryClient.invalidateQueries({ queryKey: ['session-groups'] })
@@ -789,6 +796,9 @@ export function useSSE(options: {
                     }
                     if (!resumed || queryClient.getQueryState(queryKeys.machineOrder)?.status === 'error') {
                         void queryClient.invalidateQueries({ queryKey: queryKeys.machineOrder })
+                    }
+                    if (!resumed || queryClient.getQueryState(queryKeys.projectPreferences)?.status === 'error') {
+                        void queryClient.invalidateQueries({ queryKey: queryKeys.projectPreferences })
                     }
                 }
                 onConnectRef.current?.({ resumed: Boolean(resumed) })

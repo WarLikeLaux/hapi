@@ -1,13 +1,15 @@
 import type { Database } from 'bun:sqlite'
+import type { ProjectIdentity, ProjectPreference } from '@hapi/protocol/apiTypes'
 
-export type ProjectPreference = {
-    machineId: string
-    path: string
-    alias: string | null
-    section: 'auto' | 'work' | 'recent'
-    priority: boolean
-    isDefault: boolean
-    hidden?: boolean
+export function projectIdentityFromMetadata(metadata: unknown): ProjectIdentity | null {
+    if (!metadata || typeof metadata !== 'object') return null
+    const { machineId, path } = metadata as { machineId?: unknown; path?: unknown }
+    if (typeof machineId !== 'string' || !machineId || typeof path !== 'string' || !path.trim()) return null
+    return { machineId, path: path.trim() }
+}
+
+export function sameProject(a: ProjectIdentity, b: ProjectIdentity): boolean {
+    return a.machineId === b.machineId && a.path === b.path
 }
 
 export function createProjectPreferenceTable(db: Database): void {
