@@ -83,12 +83,15 @@ test('keyboard navigation can leave the newest message and return to it', async 
     const gap = () => viewport.evaluate(element => element.scrollHeight - element.clientHeight - element.scrollTop)
     await expect(page.getByText('long message 69', { exact: true })).toBeVisible()
     await expect.poll(gap).toBeLessThan(2)
-    await viewport.focus()
-    await page.keyboard.press('PageUp')
+    // locator.press focuses the scroll viewport first; a bare
+    // viewport.focus() intermittently leaves keyboard input on the
+    // previously clicked Open button in headless CI, so PageUp never
+    // reaches the pane.
+    await viewport.press('PageUp')
     await expect.poll(gap).toBeGreaterThan(200)
-    await page.keyboard.press('End')
+    await viewport.press('End')
     await expect.poll(gap).toBeLessThan(2)
-    await page.keyboard.press('Home')
+    await viewport.press('Home')
     await expect.poll(() => viewport.evaluate(element => element.scrollTop)).toBeLessThan(2)
 })
 
