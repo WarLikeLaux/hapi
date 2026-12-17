@@ -49,36 +49,42 @@ function PathChip(props: {
     project?: ProjectPreference
     selected?: boolean
     host?: string
-    offline?: string
+    offline?: boolean
+    statusLabel?: string
     order?: ProjectChipOrder
 }) {
     const hue = props.project?.colorHue ?? getProjectLabelHue(props.path)
     return (
         <button
             {...props.order?.drag}
+            data-offline={props.offline || undefined}
             data-dragging={props.order?.dragging || undefined}
             data-target={props.order?.target || undefined}
             data-editing={props.order?.editing || undefined}
             type="button"
             onClick={() => props.order?.editing ? props.order.pick() : props.onPathClick(props.path)}
             disabled={props.isDisabled}
-            className="inline-flex max-w-full shrink-0 data-[dragging]:opacity-50 data-[editing]:min-h-9 data-[target]:outline-2 data-[target]:outline-offset-2 data-[target]:outline-[var(--app-link)] items-center gap-1.5 rounded-[5px] border border-[var(--session-project-border)] bg-[var(--session-project-bg)] px-2 py-1 text-xs font-medium leading-tight text-[var(--session-project-fg)] transition-[filter] hover:brightness-110 aria-pressed:ring-1 aria-pressed:ring-[var(--app-link)] disabled:opacity-50"
-            style={{
+            className="inline-flex max-w-full shrink-0 data-[dragging]:opacity-50 data-[editing]:min-h-9 data-[target]:outline-2 data-[target]:outline-offset-2 data-[target]:outline-[var(--app-link)] items-center gap-1.5 rounded-[5px] border border-[var(--session-project-border)] bg-[var(--session-project-bg)] px-2 py-1 text-xs font-medium leading-tight text-[var(--session-project-fg)] transition-[filter] enabled:hover:brightness-110 aria-pressed:ring-1 aria-pressed:ring-[var(--app-link)] disabled:opacity-50 data-[offline]:disabled:opacity-100"
+            style={(props.offline ? {
+                '--session-project-fg': 'light-dark(#505960, #bdc7d1)',
+                '--session-project-bg': 'light-dark(#e9edf0, #39424b)',
+                '--session-project-border': 'light-dark(#c2cbd3, #56616c)',
+            } : {
                 // Same hue hashing as the session list project
                 // badges, so one project keeps its color in both.
                 '--session-project-fg': `light-dark(hsl(${hue} 78% 27%), hsl(${hue} 95% 88%))`,
                 '--session-project-bg': `light-dark(hsl(${hue} 92% 89%), hsl(${hue} 68% 30%))`,
                 '--session-project-border': `light-dark(hsl(${hue} 70% 72%), hsl(${hue} 68% 45%))`,
-            } as CSSProperties}
+            }) as CSSProperties}
             title={props.host ? `${props.host} · ${props.path}` : props.path}
-            aria-label={props.host ? [props.path, props.host, props.offline].filter(Boolean).join(' · ') : props.path}
+            aria-label={props.host ? [props.path, props.host, props.statusLabel].filter(Boolean).join(' · ') : props.path}
             aria-pressed={props.order?.editing ? props.order.selected : props.selected}
         >
             {props.order?.pinned && <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 16v5m-6-5h12l-3-4V5h2V3H7v2h2v7z" /></svg>}
             <span className="max-w-[200px] truncate">{projectName(props.project ?? props)}</span>
             {props.host ? <span className="flex shrink-0 items-center gap-1 border-l border-current/25 pl-1.5 text-[10px]">
                 <MachineDeviceIcon label={props.host.toUpperCase()} />
-                <span className="[text-box:trim-both_cap_alphabetic]">{props.host}{props.offline ? ` · ${props.offline}` : null}</span>
+                <span className="[text-box:trim-both_cap_alphabetic]">{props.host}{!props.offline && props.statusLabel ? ` · ${props.statusLabel}` : null}</span>
             </span> : null}
         </button>
     )
@@ -197,6 +203,13 @@ function ResponsivePathRow<T>(props: {
     </div>
 }
 
+const unavailableLabels = {
+    offline: 'newSession.projects.offline',
+    missing: 'newSession.projects.missing',
+    outside: 'newSession.projects.outside',
+    unknown: 'newSession.projects.unchecked',
+} as const
+
 export function MachineProjectShortcuts(props: ProjectOrderProps & {
     checking: boolean
     machineId: string | null
@@ -235,7 +248,8 @@ export function MachineProjectShortcuts(props: ProjectOrderProps & {
                     key={project.key}
                     path={project.path}
                     host={project.host}
-                    offline={project.status === 'offline' ? t('newSession.projects.offline') : undefined}
+                    offline={project.status === 'offline'}
+                    statusLabel={project.status === 'available' ? undefined : t(unavailableLabels[project.status])}
                     project={project}
                     isDisabled={measurement || props.isDisabled || (chip?.editing ? chip.disabled : project.status !== 'available')}
                     selected={!measurement && project.machineId === props.machineId && project.path === props.directory}
