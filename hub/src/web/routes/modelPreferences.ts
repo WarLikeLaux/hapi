@@ -1,12 +1,18 @@
 import { CodexServiceTierSchema } from '@hapi/protocol/schemas'
-import { CREATABLE_AGENT_FLAVORS } from '@hapi/protocol'
+import { AGENT_FLAVORS, CREATABLE_AGENT_FLAVORS } from '@hapi/protocol'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import type { Store } from '../../store'
 import type { WebAppEnv } from '../middleware/auth'
 
+const agentSchema = z.enum(AGENT_FLAVORS).refine(agent => CREATABLE_AGENT_FLAVORS.includes(agent))
+const agentOrderSchema = z.object({
+    agents: z.array(agentSchema).min(2).max(CREATABLE_AGENT_FLAVORS.length)
+        .refine(agents => new Set(agents).size === agents.length)
+})
+
 const preferenceSchema = z.object({
-    agent: z.string().refine(value => CREATABLE_AGENT_FLAVORS.includes(value as typeof CREATABLE_AGENT_FLAVORS[number])),
+    agent: agentSchema,
     modelId: z.string().trim().min(1).max(256),
     pinned: z.boolean(),
     alias: z.string().trim().max(80).nullable(),
@@ -21,7 +27,18 @@ export function createModelPreferenceRoutes(store: Store): Hono<WebAppEnv> {
 
     app.get('/model-preferences', c => {
         c.header('Cache-Control', 'no-store')
-        return c.json({ preferences: store.modelPreferences.list(c.get('namespace')) })
+        const namespace = c.get('namespace')
+        return c.json({
+            preferences: store.modelPreferences.list(namespace),
+            agentOrder: store.modelPreferences.agentOrder(namespace)
+        })
+    })
+
+    app.put('/model-preferences/agent-order', async c => {
+        const parsed = agentOrderSchema.safeParse(await c.req.json().catch(() => null))
+        if (!parsed.success) return c.json({ error: 'Invalid agent order' }, 400)
+        const agentOrder = store.modelPreferences.reorderAgents(c.get('namespace'), parsed.data.agents)
+        return c.json({ agentOrder })
     })
 
     app.put('/model-preferences', async c => {

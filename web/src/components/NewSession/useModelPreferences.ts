@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { queryKeys } from '@/lib/query-keys'
+import type { AgentType } from './types'
 import type { ApiClient, ModelPreference } from '@/api/client'
 
 export function useModelPreferences(api: ApiClient) {
     const queryClient = useQueryClient()
+    const [agentOrder, setAgentOrder] = useState<AgentType[]>([])
+    const [savingAgentOrder, setSavingAgentOrder] = useState(false)
     const [preferences, setPreferences] = useState<ModelPreference[]>([])
     const [error, setError] = useState<string | null>(null)
     const [loading, setLoading] = useState(true)
@@ -13,7 +16,9 @@ export function useModelPreferences(api: ApiClient) {
     useEffect(() => {
         let active = true
         void api.getModelPreferences().then(result => {
-            if (active) setPreferences(result.preferences)
+            if (!active) return
+            setPreferences(result.preferences)
+            setAgentOrder(result.agentOrder ?? [])
         }).catch(() => {
             if (active) setError('newSession.models.loadFailed')
         }).finally(() => { if (active) setLoading(false) })
@@ -58,5 +63,19 @@ export function useModelPreferences(api: ApiClient) {
         return write
     }, [api, queryClient])
 
-    return { preferences, error, loading, save, reorder }
+    const reorderAgents = useCallback(async (agents: AgentType[]) => {
+        setSavingAgentOrder(true)
+        try {
+            const result = await api.reorderAgents(agents)
+            setAgentOrder(result.agentOrder)
+            setError(null)
+            void queryClient.invalidateQueries({ queryKey: queryKeys.modelPreferences })
+        } catch {
+            setError('newSession.models.saveFailed')
+        } finally {
+            setSavingAgentOrder(false)
+        }
+    }, [api, queryClient])
+
+    return { preferences, error, loading, save, reorder, agentOrder, reorderAgents, savingAgentOrder }
 }

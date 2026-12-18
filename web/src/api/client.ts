@@ -1702,7 +1702,7 @@ export class ApiClient {
         })
     }
 
-    async getModelPreferences(): Promise<{ preferences: ModelPreference[] }> {
+    async getModelPreferences(): Promise<{ preferences: ModelPreference[]; agentOrder: AgentFlavor[] }> {
         return await this.request('/api/model-preferences')
     }
 
@@ -1711,6 +1711,10 @@ export class ApiClient {
             method: 'PUT',
             body: JSON.stringify(preference)
         })
+    }
+
+    async reorderAgents(agents: AgentFlavor[]): Promise<{ agentOrder: AgentFlavor[] }> {
+        return await this.request('/api/model-preferences/agent-order', { method: 'PUT', body: JSON.stringify({ agents }) })
     }
 
     async reorderModelPreferences(agent: AgentFlavor, modelIds: string[]): Promise<{ preferences: ModelPreference[] }> {

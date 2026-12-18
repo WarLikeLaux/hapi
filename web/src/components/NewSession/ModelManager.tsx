@@ -1,3 +1,4 @@
+import { AgentFlavorIcon } from '@/components/AgentFlavorIcon'
 import { SelectControl } from '@/components/ui/select-control'
 import { useEffect, useRef, useState } from 'react'
 import { getDeprecatedOpencodeModelReplacement, getFlavorLabel } from '@hapi/protocol'
@@ -9,6 +10,8 @@ import type { AgentType, NewSessionServiceTier } from './types'
 
 type ModelOption = { value: string; label: string }
 
+const control = 'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--app-border)] text-[var(--app-fg)] hover:bg-[var(--app-secondary-bg)] disabled:opacity-30'
+
 function ModelRow(props: {
     agent: AgentType
     option: ModelOption
@@ -18,12 +21,13 @@ function ModelRow(props: {
     count: number
     shown: boolean
     onSave: (preference: ModelPreference) => Promise<void>
-    effortOptions?: string[]
+    effortOptions?: readonly string[]
     speedOptions: readonly NewSessionServiceTier[]
     onRemove: (id: string) => void
     onMove: (id: string, direction: -1 | 1) => void
 }) {
     const { t } = useTranslation()
+    const compactClaudeRow = props.agent === 'claude' && props.shown && Boolean(props.effortOptions?.length)
     const showNameSources = props.agent === 'codex' || props.agent === 'opencode'
     const hapiModelName = getHapiModelDisplayName(props.agent, props.option.value)
     const [alias, setAlias] = useState(props.preference?.alias ?? '')
@@ -32,7 +36,6 @@ function ModelRow(props: {
     const save = (pinned: boolean, hidden: boolean) => props.onSave({
         agent: props.agent, modelId: props.option.value, pinned, hidden, alias: alias.trim() || null, reasoningEffort: props.preference?.reasoningEffort ?? null, speed: props.preference?.speed ?? null, showInAll: props.preference?.showInAll ?? true
     })
-    const control = 'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--app-border)] text-[var(--app-fg)] hover:bg-[var(--app-secondary-bg)] disabled:opacity-30'
     return <div className={`min-w-0 gap-3 border-b border-[var(--app-divider)] py-3 last:border-b-0 sm:items-center sm:gap-2 sm:py-2 ${showNameSources
         ? 'grid grid-cols-[auto_minmax(0,1fr)_minmax(0,1.3fr)] items-center gap-x-1.5 px-2 @max-[19.75rem]:grid-cols-2 @[56rem]:flex'
         : 'flex flex-col px-3 sm:flex-row sm:px-2'}`}>
@@ -56,7 +59,9 @@ function ModelRow(props: {
         </> : <button type="button" className={control} aria-label={t('newSession.models.addNamed', { model: props.option.label })} onClick={() => void save(true, false)}>+</button>}
         </div>
         </div>
-        <div className={showNameSources ? 'contents @[56rem]:flex @[56rem]:shrink-0 @[56rem]:items-center @[56rem]:gap-2' : 'grid min-w-0 grid-cols-2 items-center gap-2 sm:flex sm:shrink-0'}>
+        <div className={showNameSources ? 'contents @[56rem]:flex @[56rem]:shrink-0 @[56rem]:items-center @[56rem]:gap-2' : compactClaudeRow
+            ? 'grid min-w-0 grid-cols-2 items-center gap-2 @[19rem]:grid-cols-[5.5rem_auto_minmax(0,1fr)] sm:flex sm:shrink-0'
+            : 'grid min-w-0 grid-cols-2 items-center gap-2 sm:flex sm:shrink-0'}>
         {props.effortOptions ? <SelectControl compact containerClassName="sm:w-24" aria-label={t('newSession.models.effortFor', { model: props.option.label })}
             value={props.preference?.reasoningEffort ?? ''} onChange={event => void props.onSave({
                 agent: props.agent, modelId: props.option.value, pinned: props.preference?.pinned ?? false,
@@ -97,7 +102,7 @@ function ModelRow(props: {
             }}
             className={`w-full min-w-0 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-2 py-1.5 text-xs text-[var(--app-fg)] focus:outline-none focus:ring-2 focus:ring-[var(--app-link)] ${showNameSources
                 ? `row-start-3 @max-[19.75rem]:row-start-4 @max-[19.75rem]:col-span-full @[56rem]:w-40 ${props.shown ? 'col-span-2 col-start-2' : 'col-span-full'}`
-                : 'sm:w-40'}`} />
+                : compactClaudeRow ? '@max-[19rem]:col-span-full sm:w-40' : 'sm:w-40'}`} />
         </div>
     </div>
 }
@@ -108,10 +113,12 @@ export function ModelManager(props: {
     searchCatalogs?: Partial<Record<AgentType, ModelOption[]>>
     preferences: ModelPreference[]
     getAgentModelName: (agent: AgentType, id: string) => string | undefined
-    getEffortOptions: (agent: AgentType, id: string) => string[] | undefined
+    getEffortOptions: (agent: AgentType, id: string) => readonly string[] | undefined
     getSpeedOptions: (agent: AgentType, id: string) => readonly NewSessionServiceTier[]
     error: string | null
     onSave: (preference: ModelPreference) => Promise<void>
+    savingAgentOrder: boolean
+    onReorderAgents: (agents: AgentType[]) => Promise<void>
     onReorder: (agent: AgentType, ids: string[]) => Promise<void>
     onRemove: (agent: AgentType, id: string) => void
 }) {
@@ -135,6 +142,20 @@ export function ModelManager(props: {
         })
         return { agent, shownIds, options, visible }
     })
+    const movingHeader = useRef<HTMLElement | null>(null)
+    useEffect(() => {
+        if (props.savingAgentOrder || !movingHeader.current) return
+        movingHeader.current.scrollIntoView?.({ block: 'nearest' })
+        movingHeader.current = null
+    }, [props.savingAgentOrder, props.groups])
+    const moveAgent = (index: number, direction: -1 | 1, button: HTMLButtonElement) => {
+        const next = props.groups.map(group => group.agent)
+        const target = index + direction
+        if (target < 0 || target >= next.length || props.savingAgentOrder) return
+        movingHeader.current = button.parentElement
+        next.splice(target, 0, ...next.splice(index, 1))
+        void props.onReorderAgents(next)
+    }
     const catalogGroup = matchingGroups.find(group => group.agent === catalog?.agent)
     const available = catalogGroup?.options.filter(option => !catalogGroup.shownIds.includes(option.value)) ?? []
     const candidateId = selectedId === '__custom__' ? newId.trim() : selectedId
@@ -174,9 +195,22 @@ export function ModelManager(props: {
         <input aria-label={t('newSession.models.search')} placeholder={t('newSession.models.search')} value={search} onChange={event => setSearch(event.target.value)}
             className="mb-2 w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 py-2 text-sm text-[var(--app-fg)]" />
         <div className={`overflow-y-auto rounded-lg bg-[var(--app-bg)] ${catalog ? 'max-h-64' : 'max-h-[55dvh]'}`}>
-            {matchingGroups.filter(group => group.visible.length > 0).map(({ agent, shownIds, visible }) => (
+            {matchingGroups.map(({ agent, shownIds, visible }, index) => !visible.length && (catalog || searchTerm) ? null : (
                 <section key={agent} aria-label={catalog ? undefined : getFlavorLabel(agent)}>
-                    {!catalog ? <h3 className="border-b border-[var(--app-divider)] px-3 py-2 text-xs font-medium text-[var(--app-hint)]">{getFlavorLabel(agent)}</h3> : null}
+                    {!catalog ? <div className="flex items-center gap-1 border-b border-[var(--app-divider)] bg-[var(--app-secondary-bg)] px-2 py-1.5">
+                        <h3 className="flex flex-1 items-center gap-2 pl-1 text-sm font-medium text-[var(--app-fg)]">
+                            <AgentFlavorIcon flavor={agent} className="size-4" />
+                            {getFlavorLabel(agent)}
+                        </h3>
+                        {!searchTerm && props.groups.length > 1 ? <>
+                            <button type="button" className={control} disabled={props.savingAgentOrder || index === 0}
+                                aria-label={t('newSession.models.moveUp', { model: getFlavorLabel(agent) })}
+                                onClick={event => moveAgent(index, -1, event.currentTarget)}>↑</button>
+                            <button type="button" className={control} disabled={props.savingAgentOrder || index === props.groups.length - 1}
+                                aria-label={t('newSession.models.moveDown', { model: getFlavorLabel(agent) })}
+                                onClick={event => moveAgent(index, 1, event.currentTarget)}>↓</button>
+                        </> : null}
+                    </div> : null}
                     {visible.map(option => <ModelRow key={option.value} agent={agent} option={option}
                         preference={props.preferences.find(row => row.agent === agent && row.modelId === option.value)}
                         agentModelName={props.getAgentModelName(agent, option.value)}
@@ -186,7 +220,7 @@ export function ModelManager(props: {
                         onMove={(id, direction) => move(agent, shownIds, id, direction)} />)}
                 </section>
             ))}
-            {!matchingGroups.some(group => group.visible.length > 0) ? <p className="px-3 py-2 text-xs text-[var(--app-hint)]">{t('newSession.models.noResults')}</p> : null}
+            {(catalog || searchTerm) && !matchingGroups.some(group => group.visible.length > 0) ? <p className="px-3 py-2 text-xs text-[var(--app-hint)]">{t('newSession.models.noResults')}</p> : null}
         </div>
         {props.error ? <p role="alert" className="pt-2 text-xs text-red-600">{t(props.error)}</p> : null}
     </div>

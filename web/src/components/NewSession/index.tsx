@@ -122,11 +122,11 @@ function codexCreateModelOrDefault(model: string | null | undefined): string {
 
 // A preference can select a level, but must never add one to the catalog.
 // While discovery is pending, preserve the draft without inventing buttons.
-function supportedEffort(levels: string[] | null, ...choices: Array<string | null | undefined>) {
+function supportedEffort(levels: readonly string[] | null, ...choices: Array<string | null | undefined>) {
     return choices.find(value => value && value !== 'default' && (!levels || levels.includes(value))) ?? undefined
 }
 
-function effortOptions(levels: string[] | null, defaultLevel: string | undefined, defaultLabel: string) {
+function effortOptions(levels: readonly string[] | null | undefined, defaultLevel: string | undefined, defaultLabel: string) {
     if (!levels?.length) return []
     const options = levels.map(value => ({ value, label: formatCodexReasoningEffortLabel(value) }))
     if (!defaultLevel) options.unshift({ value: 'default', label: defaultLabel })
@@ -440,8 +440,8 @@ export function NewSession(props: {
     const availableAgents = useMemo(
         () => orderCreateSessionAgents(agentAvailability.agents
             .filter((entry) => entry.available && entry.agent !== 'gemini')
-            .map((entry) => entry.agent as AgentType)),
-        [agentAvailability.agents]
+            .map((entry) => entry.agent as AgentType), modelPreferences.agentOrder),
+        [agentAvailability.agents, modelPreferences.agentOrder]
     )
     const selectedAgentAvailable = availableAgents.includes(agent)
     // Browsing another catalog must not trigger the launch agent's reset effects.
@@ -791,11 +791,23 @@ export function NewSession(props: {
     const liveCatalog = agent === 'claude' ? claudeModelsState : agent === 'cursor' ? cursorModelsState : null
     const isCatalogModel = agent === 'claude' ? claudeModelOptions.some(option => option.value === model)
         : agent === 'cursor' ? Boolean(cursorChoice) : true
-    const claudeEffortLevels = getClaudeEffortLevelsForModel(model === 'auto' ? null : model, claudeModelsState.availableModels)
+    function claudeLevels(id: string) {
+        const levels = getClaudeEffortLevelsForModel(id === 'auto' ? null : id, claudeModelsState.availableModels)
+        return levels?.length ? levels : undefined
+    }
+    const claudeEffortLevels = claudeLevels(model)
+    const savedClaudeEffort = modelPreferences.preferences.find(row => row.agent === 'claude' && row.modelId === model)?.reasoningEffort
+    // 'auto' follows the model preference. An explicit Default bypasses it for this launch.
+    const effectiveClaudeEffort = effort === 'default' ? undefined
+        : supportedEffort(claudeEffortLevels ?? [], effort, savedClaudeEffort)
     useEffect(() => {
         if (agent !== 'claude' || claudeModelsState.isLoading) return
-        if (!isCatalogModel) setModel('auto')
-        if (effort !== 'auto' && !claudeEffortLevels?.includes(effort)) setEffort('auto')
+        if (!isCatalogModel) {
+            setModel('auto')
+            setEffort('auto')
+        } else if (effort !== 'auto' && effort !== 'default' && !claudeEffortLevels?.includes(effort)) {
+            setEffort('auto')
+        }
     }, [agent, isCatalogModel, claudeModelsState.isLoading, effort, claudeEffortLevels])
     const dshModelsState = useDshModelsForMachine({ api: props.api, machineId, enabled: agent === 'dsh' })
     const dshModelOptions = [{ value: 'auto', label: t('newSession.model.default') }, ...dshModelsState.availableModels.map(row => ({ value: row.modelId, label: row.name ?? row.modelId }))]
@@ -1534,6 +1546,7 @@ export function NewSession(props: {
         const speed = modelPreferences.preferences.find(row => row.agent === choice.agent && row.modelId === choice.value)?.speed
         if (choice.agent === 'codex') setServiceTier(speed ?? 'fast')
         pendingCursorSpeed.current = choice.agent === 'cursor' ? { id: choice.value, speed: speed === 'fast' ? 'fast' : 'standard' } : null
+        if (choice.agent === 'claude') setEffort('auto')
         if (choice.agent === 'codex' || choice.agent === 'opencode') setModelReasoningEffort('default')
         if (choice.agent === 'agy') {
             agyModelPickedByUserRef.current = choice.value !== 'auto'
@@ -1653,18 +1666,23 @@ export function NewSession(props: {
     const visibleModelChoices = manageAllModels
         ? orderedModelChoices.filter(choice => !modelPreferences.preferences.some(row => row.agent === choice.agent && row.modelId === choice.value && row.showInAll === false))
         : orderedModelChoices
-    const managedAgents = manageAllModels ? availableAgents.filter(flavor => flavor !== 'dsh') : [catalogAgent]
+    const managedAgents = manageAllModels ? availableAgents : [catalogAgent]
     const canManageModels = Boolean(machineId) && !agentAvailability.isLoading && !agentAvailability.error && !modelPreferences.loading
         && (manageAllModels ? managedAgents.length > 0 : effectiveFilter === catalogAgent && catalogAgent !== 'dsh' && (catalogAgent !== 'pi' || showPiLaunchConfig))
 
+    // A hidden Agent default can leave a leading Claude/Cursor group empty until discovery finishes.
+    const firstVisibleModel = visibleModelChoices[0]
+    const waitingForFirstModel = initialChoicePending.current && availableAgents.some((flavor, index) =>
+        (!firstVisibleModel || index <= availableAgents.indexOf(firstVisibleModel.agent))
+        && ((flavor === 'claude' && claudeModelsState.isLoading) || (flavor === 'cursor' && cursorModelsState.isLoading)))
     useEffect(() => {
-        if (!initialChoicePending.current || modelPreferences.loading || agentAvailability.isLoading || agentAvailability.error) return
-        const first = visibleModelChoices[0]
+        if (!initialChoicePending.current || waitingForFirstModel || modelPreferences.loading || agentAvailability.isLoading || agentAvailability.error) return
+        const first = firstVisibleModel
         if (!first) return
         initialChoicePending.current = false
         if (first.agent === agent) applyModelChoice(first)
         else { pendingModelChoice.current = first; setAgent(first.agent) }
-    }, [modelPreferences.loading, modelPreferences.preferences, agentAvailability.isLoading, agentAvailability.error, availableAgents])
+    }, [modelPreferences.loading, waitingForFirstModel, firstVisibleModel, agentAvailability.isLoading, agentAvailability.error])
 
     useEffect(() => {
         if (!agentChoicePending.current || agentChoicePending.current !== agent || modelPreferences.loading) return
@@ -1706,6 +1724,7 @@ export function NewSession(props: {
         defaultApplied.current = true
         preserveRestoredDraftRef.current = false
         setMachineId(newMachineId)
+        if (agent === 'claude') setEffort('auto')
         setModel(agent === 'codex' ? CODEX_DEFAULT_MODEL_ID : 'auto')
         setCursorSelectedBase('auto')
         setSelectedCodexImportSessionId(null)
@@ -1894,8 +1913,8 @@ export function NewSession(props: {
             : agent === 'agy'
                 ? (agyModelPickedByUserRef.current ? agySelectedModel ?? AGY_HIGH_MODEL_ID : AGY_HIGH_MODEL_ID)
                 : model !== 'auto' && isCatalogModel ? model : undefined
-        const resolvedEffort = ((agent === 'claude' && claudeEffortLevels?.includes(effort)) || agent === 'grok' || agent === 'pi') && effort !== 'auto'
-            ? effort : undefined
+        const resolvedEffort = agent === 'claude' ? effectiveClaudeEffort
+            : (agent === 'grok' || agent === 'pi') && effort !== 'auto' ? effort : undefined
         const resolvedModelReasoningEffort = agent === 'opencode'
             ? (modelReasoningEffort !== 'default' ? modelReasoningEffort : opencodeDefaultEffort)
             : agent === 'codex' && effectiveCodexEffort !== 'default'
@@ -2126,7 +2145,7 @@ export function NewSession(props: {
         (agent === 'codex'
             && (model !== 'auto' || modelReasoningEffort !== 'default')
             && codexModelsState.isLoading)
-        || (agent === 'claude' && claudeModelsState.isLoading && (model !== 'auto' || effort !== 'auto'))
+        || (agent === 'claude' && claudeModelsState.isLoading && (model !== 'auto' || effort !== 'auto' || Boolean(savedClaudeEffort)))
         || (agent === 'cursor'
             && model !== 'default[]'
             && (model !== 'auto' || cursorSelectedBase !== 'auto')
@@ -2176,6 +2195,7 @@ export function NewSession(props: {
         && !agentAvailability.isLoading
         && !agentAvailability.error
         && selectedAgentAvailable
+        && !waitingForFirstModel
         && !isLaunchPreferenceValidationPending
         && !codexSpeedSelectionPending
         && !readingImages
@@ -2432,8 +2452,8 @@ export function NewSession(props: {
             {showPiLaunchConfig && (agent !== 'claude' || Boolean(claudeEffortLevels?.length)) ? (
                 <EffortField
                     agent={agent}
-                    effort={effort}
-                    claudeOptions={agent === 'claude' && claudeEffortLevels ? [{ value: 'auto', label: t('newSession.model.default') }, ...claudeEffortLevels.map(value => ({ value, label: formatCodexReasoningEffortLabel(value) }))] : undefined}
+                    effort={agent === 'claude' ? effectiveClaudeEffort ?? 'default' : effort}
+                    claudeOptions={agent === 'claude' ? effortOptions(claudeEffortLevels, undefined, t('newSession.model.default')) : undefined}
                     onEffortChange={setEffort}
                     reasoningEffort={agent === 'codex' ? displayedCodexEffort : agent === 'opencode' ? effectiveOpencodeEffort : modelReasoningEffort}
                     onReasoningEffortChange={setModelReasoningEffort}
@@ -2495,6 +2515,7 @@ export function NewSession(props: {
                     return []
                 }}
                 getEffortOptions={(flavor, id) => {
+                    if (flavor === 'claude') return claudeLevels(id)
                     if (flavor === 'codex') return getCodexModelReasoningEfforts(codexModelsState.models, id) ?? []
                     if (flavor === 'opencode') return opencodeLevels(opencodeVariantsState.variants, id) ?? []
                     if (flavor === 'agy') return agyGroups.find(group => group.value === id)?.variants.map(item => item.effort) ?? []
@@ -2510,12 +2531,14 @@ export function NewSession(props: {
                         if (agent === 'cursor' && cursorSpeedOptions && (preference.speed === 'standard' || preference.speed === 'fast')) setModel(preference.speed === 'standard' ? cursorSpeedOptions.standard : cursorSpeedOptions.fast)
                     }
                     if ((preference.reasoningEffort ?? null) === (previous?.reasoningEffort ?? null)) return
+                    if (agent === 'claude' && preference.modelId === model) setEffort('auto')
                     if ((preference.agent === 'codex' && preference.modelId === model) || (preference.agent === 'opencode' && preference.modelId === opencodeEffectiveModelId)) setModelReasoningEffort('default')
                     if (preference.agent === 'agy' && preference.modelId === agyBase && preference.reasoningEffort) {
                         const variant = agyGroup?.variants.find(item => item.effort === preference.reasoningEffort)
                         if (variant) { agyModelPickedByUserRef.current = true; setAgySelectedModel(variant.id) }
                     }
                 }} onReorder={modelPreferences.reorder}
+                onReorderAgents={modelPreferences.reorderAgents} savingAgentOrder={modelPreferences.savingAgentOrder}
                 onRemove={(flavor, id) => {
                     if (flavor === agent && id === displayedModel) {
                         const fallback = visibleModelChoices.find(choice => choice.agent === agent && choice.value !== id)

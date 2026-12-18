@@ -128,6 +128,7 @@ it('gives the header and composer the saved Codex alias and HAPI fallback', asyn
         success: true, models: [{ id: model, displayName: 'GPT-6.1-Terra', isDefault: true }]
     })
     vi.mocked(api.getModelPreferences).mockResolvedValueOnce({
+        agentOrder: [],
         preferences: [{ agent: 'codex', modelId: model, pinned: true, alias: 'Astra Work' }]
     })
     render(shell({ ...makeSession('codex', false, true), model, modelReasoningEffort: 'high' }))
@@ -155,6 +156,7 @@ it('combines OpenCode session discovery with the user’s model preferences', as
         ]
     })
     vi.mocked(api.getModelPreferences).mockResolvedValueOnce({
+        agentOrder: [],
         preferences: [
             { agent: 'opencode', modelId: pinned, pinned: true, alias: null },
             { agent: 'opencode', modelId: model, pinned: false, alias: 'DeepSeek (Home)' },
