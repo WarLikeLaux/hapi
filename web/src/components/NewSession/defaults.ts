@@ -2,9 +2,7 @@ import type { Machine } from '@/types/api'
 import { basename } from '@/utils/path'
 import type { AgentType } from './types'
 
-// Display order for the Create Session agent picker: Codex, GLM (the claude
-// flavor is branded as GLM in this fork), OpenCode, Antigravity, Cursor.
-// Other agents keep their incoming order after these; MiniMax Code goes last.
+// Default order for agents without a saved position.
 const CREATE_SESSION_AGENT_ORDER: readonly AgentType[] = [
     'codex',
     'claude',
@@ -13,19 +11,14 @@ const CREATE_SESSION_AGENT_ORDER: readonly AgentType[] = [
     'cursor',
 ]
 
-export function orderCreateSessionAgents(agents: readonly AgentType[]): AgentType[] {
-    return [...agents].sort((left, right) => {
-        if (left === 'minimax' || right === 'minimax') {
-            if (left === right) return 0
-            return left === 'minimax' ? 1 : -1
-        }
-        const leftIndex = CREATE_SESSION_AGENT_ORDER.indexOf(left)
-        const rightIndex = CREATE_SESSION_AGENT_ORDER.indexOf(right)
-        if (leftIndex === -1 && rightIndex === -1) return 0
-        if (leftIndex === -1) return 1
-        if (rightIndex === -1) return -1
-        return leftIndex - rightIndex
-    })
+export function orderCreateSessionAgents(agents: readonly AgentType[], saved: readonly AgentType[] = []): AgentType[] {
+    const priority = [...saved, ...CREATE_SESSION_AGENT_ORDER]
+    const rank = (agent: AgentType) => {
+        const index = priority.indexOf(agent)
+        if (index >= 0) return index
+        return agent === 'minimax' ? priority.length + 1 : priority.length
+    }
+    return [...agents].sort((left, right) => rank(left) - rank(right))
 }
 
 export function resolveDefaultMachineDirectory(

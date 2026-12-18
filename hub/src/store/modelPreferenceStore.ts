@@ -1,3 +1,4 @@
+import type { AgentFlavor } from '@hapi/protocol'
 import type { CodexServiceTier } from '@hapi/protocol/schemas'
 import type { Database } from 'bun:sqlite'
 
@@ -28,8 +29,38 @@ export function createModelPreferenceTable(db: Database): void {
     )`)
 }
 
+export function createAgentOrderTable(db: Database): void {
+    db.exec(`CREATE TABLE IF NOT EXISTS agent_order (
+        namespace TEXT NOT NULL,
+        agent TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        PRIMARY KEY (namespace, agent)
+    )`)
+}
+
 export class ModelPreferenceStore {
     constructor(private readonly db: Database) {}
+
+    agentOrder(namespace: string): AgentFlavor[] {
+        const rows = this.db.query('SELECT agent FROM agent_order WHERE namespace = ? ORDER BY position')
+            .all(namespace) as { agent: AgentFlavor }[]
+        return rows.map(row => row.agent)
+    }
+
+    reorderAgents(namespace: string, agents: AgentFlavor[]): AgentFlavor[] {
+        return this.db.transaction(() => {
+            // Only reorder the agents available on this machine. Others keep their positions.
+            const order = this.agentOrder(namespace)
+            for (const agent of agents) {
+                if (!order.includes(agent)) order.push(agent)
+            }
+            let next = 0
+            const merged = order.map(agent => agents.includes(agent) ? agents[next++]! : agent)
+            const put = this.db.query('INSERT OR REPLACE INTO agent_order (namespace, agent, position) VALUES (?, ?, ?)')
+            merged.forEach((agent, index) => put.run(namespace, agent, index))
+            return merged
+        })()
+    }
 
     list(namespace: string): ModelPreference[] {
         const rows = this.db.query(`SELECT agent, model_id AS modelId, pinned, alias, hidden, reasoning_effort AS reasoningEffort, speed, show_in_all AS showInAll

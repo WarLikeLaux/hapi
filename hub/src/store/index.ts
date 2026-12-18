@@ -26,7 +26,7 @@ import { UserStore } from './userStore'
 import { TurnStore } from './turnStore'
 import { UsageStore } from './usageStore'
 import { WorkGraphStore } from './workGraphStore'
-import { ModelPreferenceStore, createModelPreferenceTable } from './modelPreferenceStore'
+import { ModelPreferenceStore, createAgentOrderTable, createModelPreferenceTable } from './modelPreferenceStore'
 import { ProjectPreferenceStore, createProjectPreferenceTable } from './projectPreferenceStore'
 import { BrowserTitleStore, createBrowserTitleTable } from './browserTitleStore'
 import { shouldRecordSessionActivity } from '../sync/sessionActivity'
@@ -65,7 +65,7 @@ export {
     WorkGraphValidationError
 } from './workGraph'
 
-export const SCHEMA_VERSION: number = 58
+export const SCHEMA_VERSION: number = 59
 const REQUIRED_TABLES = [
     'session_launch_requests',
     'session_groups',
@@ -88,6 +88,7 @@ const REQUIRED_TABLES = [
     'external_messages',
     'external_participants',
     'model_preferences',
+    'agent_order',
     'project_preferences',
     'browser_titles',
     'session_turns',
@@ -498,6 +499,7 @@ export class Store {
             55: () => this.migrateFromV55ToV56(),
             56: () => this.migrateFromV56ToV57(),
             57: () => this.migrateFromV57ToV58(),
+            58: () => createAgentOrderTable(this.db),
         })
 
         if (currentVersion === 0) {
@@ -611,6 +613,7 @@ export class Store {
         createSessionLaunchTable(this.db)
         createSessionGroupTables(this.db)
         createModelPreferenceTable(this.db)
+        createAgentOrderTable(this.db)
         createProjectPreferenceTable(this.db)
         createBrowserTitleTable(this.db)
         this.db.exec(`

@@ -77,6 +77,47 @@ describe('model preferences', () => {
         }
     })
 
+    it('migrates v58 and persists agent order across machines without touching model settings', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'hapi-agent-order-'))
+        const path = join(dir, 'hapi.db')
+        const before = new Store(path)
+        before.modelPreferences.save('default', {
+            agent: 'claude', modelId: 'opus', pinned: true, alias: 'Work', reasoningEffort: 'high'
+        })
+        before.close()
+        const db = new Database(path)
+        db.exec('DROP TABLE agent_order; PRAGMA user_version = 58')
+        db.close()
+        let store = new Store(path)
+        try {
+            const app = appFor(store)
+            const auth = await headers('default')
+            const put = (agents: string[]) => app.request('/api/model-preferences/agent-order', {
+                method: 'PUT', headers: auth, body: JSON.stringify({ agents })
+            })
+            expect(store.modelPreferences.agentOrder('default')).toEqual([])
+            expect((await put(['claude', 'cursor', 'codex'])).status).toBe(200)
+            expect(await (await put(['codex', 'claude', 'opencode'])).json()).toEqual({
+                agentOrder: ['codex', 'cursor', 'claude', 'opencode']
+            })
+            for (const invalid of [['claude', 'claude'], ['codex', 'unknown'], []]) {
+                expect((await put(invalid)).status).toBe(400)
+            }
+            const other = await app.request('/api/model-preferences', { headers: await headers('other') })
+            expect(await other.json()).toEqual({ preferences: [], agentOrder: [] })
+            store.close()
+            store = new Store(path)
+            const saved = await appFor(store).request('/api/model-preferences', { headers: auth })
+            expect(await saved.json()).toMatchObject({
+                agentOrder: ['codex', 'cursor', 'claude', 'opencode'],
+                preferences: [{ agent: 'claude', modelId: 'opus', alias: 'Work', pinned: true, reasoningEffort: 'high' }]
+            })
+        } finally {
+            store.close()
+            rmSync(dir, { recursive: true, force: true })
+        }
+    })
+
     it('migrates existing version 43 preferences without losing aliases', () => {
         const dir = mkdtempSync(join(tmpdir(), 'hapi-model-effort-migration-'))
         const path = join(dir, 'hapi.db')

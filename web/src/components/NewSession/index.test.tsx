@@ -76,6 +76,7 @@ const mocks = vi.hoisted(() => ({
     piModelsError: null as string | null,
     piCurrentModelId: null as string | null,
     claudeModels: [] as ClaudeModelSummary[],
+    claudeLoading: false,
     nextModelValue: 'gpt-5.6-terra',
     refetchSessions: vi.fn(),
     addToast: vi.fn(),
@@ -85,6 +86,8 @@ const mocks = vi.hoisted(() => ({
     projectsLoading: false,
     modelPreferences: [] as Array<{ agent: string; modelId: string; pinned: boolean; alias: string | null; hidden?: boolean; reasoningEffort?: string | null; speed?: 'fast' | 'standard' | null; showInAll?: boolean }>,
     saveModelPreference: vi.fn(),
+    agentOrder: [] as string[],
+    reorderAgents: vi.fn(),
     reorderModelPreferences: vi.fn()
 }))
 
@@ -225,7 +228,7 @@ vi.mock('@/hooks/queries/useAgyModels', () => ({
     })
 }))
 vi.mock('@/hooks/queries/useClaudeModels', () => ({
-    useClaudeModels: () => ({ availableModels: mocks.claudeModels })
+    useClaudeModels: () => ({ availableModels: mocks.claudeModels, isLoading: mocks.claudeLoading })
 }))
 vi.mock('@/hooks/queries/useDshModels', () => ({
     useDshModelsForMachine: () => ({
@@ -430,7 +433,8 @@ const api = {
     sendMessage: mocks.sendMessage,
     checkMachinePathsExists: mocks.checkProjectPaths,
     getProjectMachineLabels: async () => ({ [secondMachine.id]: 'LENOVO' }),
-    getModelPreferences: async () => ({ preferences: mocks.modelPreferences }),
+    getModelPreferences: async () => ({ preferences: mocks.modelPreferences, agentOrder: mocks.agentOrder }),
+    reorderAgents: mocks.reorderAgents,
     saveModelPreference: mocks.saveModelPreference,
     reorderModelPreferences: mocks.reorderModelPreferences
 } as unknown as ApiClient
@@ -497,6 +501,7 @@ describe('NewSession launch preferences', () => {
         mocks.piModelsError = null
         mocks.dshModels = []
         mocks.dshModelsLoading = false
+        mocks.claudeLoading = false
         mocks.claudeModels = []
         mocks.nextModelValue = 'gpt-5.6-terra'
         mocks.refetchSessions.mockReset()
@@ -508,6 +513,11 @@ describe('NewSession launch preferences', () => {
             mocks.modelPreferences = mocks.modelPreferences.filter(row => row.agent !== preference.agent || row.modelId !== preference.modelId)
             if (preference.pinned || preference.alias || preference.hidden || preference.reasoningEffort || preference.speed || preference.showInAll === false) mocks.modelPreferences.push(preference)
             return { preference }
+        })
+        mocks.agentOrder = []
+        mocks.reorderAgents.mockReset().mockImplementation(async (agentOrder: string[]) => {
+            mocks.agentOrder = agentOrder
+            return { agentOrder }
         })
         mocks.reorderModelPreferences.mockReset()
         mocks.reorderModelPreferences.mockImplementation(async (agent, ids: string[]) => {
@@ -1755,6 +1765,53 @@ describe('NewSession launch preferences', () => {
         fireEvent.click(screen.getByTestId('create'))
         await waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({ agent: 'codex', model: 'gpt-6.1-terra' })))
         setClaudeGlmBranded(false)
+    })
+
+    it('moves an entire agent in Manage models and restores its first visible model on a new form', async () => {
+        mocks.availableAgents = mocks.availableAgents.filter(row => ['codex', 'claude', 'cursor'].includes(row.agent))
+        mocks.claudeModels = [{ value: 'opus', displayName: 'Opus', effortLevels: ['low', 'high'] }]
+        mocks.modelPreferences = [
+            { agent: 'claude', modelId: 'auto', pinned: true, alias: null, showInAll: false },
+            { agent: 'claude', modelId: 'opus', pinned: false, alias: null, reasoningEffort: 'high' }
+        ]
+        const form = <NewSession api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />
+        const view = render(form)
+        fireEvent.click(await screen.findByRole('button', { name: 'Manage models' }))
+        expect(screen.getByRole('button', { name: 'Move Codex up' })).toBeDisabled()
+        expect(screen.getByRole('button', { name: 'Move Cursor down' })).toBeDisabled()
+        fireEvent.click(screen.getByRole('button', { name: 'Move Claude up' }))
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Move Claude up' })).toBeDisabled())
+        expect(mocks.reorderAgents).toHaveBeenCalledWith(['claude', 'codex', 'cursor'])
+        expect(mocks.reorderModelPreferences).not.toHaveBeenCalled()
+        expect(screen.getAllByRole('heading', { level: 3 })[0]).toHaveTextContent('Claude')
+        fireEvent.click(screen.getByRole('button', { name: 'Hide models' }))
+        const radios = screen.getAllByRole('radio').map(input => input.getAttribute('value'))
+        expect(radios.slice(0, 4)).toEqual(['all', 'claude', 'codex', 'cursor'])
+        expect(within(screen.getByRole('region', { name: 'newSession.model' })).getAllByRole('button')[0]).toHaveAccessibleName('Opus')
+        view.unmount()
+
+        mocks.claudeModels = []
+        mocks.claudeLoading = true
+        const reopened = render(form)
+        await screen.findByRole('button', { name: 'Manage models' })
+        expect(screen.getByTestId('create')).toBeDisabled()
+        mocks.claudeModels = [{ value: 'opus', displayName: 'Opus', effortLevels: ['low', 'high'] }]
+        mocks.claudeLoading = false
+        reopened.rerender(<NewSession {...form.props} />)
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Opus' })).toHaveAttribute('aria-pressed', 'true'))
+        fireEvent.click(screen.getByTestId('create'))
+        await waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({ agent: 'claude', model: 'opus', effort: 'high' })))
+    })
+
+    it('keeps the previous agent order on save failure and hides agent moves during search', async () => {
+        mocks.reorderAgents.mockRejectedValueOnce(new Error('offline'))
+        render(<NewSession api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
+        fireEvent.click(await screen.findByRole('button', { name: 'Manage models' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Move Codex down' }))
+        expect(await screen.findByRole('alert')).toHaveTextContent('newSession.models.saveFailed')
+        expect(screen.getByRole('button', { name: 'Move Codex up' })).toBeDisabled()
+        fireEvent.change(screen.getByRole('textbox', { name: 'Search models' }), { target: { value: 'Terra' } })
+        expect(screen.queryByRole('button', { name: 'Move Codex down' })).toBeNull()
     })
 
     it('uses configured agent order, visibility and first model with its saved speed', async () => {
@@ -3158,6 +3215,75 @@ describe('NewSession launch preferences', () => {
         expect(screen.queryByRole('group', { name: 'newSession.effort' })).toBeNull()
         fireEvent.click(screen.getByTestId('create'))
         await waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({ agent: 'claude', model: undefined, effort: undefined })))
+    })
+
+    it('uses the live Claude levels for each Manage models row, including Agent default', async () => {
+        mocks.claudeModels = [
+            { value: 'default', effortLevels: ['low', 'high'] },
+            { value: 'opus', displayName: 'Opus 5.5', effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+            { value: 'sonnet', displayName: 'Sonnet', effortLevels: ['high'] },
+            { value: 'haiku', displayName: 'Haiku', effortLevels: [] },
+            { value: 'fable', displayName: 'Fable' }
+        ]
+        render(<NewSession api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
+        fireEvent.click(await screen.findByRole('button', { name: 'Manage models' }))
+        const claude = within(screen.getByRole('region', { name: 'Claude' }))
+        const levels = (name: string) => Array.from((claude.getByRole('combobox', { name: 'Effort for ' + name }) as HTMLSelectElement).options, option => option.value)
+        expect(levels('newSession.model.agentDefault')).toEqual(['', 'low', 'high'])
+        expect(levels('Opus 5.5')).toEqual(['', 'low', 'medium', 'high', 'xhigh', 'max'])
+        expect(levels('Sonnet')).toEqual(['', 'high'])
+        expect(claude.queryByRole('combobox', { name: 'Effort for Haiku' })).toBeNull()
+        fireEvent.click(screen.getByRole('radio', { name: 'Claude' }))
+        expect(screen.getByRole('textbox', { name: 'Alias for Fable' })).toBeVisible()
+        expect(screen.queryByRole('combobox', { name: 'Effort for Fable' })).toBeNull()
+    })
+
+    it('applies a managed Claude effort to the current launch and clears the preference independently', async () => {
+        mocks.claudeModels = [{ value: 'default', effortLevels: ['low', 'high'] }]
+        render(<NewSession initialAgent="claude" api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
+        fireEvent.click(await screen.findByRole('button', { name: 'Low' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Manage models' }))
+        const select = within(screen.getByRole('region', { name: 'Claude' })).getByRole('combobox', { name: /Effort for/ })
+        for (const value of ['low', '', 'high']) {
+            fireEvent.change(select, { target: { value } })
+            await waitFor(() => expect(mocks.saveModelPreference).toHaveBeenLastCalledWith(expect.objectContaining({
+                agent: 'claude', modelId: 'auto', reasoningEffort: value || null
+            })))
+        }
+        fireEvent.click(screen.getByRole('button', { name: 'Hide models' }))
+        expect(screen.getByRole('button', { name: 'High' })).toHaveAttribute('aria-pressed', 'true')
+        fireEvent.click(screen.getByTestId('create'))
+        await waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({
+            agent: 'claude', model: undefined, effort: 'high', modelReasoningEffort: undefined
+        })))
+    })
+
+    it.each([
+        [null, 'high'],
+        ['Low', 'low'],
+        ['newSession.model.default', undefined]
+    ])('resolves Claude effort per model with launch choice %s', async (choice, expected) => {
+        mocks.claudeModels = [
+            { value: 'opus', displayName: 'Opus', effortLevels: ['low', 'high'] },
+            { value: 'sonnet', displayName: 'Sonnet', effortLevels: ['low', 'high'] }
+        ]
+        mocks.modelPreferences = [
+            { agent: 'claude', modelId: 'opus', reasoningEffort: 'max', pinned: false, alias: null },
+            { agent: 'claude', modelId: 'sonnet', reasoningEffort: 'high', pinned: false, alias: null }
+        ]
+        render(<NewSession initialAgent="claude" api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
+        fireEvent.click(await screen.findByRole('button', { name: 'Opus' }))
+        const field = () => within(screen.getByRole('group', { name: 'newSession.effort' }))
+        expect(field().getByRole('button', { name: 'newSession.model.default' })).toHaveAttribute('aria-pressed', 'true')
+        fireEvent.click(field().getByRole('button', { name: 'Low' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Sonnet' }))
+        expect(field().getByRole('button', { name: 'High' })).toHaveAttribute('aria-pressed', 'true')
+        if (choice) fireEvent.click(field().getByRole('button', { name: choice }))
+        fireEvent.click(screen.getByTestId('create'))
+        await waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({
+            agent: 'claude', model: 'sonnet', effort: expected, modelReasoningEffort: undefined
+        })))
+        expect(mocks.saveModelPreference).not.toHaveBeenCalled()
     })
 
     it('launches a Claude model and effort from the same machine catalog', async () => {
