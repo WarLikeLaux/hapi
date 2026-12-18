@@ -153,6 +153,8 @@ type RunnerOutage = {
     restoreAfter?: number
     restoring?: boolean
 }
+type LifecycleStopMode = SessionStopMode | 'verify-upgrade'
+
 const SESSION_ACTIVE_WAIT_TIMEOUT_MS = 60_000
 const AUTO_RESTORE_DELAY_MS = 5_000
 const AUTO_RESTORE_STALE_RECHECK_MS = 31_000
@@ -421,6 +423,9 @@ export class SyncEngine {
     /** Keep session timeout evidence until the slower machine timeout can identify an outage. */
     private readonly recentSessionExpirations = new Map<string, { activeAt: number; expiresAt: number }>()
     private readonly upgradingMachineIds = new Set<string>()
+    // KillSession may finish before the runner can verify that the last ACP
+    // descendants exited. The inactive wrapper will never match a stale PID scan.
+    private readonly pendingUpgradeStops = new Map<string, SessionProcessIdentity & { machineId: string }>()
     private stopped = false
     private readonly autoRestoreSessions: boolean
     private readonly autoRestoreDelayMs: number
@@ -586,6 +591,7 @@ export class SyncEngine {
         this.autoRestoreTimers.clear()
         this.runnerOutages.clear()
         this.recentSessionExpirations.clear()
+        this.pendingUpgradeStops.clear()
         if (this.jobWakeRequeueTimer) {
             clearTimeout(this.jobWakeRequeueTimer)
             this.jobWakeRequeueTimer = null
@@ -2648,6 +2654,7 @@ export class SyncEngine {
         const metadata = session.metadata
         if (
             !session.active
+            || this.pendingUpgradeStops.get(session.id)?.machineId === machine.id
             || !metadata?.hostPid
             || !metadata.hostStartMarker
             || !isLiveLifecycleState(metadata.lifecycleState)
@@ -2667,6 +2674,12 @@ export class SyncEngine {
         return { pid: metadata.hostPid, startMarker: metadata.hostStartMarker }
     }
 
+    private matchesUpgradeTarget(session: Session | undefined, machine: Machine, process: SessionProcessIdentity): session is Session {
+        return !!session && this.hasColdRestoreIntent(session, machine)
+            && isLiveLifecycleState(session.metadata?.lifecycleState)
+            && session.metadata?.hostPid === process.pid && session.metadata.hostStartMarker === process.startMarker
+    }
+
     private async upgradeIdleSessionProcesses(machineId: string): Promise<void> {
         if (this.stopped || !this.autoRestoreSessions || this.upgradingMachineIds.has(machineId)) return
         const machine = this.machineCache.getMachine(machineId)
@@ -2681,24 +2694,39 @@ export class SyncEngine {
                 const process = this.getIdleSessionProcess(session, machine)
                 return process ? [{ sessionId: session.id, process }] : []
             })
-            if (!candidates.length) return
-
             const processes = candidates.map(candidate => candidate.process)
-            const stalePids = new Set(await this.rpcGateway.findStaleSessionProcesses(machineId, processes))
-            for (const { sessionId, process } of candidates) {
-                if (!stalePids.has(process.pid)) continue
+            const stalePids = new Set(processes.length
+                ? await this.rpcGateway.findStaleSessionProcesses(machineId, processes) : [])
+            const upgrades = candidates.filter(({ process }) => stalePids.has(process.pid))
+            for (const [sessionId, process] of this.pendingUpgradeStops) {
+                if (process.machineId === machineId) upgrades.push({ sessionId, process })
+            }
+            for (const { sessionId, process } of upgrades) {
                 const runner = this.machineCache.getMachine(machineId)
                 if (this.stopped || !runner?.active || this.getRunnerGeneration(runner) !== generation) return
 
                 const session = this.sessionCache.getSessionByNamespace(sessionId, machine.namespace)
-                const currentProcess = session && this.getIdleSessionProcess(session, runner)
-                if (currentProcess?.pid !== process.pid || currentProcess.startMarker !== process.startMarker
-                    || this.store.messages.getUninvokedLocalMessages(sessionId).length > 0
-                    || this.resolveLocalResumeTarget(sessionId, machine.namespace).type !== 'success') continue
+                const retry = this.pendingUpgradeStops.get(sessionId)?.machineId === machineId
+                if (retry) {
+                    if (!this.matchesUpgradeTarget(session, runner, process)) {
+                        this.pendingUpgradeStops.delete(sessionId)
+                        continue
+                    }
+                    if (session.active || this.historyActionsInFlight.has(sessionId) || this.archivedForkPending(sessionId)) continue
+                } else {
+                    const currentProcess = session && this.getIdleSessionProcess(session, runner)
+                    if (currentProcess?.pid !== process.pid || currentProcess.startMarker !== process.startMarker
+                        || this.store.messages.getUninvokedLocalMessages(sessionId).length > 0) continue
+                }
+                if (this.resolveLocalResumeTarget(sessionId, machine.namespace).type !== 'success') continue
 
                 this.historyActionsInFlight.add(sessionId)
                 try {
-                    await this.stopSessionForLifecycleChange(sessionId, 'upgrade')
+                    await this.stopSessionForLifecycleChange(sessionId, retry ? 'verify-upgrade' : 'upgrade')
+                    this.pendingUpgradeStops.delete(sessionId)
+                    // A separate resume may have bound a replacement while StopSession was in flight.
+                    const latest = this.sessionCache.getSessionByNamespace(sessionId, machine.namespace)
+                    if (this.stopped || !this.matchesUpgradeTarget(latest, runner, process) || (retry && latest.active)) continue
                     this.finishStoppedSession(sessionId)
                     const result = await this.reopenSessionUnlocked(sessionId, machine.namespace, true)
                     if (result.type !== 'success') throw new Error(result.message)
@@ -2706,6 +2734,13 @@ export class SyncEngine {
                 } catch (error) {
                     // A native background task can outlive a turn. Retry on the next machine heartbeat.
                     if (error instanceof SessionUpgradeDeferredError) continue
+                    if (error instanceof ArchiveCleanupError && !this.stopped) {
+                        if (!retry) {
+                            this.pendingUpgradeStops.set(sessionId, { ...process, machineId })
+                            console.warn('[session-upgrade] Will verify cleanup on runner heartbeat', { sessionId, machineId, code: error.code })
+                        }
+                        continue
+                    }
                     console.warn('[session-upgrade] Could not reload session', { sessionId, machineId, error })
                 } finally {
                     this.historyActionsInFlight.delete(sessionId)
@@ -2771,7 +2806,11 @@ export class SyncEngine {
     }
 
     private isColdRestoreCandidate(session: Session, machine: Machine): boolean {
-        return !session.active && this.hasColdRestoreIntent(session, machine)
+        if (session.active || !this.hasColdRestoreIntent(session, machine)) return false
+        // A concurrent startup or outage restore must not bypass a pending
+        // cleanup check. A replacement process has its own recovery policy.
+        const pending = this.pendingUpgradeStops.get(session.id)
+        return !pending || pending.machineId !== machine.id || !this.matchesUpgradeTarget(session, machine, pending)
     }
 
     private rememberRunnerOutage(machine: Machine): void {
@@ -4980,16 +5019,17 @@ export class SyncEngine {
         } finally { this.historyActionsInFlight.delete(sessionId) }
     }
 
-    private async stopSessionForLifecycleChange(sessionId: string, mode: SessionStopMode = 'stop'): Promise<boolean> {
+    private async stopSessionForLifecycleChange(sessionId: string, mode: LifecycleStopMode = 'stop'): Promise<boolean> {
         try {
-            return await this.store.sessions.whileStoppingSession(sessionId, mode,
-                () => this.stopSessionProcess(sessionId, mode === 'upgrade'))
+            return await this.store.sessions.whileStoppingSession(sessionId, mode === 'verify-upgrade' ? 'upgrade' : mode,
+                () => this.stopSessionProcess(sessionId, mode))
         } finally {
             this.archiveDrainedGenerations.delete(sessionId)
         }
     }
 
-    private async stopSessionProcess(sessionId: string, upgrading: boolean): Promise<boolean> {
+    private async stopSessionProcess(sessionId: string, mode: LifecycleStopMode): Promise<boolean> {
+        const upgrading = mode !== 'stop'
         // Windows may need longer than the ordinary 30s RPC timeout to prove a
         // complete tree exited. All PID fallbacks share this bounded operation
         // budget; an acknowledgement timeout must never become archive success.
@@ -5026,7 +5066,11 @@ export class SyncEngine {
         let killPid: number | undefined
         let killProcessStartMarker: string | undefined
         try {
-            const killResult = (await this.rpcGateway.killSession(sessionId, { upgrade: upgrading })) ?? {}
+            // On a heartbeat retry the original CLI already acknowledged KillSession.
+            // Recheck the runner's full sweep, never send a second KillSession.
+            const killResult = mode === 'verify-upgrade'
+                ? {}
+                : (await this.rpcGateway.killSession(sessionId, { upgrade: upgrading })) ?? {}
             killPid = killResult.pid
             killProcessStartMarker = killResult.processStartMarker
         } catch (error) {

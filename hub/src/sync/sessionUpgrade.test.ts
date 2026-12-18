@@ -18,11 +18,17 @@ describe('upgrading session processes', () => {
         [true, 'spawn failed'],
         [false, 'spawn failed'],
         [true, 'cleanup unconfirmed'],
+        [true, 'delayed OpenCode exit'],
+        [true, 'replacement already connected'],
+        [true, 'parked while waiting'],
     ] as const)('keeps the group and restart intent during a CLI upgrade (archive flush: %s, result: %s)', async (flushArchive, outcome) => {
         const store = new Store(':memory:')
         const registry = new RpcRegistry()
         const rpcCalls: Array<{ method: string; params: unknown }> = []
         let deferUpgrade = outcome === 'defer once'
+        const delayedExit = outcome === 'delayed OpenCode exit'
+            || outcome === 'replacement already connected' || outcome === 'parked while waiting'
+        let stopAttempts = 0
         const stalePid = 100
         const currentPid = 200
         const machineId = 'machine'
@@ -39,8 +45,9 @@ describe('upgrading session processes', () => {
                 hostPid: pid,
                 hostStartMarker: String(pid),
                 machineId,
-                flavor: 'codex',
-                codexSessionId: `${tag}-thread`,
+                ...(delayedExit && tag === 'stale'
+                    ? { flavor: 'opencode', opencodeSessionId: 'stale-thread' }
+                    : { flavor: 'codex', codexSessionId: `${tag}-thread` }),
                 startedBy: 'runner',
                 lifecycleState: 'running',
                 restoreOnRestart: true,
@@ -115,9 +122,18 @@ describe('upgrading session processes', () => {
                             return { success: false, upgradeDeferred: true }
                         }
                         if (flushArchive) updateCliMetadata('archived')
+                        if (delayedExit) {
+                            engine.handleSessionEnd({ sid: stale.id, time: Date.now() })
+                            return { success: true, pid: stalePid, processStartMarker: String(stalePid), machineId }
+                        }
                         return { success: true }
                     }
                     if (request.method.endsWith(':' + RPC_METHODS.StopSession)) {
+                        if (delayedExit) {
+                            // The CLI has disconnected but its ACP children are still exiting.
+                            stopAttempts++
+                            return { success: true, status: stopAttempts < 3 ? 'still_alive' : 'already_gone' }
+                        }
                         if (outcome === 'cleanup unconfirmed') {
                             resolveUpgradeAttempt()
                             return { success: true, status: 'still_alive' }
@@ -170,6 +186,39 @@ describe('upgrading session processes', () => {
                 rpcCalls.length = 0
                 engine.handleMachineAlive({ machineId, time: Date.now() })
             }
+            if (delayedExit) {
+                for (const attempt of [1, 2]) {
+                    await Bun.sleep(0)
+                    expect(stopAttempts).toBe(attempt)
+                    expect(engine.getSession(stale.id)?.active).toBe(false)
+                    expect(rpcCalls.some(call => call.method.endsWith(':' + RPC_METHODS.SpawnHappySession))).toBe(false)
+                    if (attempt === 1) {
+                        // A late startup scan must not bypass the runner's exit proof.
+                        const startup = engine as unknown as {
+                            restoreColdSessions(id: string, generation: string, recheck: boolean): Promise<void>
+                        }
+                        await startup.restoreColdSessions(machineId, '1:1', false)
+                        expect(rpcCalls.some(call => call.method.endsWith(':' + RPC_METHODS.SpawnHappySession))).toBe(false)
+                        engine.handleMachineAlive({ machineId, time: Date.now() })
+                    }
+                }
+                if (outcome === 'replacement already connected') {
+                    updateCliMetadata('running')
+                    engine.handleSessionAlive({ sid: stale.id, time: Date.now(), thinking: false })
+                } else if (outcome === 'parked while waiting') {
+                    await engine.parkSession(stale.id)
+                }
+                engine.handleMachineAlive({ machineId, time: Date.now() })
+                await Bun.sleep(0)
+                if (outcome === 'replacement already connected' || outcome === 'parked while waiting') {
+                    const parked = outcome === 'parked while waiting'
+                    expect(stopAttempts).toBe(parked ? 3 : 2) // park itself confirms the stop
+                    expect(engine.getSession(stale.id)?.metadata?.lifecycleState).toBe(parked ? 'parked' : 'running')
+                    expect(engine.getSession(stale.id)?.active).toBe(!parked)
+                    expect(rpcCalls.some(call => call.method.endsWith(':' + RPC_METHODS.SpawnHappySession))).toBe(false)
+                    return
+                }
+            }
             await Promise.race([upgradeAttempted, Bun.sleep(1_000).then(() => { throw new Error('Expected a CLI upgrade attempt') })])
             await Bun.sleep(0)
             expect(rpcCalls.filter(call => call.method.endsWith(':' + RPC_METHODS.KillSession))).toEqual([
@@ -198,7 +247,11 @@ describe('upgrading session processes', () => {
                     freshGeneration: true,
                 },
             })
-            expect(engine.getSession(stale.id)?.active).toBe(outcome === 'success' || outcome === 'defer once')
+            if (delayedExit) {
+                expect(stopAttempts).toBe(3)
+                expect(rpcCalls.filter(call => call.method.endsWith(':' + RPC_METHODS.SpawnHappySession))).toHaveLength(1)
+            }
+            expect(engine.getSession(stale.id)?.active).toBe(outcome === 'success' || outcome === 'defer once' || delayedExit)
             expect(workspaceBeforeSpawn?.group).toEqual(group)
             const sessionBeforeSpawn = workspaceBeforeSpawn?.sessions.find(session => session.id === stale.id)
             expect(sessionBeforeSpawn?.active).toBe(false)
