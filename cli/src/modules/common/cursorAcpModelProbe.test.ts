@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 const harness = vi.hoisted(() => ({
@@ -8,21 +9,21 @@ const harness = vi.hoisted(() => ({
     } | null
 }));
 
-vi.mock('@/cursor/utils/cursorAcpBackend', () => ({
-    createCursorAcpBackend: vi.fn(() => ({
-        initialize: vi.fn(async () => {
-            if (harness.initializeError) {
-                throw harness.initializeError;
-            }
-        }),
-        newSession: vi.fn(async () => 'probe-session'),
-        getSessionModelsMetadata: vi.fn(() => harness.snapshot),
-        getConfigOptionByCategory: vi.fn(() => null),
-        disconnect: vi.fn(async () => {})
-    }))
+vi.mock('@/agent/backends/acp', () => ({
+    AcpSdkBackend: vi.fn(function () {
+        return {
+            async initialize() {
+                if (harness.initializeError) throw harness.initializeError;
+            },
+            async newSession() { return 'probe-session'; },
+            getSessionModelsMetadata() { return harness.snapshot; },
+            getConfigOptionByCategory() { return null; },
+            async disconnect() {}
+        };
+    })
 }));
 
-import { createCursorAcpBackend } from '@/cursor/utils/cursorAcpBackend';
+import { AcpSdkBackend } from '@/agent/backends/acp';
 import {
     cursorProbeResponseHasWireCatalog,
     runCursorAcpModelProbe
@@ -31,7 +32,7 @@ import {
 afterEach(() => {
     harness.initializeError = null;
     harness.snapshot = null;
-    vi.mocked(createCursorAcpBackend).mockClear();
+    vi.mocked(AcpSdkBackend).mockClear();
 });
 
 describe('runCursorAcpModelProbe', () => {
@@ -44,7 +45,7 @@ describe('runCursorAcpModelProbe', () => {
             currentModelId: 'composer-2.5[fast=true]'
         };
 
-        const result = await runCursorAcpModelProbe('/tmp/project');
+        const result = await runCursorAcpModelProbe();
 
         expect(result).toEqual({
             success: true,
@@ -52,7 +53,10 @@ describe('runCursorAcpModelProbe', () => {
             currentModelId: 'composer-2.5[fast=true]'
         });
         expect(cursorProbeResponseHasWireCatalog(result)).toBe(true);
-        expect(createCursorAcpBackend).toHaveBeenCalledWith({ cwd: '/tmp/project' });
+        const opts = vi.mocked(AcpSdkBackend).mock.calls[0][0];
+        expect(opts.args).toEqual(['--trust', 'acp']);
+        expect(opts.spawnCwd).toContain('hapi-cursor-probe-');
+        expect(existsSync(opts.spawnCwd!)).toBe(false);
     });
 
     test('returns bare ACP catalog without bracket wires (#1129)', async () => {
@@ -64,7 +68,7 @@ describe('runCursorAcpModelProbe', () => {
             currentModelId: 'default'
         };
 
-        const result = await runCursorAcpModelProbe('/tmp/project');
+        const result = await runCursorAcpModelProbe();
 
         expect(result.success).toBe(true);
         expect(result.availableModels?.map((row) => row.modelId)).toEqual([

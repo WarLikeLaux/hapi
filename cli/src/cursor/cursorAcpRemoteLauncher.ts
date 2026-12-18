@@ -577,9 +577,7 @@ class CursorAcpRemoteLauncher extends RemoteLauncherBase {
             // mandatory — continuing on whatever ACP defaulted to silently changes
             // capabilities/cost (#1430).
             const mustRestoreDesiredModel = Boolean(
-                desiredModel
-                && spawnModel
-                && spawnModel !== desiredModel
+                desiredModel && spawnModel !== desiredModel
             );
             await this.applyLiveModel(modelToApply, previousSetModel, {
                 optimistic: false,

@@ -24,6 +24,20 @@ const cursorGrokCatalog = [
     { modelId: 'cursor-grok-4.5-high-fast' },
 ];
 
+it('matches the CLI version-first family name to an advertised ACP model', () => {
+    expect(cursorModelBaseMatches(cursorCliSkuBaseId('claude-4.6-sonnet-low-thinking'), 'claude-sonnet-4-6')).toBe(true);
+    expect(cursorModelBaseMatches('claude-4.6-sonnet', 'claude-opus-4-6')).toBe(false);
+    expect(cursorCliSkuBaseId('muse-spark-1.3-minimal')).toBe('muse-spark-1.3');
+    expect(parseCursorSkuParamHints('muse-spark-1.3-minimal').effort).toBe('minimal');
+});
+
+it('matches Cursor Max and Max Fast variants to the same ACP effort axis', () => {
+    for (const id of ['gpt-6.2-sol-max', 'gpt-6.2-sol-max-fast']) {
+        expect(cursorCliSkuBaseId(id)).toBe('gpt-6.2-sol');
+        expect(parseCursorSkuParamHints(id).effort).toBe('max');
+    }
+});
+
 describe('cursorSpawnModelId', () => {
     it('pins Auto as the CLI auto id and omits unset models', () => {
         expect(isCursorAutoModelId('auto')).toBe(true);

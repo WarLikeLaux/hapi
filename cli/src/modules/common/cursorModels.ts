@@ -133,10 +133,6 @@ async function enrichCursorModelsWithCliSkus(
     }
 
     const candidates: CursorModelSummary[] = [];
-    const shared = readSharedCursorModelsCache();
-    if (shared?.cliModelSkus?.length) {
-        candidates.push(...shared.cliModelSkus);
-    }
 
     // Never spawn `agent --list-models` while an ACP session holds the CLI lock.
     if (!isAgentAcpTransportActive()) {
@@ -144,7 +140,7 @@ async function enrichCursorModelsWithCliSkus(
             const probe = await runCursorModelProbe();
             candidates.push(...(probe.availableModels ?? []));
         } catch {
-            // Keep partial candidates from shared cache.
+            // Keep the fresh ACP bases without stale CLI variants.
         }
     }
 
@@ -167,7 +163,7 @@ interface CacheEntry {
     response: ListCursorModelsResponse;
 }
 
-const CACHE_TTL_MS = 60_000;
+const CACHE_TTL_MS = 5 * 60_000;
 const PROBE_TIMEOUT_MS = 30_000;
 const cache: CacheEntry = {
     expiresAt: 0,
@@ -223,16 +219,7 @@ async function runCursorModelProbe(): Promise<ListCursorModelsResponse> {
         throw new Error('Cursor ACP transport is active');
     }
 
-    let leaseReleased = false;
-    const releaseLeaseOnce = (): void => {
-        if (leaseReleased) {
-            return;
-        }
-        leaseReleased = true;
-        releaseAgentCliSpawnLeaseSync();
-    };
-
-    return await new Promise((resolve, reject) => {
+    return new Promise<ListCursorModelsResponse>((resolve, reject) => {
         const child = spawn(getAgentLaunchCommand('cursor'), ['--list-models'], {
             env: process.env,
             stdio: ['ignore', 'pipe', 'pipe'],
@@ -251,7 +238,6 @@ async function runCursorModelProbe(): Promise<ListCursorModelsResponse> {
             }
             settled = true;
             clearTimeout(timeout);
-            releaseLeaseOnce();
             handler();
         };
 
@@ -286,13 +272,13 @@ async function runCursorModelProbe(): Promise<ListCursorModelsResponse> {
                 });
             });
         });
-    });
+    }).finally(releaseAgentCliSpawnLeaseSync);
 }
 
-function applyInMemoryCache(response: ListCursorModelsResponse): ListCursorModelsResponse {
+function applyInMemoryCache(response: ListCursorModelsResponse, fresh = false): ListCursorModelsResponse {
     // Cache reads and live snapshots must never spawn a CLI just to fill SKU labels.
     // Only a cold discovery enriches the catalog; live sessions also seed it.
-    const shared = readSharedCursorModelsCache();
+    const shared = fresh ? null : readSharedCursorModelsCache();
     const enriched = attachCliSkusToResponse(response, shared?.cliModelSkus ?? []);
     if ((enriched.availableModels?.length ?? 0) > 0) {
         cache.expiresAt = Date.now() + CACHE_TTL_MS;
@@ -311,7 +297,7 @@ async function listCursorModelsWhileAcpActive(): Promise<ListCursorModelsRespons
     // Session child writes the on-disk cache; prefer it over this process's in-memory entry.
     const shared = readSharedCursorModelsCache();
     if (shared) {
-        return applyInMemoryCache(shared);
+        return shared;
     }
     if (cache.expiresAt > Date.now() && (cache.response.availableModels?.length ?? 0) > 0) {
         const shared = readSharedCursorModelsCache();
@@ -335,12 +321,12 @@ export async function listCursorModels(): Promise<ListCursorModelsResponse> {
     }
 
     if (cache.expiresAt > Date.now() && (cache.response.availableModels?.length ?? 0) > 0) {
-        return applyInMemoryCache(cache.response);
+        return cache.response;
     }
 
-    const shared = readSharedCursorModelsCache();
+    const shared = readSharedCursorModelsCache(CACHE_TTL_MS);
     if (shared) {
-        return applyInMemoryCache(shared);
+        return shared;
     }
 
     if (inflight) {
@@ -351,7 +337,7 @@ export async function listCursorModels(): Promise<ListCursorModelsResponse> {
         try {
             const acpResponse = await runCursorAcpModelProbe();
             if (cursorProbeResponseHasWireCatalog(acpResponse)) {
-                return applyInMemoryCache(await enrichCursorModelsWithCliSkus(acpResponse));
+                return applyInMemoryCache(await enrichCursorModelsWithCliSkus(acpResponse), true);
             }
 
             let probeResponse: ListCursorModelsResponse | null = null;
@@ -359,19 +345,13 @@ export async function listCursorModels(): Promise<ListCursorModelsResponse> {
                 probeResponse = await runCursorModelProbe();
                 // Never promote CLI `--list-models` slug catalogs into the ACP wire cache.
                 if (responseHasParameterizedWireIds(probeResponse)) {
-                    return applyInMemoryCache(await enrichCursorModelsWithCliSkus(probeResponse));
+                    return applyInMemoryCache(await enrichCursorModelsWithCliSkus(probeResponse), true);
                 }
             }
 
             // CLI `--list-models` returns slug ids without bracket params; never cache
             // those for the web picker (New Session would show only Default + current slug).
-            if (acpResponse.success) {
-                return acpResponse;
-            }
-            if (probeResponse?.success) {
-                return { success: true, availableModels: [], currentModelId: null };
-            }
-            return probeResponse ?? acpResponse;
+            return acpResponse;
         } catch (error) {
             return {
                 success: false,

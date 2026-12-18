@@ -1,4 +1,6 @@
-import type { AgentFlavor } from '@hapi/protocol'
+import { prettyModelName } from '@/lib/modelChipLabel'
+import { formatCodexReasoningEffortLabel } from '@/components/AssistantChat/codexReasoningEffortOptions'
+import { parseCursorSkuParamHints, parseCursorWireParams, type AgentFlavor } from '@hapi/protocol'
 import {
     buildCursorCatalogFromSources,
     buildCursorPickerState,
@@ -65,9 +67,33 @@ export function shouldShowNewSessionCursorVariantPicker(picker: CursorPickerStat
     return picker.mode === 'dual' && picker.showEffortPicker && picker.effortOptions.length > 1
 }
 
-/** Hardcoded cursor models: literal wire ids, no catalog lookup. Fast is the `-fast` suffix of these. */
-export const CURSOR_GROK_XHIGH_WIRE = 'grok-4.7-xhigh'
-export const CURSOR_COMPOSER_STANDARD_WIRE = 'composer-2.5'
+/** Keep an advertised launch id behind every chip, including on wire-only ACP versions. */
+export function cursorLaunchOptions(catalog: CursorModelCatalog, models: readonly CursorModelSummary[]) {
+    return Array.from(catalog.variantsByBase, ([base, variants]) => {
+        const first = variants.find(row => !cursorSelectionIsFast(row.wireId)) ?? variants[0]
+        const name = models.find(row => row.modelId === first.wireId)?.name
+        return { value: first.wireId, label: name && name !== base ? name : prettyModelName(base) }
+    })
+}
+
+/** Choose only variants offered for this base. Preserve Fast when the new level supports it. */
+export function cursorLaunchEfforts(catalog: CursorModelCatalog, model: string, defaultLabel: string) {
+    const base = catalog.wireToBase.get(model)
+    if (!base) return []
+    const levels = new Map<string, string>()
+    for (const { wireId } of catalog.variantsByBase.get(base) ?? []) {
+        const hints = wireId.includes('[') ? parseCursorWireParams(wireId) : parseCursorSkuParamHints(wireId)
+        const level = hints.effort ?? hints.reasoning_effort ?? hints.reasoning ?? ''
+        const previous = levels.get(level)
+        if (!previous || wireId === model || (cursorSelectionIsFast(previous) !== cursorSelectionIsFast(model)
+            && cursorSelectionIsFast(wireId) === cursorSelectionIsFast(model))) {
+            levels.set(level, wireId)
+        }
+    }
+    const order = ['', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+    return [...levels].sort(([a], [b]) => order.indexOf(a) - order.indexOf(b))
+        .map(([level, value]) => ({ value, label: level ? formatCodexReasoningEffortLabel(level) : defaultLabel }))
+}
 
 /** Only advertise Speed when discovery provides both wires for the same model/effort. */
 export function getCursorModelSpeedOptions(modelId: string, models: readonly CursorModelSummary[]): { standard: string; fast: string } | null {
@@ -89,17 +115,6 @@ export function getCursorModelSpeedOptions(modelId: string, models: readonly Cur
     return standard && fast ? { standard: standard.modelId, fast: fast.modelId } : null
 }
 
-/** Map the live Cursor model or its verbose display name onto a hardcoded quick pick. */
-export function resolveCursorQuickPickValue(
-    currentModelId: string | null | undefined,
-    defaultName: string | null | undefined
-): string | undefined {
-    const blob = `${currentModelId ?? ''}\n${defaultName ?? ''}`.toLowerCase()
-    if (/grok[- ]4[.-]7/.test(blob)) return CURSOR_GROK_XHIGH_WIRE
-    if (/composer[- ]2[.-]5/.test(blob)) return CURSOR_COMPOSER_STANDARD_WIRE
-    return undefined
-}
-
 /** Fast tier of the live Cursor selection, including parameterized `fast=true` wires. */
 export function cursorSelectionIsFast(
     modelId: string | null | undefined,
@@ -115,34 +130,6 @@ export function cursorSelectionIsFast(
     return /\bfast\b/i.test(defaultName ?? '')
 }
 
-export function isHardcodedCursorModelId(modelId: string | null | undefined): boolean {
-    if (!modelId) return false
-    const lower = modelId.toLowerCase()
-    const standard = lower.replace(/-fast$/, '')
-    return standard === CURSOR_GROK_XHIGH_WIRE || standard === CURSOR_COMPOSER_STANDARD_WIRE
-}
-export function resolveCursorDefaultModelId(catalog: CursorModelCatalog): string | null {
-    const wires: string[] = []
-    for (const variants of catalog.variantsByBase.values()) {
-        for (const entry of variants) wires.push(entry.wireId)
-    }
-    const lower = (s: string) => s.toLowerCase()
-    const isGrok47 = (w: string) => lower(w).includes('grok-4.7') || lower(w).includes('grok-4-7')
-    const isExtraHigh = (w: string) => lower(w).includes('extra-high') || lower(w).includes('extra_high') || lower(w).includes('extrahigh') || lower(w).includes('xhigh')
-    const grok47 = wires.filter(isGrok47)
-    if (grok47.length === 0) return null
-    return grok47.find(isExtraHigh) ?? grok47.find((w) => lower(w).includes('high')) ?? grok47[0]
-}
-
-/** Quick-pick wire for cursor: composer-2.5 fast variant, shown as a chip like gpt-6-luna. */
-export function resolveCursorQuickPickFastId(catalog: CursorModelCatalog): string | null {
-    const wires: string[] = []
-    for (const variants of catalog.variantsByBase.values()) {
-        for (const entry of variants) wires.push(entry.wireId)
-    }
-    const lower = (s: string) => s.toLowerCase()
-    return wires.find((w) => lower(w).includes('composer-2.5') && (lower(w).includes('fast=true') || lower(w).endsWith('-fast'))) ?? null
-}
 export function resolveNewSessionCursorBaseSelectValue(
     picker: CursorPickerState,
     cursorSelectedBase: string

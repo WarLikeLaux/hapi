@@ -1,5 +1,9 @@
 import { isCursorAcpCatalogModelId } from '@hapi/protocol';
-import { createCursorAcpBackend } from '@/cursor/utils/cursorAcpBackend';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { AcpSdkBackend } from '@/agent/backends/acp';
+import { getAgentLaunchCommand } from '@/agent/agentLaunchCommand';
 import { buildCursorModelsSnapshotFromAcp } from '@/cursor/utils/cursorAcpModelsSnapshot';
 import type { ListCursorModelsResponse } from './cursorModels';
 import { getErrorMessage } from './rpcResponses';
@@ -12,14 +16,21 @@ function hasAcpWireCatalog(response: ListCursorModelsResponse): boolean {
  * Short-lived `agent acp` subprocess: `initialize` + `session/new` to capture the
  * Zed-style wire catalog. Used for New Session when no on-disk ACP cache exists.
  */
-export async function runCursorAcpModelProbe(cwd?: string): Promise<ListCursorModelsResponse> {
-    const resolvedCwd = cwd?.trim() || process.cwd();
-    const backend = createCursorAcpBackend({ cwd: resolvedCwd });
+export async function runCursorAcpModelProbe(): Promise<ListCursorModelsResponse> {
+    // Cursor requires workspace trust even for session/new without a prompt.
+    // Scope --trust to a private, empty directory, never the runner's project.
+    const cwd = await mkdtemp(join(tmpdir(), 'hapi-cursor-probe-'));
+    const backend = new AcpSdkBackend({
+        command: getAgentLaunchCommand('cursor'),
+        args: ['--trust', 'acp'],
+        spawnCwd: cwd,
+        flavor: 'cursor'
+    });
 
     try {
         await backend.initialize();
         const sessionId = await backend.newSession({
-            cwd: resolvedCwd,
+            cwd,
             mcpServers: []
         });
         const snapshot = buildCursorModelsSnapshotFromAcp(backend, sessionId);
@@ -44,6 +55,7 @@ export async function runCursorAcpModelProbe(cwd?: string): Promise<ListCursorMo
         };
     } finally {
         await backend.disconnect().catch(() => undefined);
+        await rm(cwd, { recursive: true, force: true });
     }
 }
 

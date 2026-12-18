@@ -37,8 +37,6 @@ export function useQuotas(args: { api: ApiClient | null; enabled?: boolean }): {
         snapshots,
         isLoading: enabled && query.isLoading,
         error: query.error instanceof Error ? query.error.message : null,
-        refetch: () => {
-            void query.refetch()
-        },
+        refetch: query.refetch,
     }
 }

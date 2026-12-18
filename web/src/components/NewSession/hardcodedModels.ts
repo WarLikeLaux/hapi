@@ -23,8 +23,7 @@ export const AGY_QUICK_MODEL_ID = 'gemini-3.8-flash'
 export const AGY_HIGH_MODEL_ID = `${AGY_QUICK_MODEL_ID}-high`
 export const AGY_HIGH_MODEL_LABEL = 'Gemini 3.8 Flash (High)'
 
-/** Keep Flash as the native default; use a full id to bypass Claude aliases. */
-export const CLAUDE_GLM_HARDCODED_LABEL = 'GLM 5.3 Flash'
+/** Used only by the GLM-branded in-session composer. */
 export const CLAUDE_GLM_MODEL_ID = 'glm-5.3'
 export const CLAUDE_GLM_MODEL_LABEL = 'GLM 5.3'
 

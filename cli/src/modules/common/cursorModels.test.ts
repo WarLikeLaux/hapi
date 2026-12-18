@@ -1,6 +1,6 @@
 import { afterAll, afterEach, describe, expect, test, vi } from 'vitest'
 import { setCursorAcpModelsSnapshot } from '@/cursor/utils/cursorAcpModelsBridge'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -363,6 +363,25 @@ describe('listCursorModels', () => {
         expect(acpProbeMock.runCursorAcpModelProbe.mock.calls.length).toBe(0);
     });
 
+    test('refreshes an expired disk catalog without reviving its removed variants', async () => {
+        writeSharedCursorModelsCache({
+            success: true, parameterized: true, currentModelId: null,
+            availableModels: [{ modelId: 'old' }, { modelId: 'live' }],
+            cliModelSkus: [{ modelId: 'live-low' }]
+        });
+        utimesSync(join(testHapiHome, 'cache', 'cursor-models.json'), 1, 1);
+        acpProbeMock.runCursorAcpModelProbe.mockResolvedValue({
+            success: true, parameterized: true, currentModelId: null,
+            availableModels: [{ modelId: 'live' }]
+        });
+        spawnMock.mockImplementation(() => { throw new Error('CLI unavailable'); });
+
+        const result = await listCursorModels();
+        expect(result.availableModels).toEqual([{ modelId: 'live' }]);
+        expect(result.cliModelSkus).toBeUndefined();
+        expect(readSharedCursorModelsCache()).toEqual(result);
+    });
+
     test('prefers ACP wire probe over CLI slug probe when cache is empty', async () => {
         acpProbeMock.runCursorAcpModelProbe.mockResolvedValue({
             success: true,
@@ -419,11 +438,8 @@ describe('listCursorModels', () => {
 
         const result = await listCursorModels();
 
-        expect(result).toEqual({
-            success: true,
-            availableModels: [],
-            currentModelId: null
-        });
+        expect(result).toEqual({ success: false, error: 'no acp' });
+        expect(readSharedCursorModelsCache()).toBeNull();
     });
 
     test('skips CLI slug probe when spawn lease is held after guard reads inactive', async () => {

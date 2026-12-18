@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { CursorModelsResponse } from '@hapi/protocol/apiTypes';
 import { resolveHapiHomeDir } from '@/configuration';
@@ -31,13 +31,14 @@ type SharedCacheEnvelope = {
 };
 
 /** Cross-process catalog for New Session while an ACP lock blocks `agent --list-models`. */
-export function readSharedCursorModelsCache(): CursorModelsResponse | null {
+export function readSharedCursorModelsCache(maxAgeMs?: number): CursorModelsResponse | null {
     const path = getSharedCachePath();
     if (!existsSync(path)) {
         return null;
     }
 
     try {
+        if (maxAgeMs !== undefined && Date.now() - statSync(path).mtimeMs >= maxAgeMs) return null;
         const parsed = JSON.parse(readFileSync(path, 'utf8')) as Partial<SharedCacheEnvelope> | null;
         if (!parsed || parsed.version !== SHARED_CACHE_VERSION) {
             return null;
