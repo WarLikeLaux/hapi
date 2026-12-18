@@ -3,7 +3,7 @@ import { getPiThinkingLevelOptions } from '@/components/AssistantChat/piThinking
 import { useTranslation } from '@/lib/use-translation'
 import { SelectControl } from '@/components/ui/select-control'
 import type { AgentType, CodexReasoningEffort, LaunchEffort } from './types'
-import { CLAUDE_EFFORT_OPTIONS, GROK_EFFORT_OPTIONS } from './types'
+import { GROK_EFFORT_OPTIONS } from './types'
 import { ChoiceLabel } from './ChoiceLabel'
 import { EffortChips } from './EffortChips'
 
@@ -21,7 +21,7 @@ export type EffortFieldProps = {
     /** Model-dependent launch-effort options (Grok). */
     grokOptions?: Array<{ value: string; label: string }>
     agyOptions?: Array<{ value: string; label: string }>
-    /** Launch-effort options the selected Claude model accepts; undefined = every level. */
+    /** Launch-effort options the selected Claude model accepts; undefined hides the control. */
     claudeOptions?: Array<{ value: string; label: string }>
     codexOptions?: Array<{ value: string; label: string }>
     opencodeOptions?: Array<{ value: string; label: string }>
@@ -34,7 +34,7 @@ export type EffortFieldProps = {
  * configuration descriptor (see shared/src/agentConfig.ts).
  *
  * One component serves every flavor with an `effort` field:
- * - Claude: the selected model's launch-effort levels, or every level when unknown.
+ * - Claude: the selected model's launch-effort levels when known.
  * - Grok: model-dependent launch-effort levels.
  * - Pi: model-dependent thinking levels (filtered by the selected model's
  *   thinkingLevelMap; hidden when the model cannot reason).
@@ -43,14 +43,14 @@ export type EffortFieldProps = {
  */
 export function EffortField(props: EffortFieldProps) {
     const { t } = useTranslation()
-    if (props.agent === 'codex' || props.agent === 'opencode') {
-        const options = props.agent === 'codex' ? props.codexOptions : props.opencodeOptions
+    if (props.agent === 'codex' || props.agent === 'opencode' || props.agent === 'claude') {
+        const options = props.claudeOptions ?? (props.agent === 'codex' ? props.codexOptions : props.opencodeOptions)
         if (!options?.length && !props.catalogStatus) return null
         return (
             <section className="flex min-w-0 items-center gap-2 p-2 sm:gap-3 sm:p-3" role="group" aria-label={t('newSession.effort')}>
                 <ChoiceLabel kind="effort" />
                 {options?.length ? (
-                    <EffortChips options={options} value={props.reasoningEffort} disabled={props.isDisabled} onChange={props.onReasoningEffortChange} />
+                    <EffortChips options={options} value={props.claudeOptions ? props.effort : props.reasoningEffort} disabled={props.isDisabled} onChange={props.claudeOptions ? props.onEffortChange : props.onReasoningEffortChange} />
                 ) : <span role="status" className="text-xs text-[var(--app-hint)]">
                     {props.catalogStatus === 'loading' ? t('loading') : t('newSession.effortUnavailable')}
                     {props.onRetry ? <button type="button" className="ml-2 underline" disabled={props.isDisabled} onClick={props.onRetry}>{t('button.retry')}</button> : null}
@@ -79,7 +79,7 @@ export function EffortField(props: EffortFieldProps) {
             ...getPiThinkingLevelOptions(props.effort, props.piSelectedModel?.thinkingLevelMap)
         ]
     } else {
-        options = props.claudeOptions ?? CLAUDE_EFFORT_OPTIONS
+        return null
     }
 
     return (

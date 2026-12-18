@@ -2,6 +2,8 @@ import type { CursorModelsResponse } from '@hapi/protocol/apiTypes';
 import {
     CURSOR_AUTO_MODEL_ID,
     cursorSpawnModelId,
+    cursorCliSkuBaseId,
+    cursorModelBaseMatches,
     isCursorAutoModelId,
     parseCursorAvailableModelsFromRejection,
     remapStaleCursorModelId
@@ -43,7 +45,15 @@ export function resolveCursorSpawnModel(
     }
     const trimmed = pinned;
 
-    const cached = catalogEntriesFromCursorModelsResponse(readSharedCursorModelsCache());
+    const catalog = readSharedCursorModelsCache();
+    // Some models exist only in the ACP picker. Cursor rejects their id on
+    // argv, so the launcher must select them over ACP after session/new.
+    if (catalog?.parameterized && catalog.cliModelSkus?.length
+        && catalog.availableModels?.some(row => row.modelId === trimmed)
+        && !catalog.cliModelSkus.some(row => cursorModelBaseMatches(cursorCliSkuBaseId(row.modelId), trimmed))) {
+        return undefined;
+    }
+    const cached = catalogEntriesFromCursorModelsResponse(catalog);
     if (cached.length === 0) {
         return model;
     }

@@ -13,6 +13,18 @@ import {
 } from './run'
 
 describe('buildCliArgs', () => {
+    it('passes Claude effort separately and preserves the exact Cursor variant', () => {
+        const claude = buildCliArgs('claude', { directory: '/tmp', model: 'sonnet', effort: 'high' })
+        expect(claude.slice(claude.indexOf('--model'), claude.indexOf('--model') + 4))
+            .toEqual(['--model', 'sonnet', '--effort', 'high'])
+        const cursor = buildCliArgs('cursor', { directory: '/tmp', model: 'grok-4.7-xhigh-fast' })
+        expect(cursor[cursor.indexOf('--model') + 1]).toBe('grok-4.7-xhigh-fast')
+        expect(cursor).not.toContain('--effort')
+        for (const agent of ['claude', 'cursor'] as const) {
+            expect(buildCliArgs(agent, { directory: '/tmp' })).not.toContain('--model')
+        }
+    })
+
     it('adds --permission-mode for valid permission mode', () => {
         const args = buildCliArgs('claude', {
             directory: '/tmp',

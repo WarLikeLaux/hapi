@@ -25,6 +25,8 @@ function render(ui: ReactNode) {
     })
 }
 
+const discoveredGlm = { value: 'glm-5.3', displayName: 'GLM 5.3', effortLevels: [] }
+
 const mocks = vi.hoisted(() => ({
     popularModels: [] as Array<{ agent: 'codex' | 'cursor' | 'opencode'; model: string; sessionCount: number; lastUsedAt: number }>,
     narrowViewport: false,
@@ -382,7 +384,7 @@ vi.mock('./AgyModelSelector', () => ({
 vi.mock('./EffortField', async (importOriginal) => {
     const { EffortField } = await importOriginal<typeof import('./EffortField')>()
     return {
-        EffortField: (props: Parameters<typeof EffortField>[0]) => props.agent === 'codex' || props.agent === 'opencode'
+        EffortField: (props: Parameters<typeof EffortField>[0]) => props.agent === 'codex' || props.agent === 'opencode' || props.agent === 'claude'
             ? <EffortField {...props} />
             : <div data-testid="launch-effort">{props.effort}</div>
     }
@@ -1660,6 +1662,7 @@ describe('NewSession launch preferences', () => {
 
     it('keeps the restored GLM draft after model preferences load', async () => {
         setClaudeGlmBranded(true)
+        mocks.claudeModels = [discoveredGlm]
         mocks.modelPreferences = [{ agent: 'claude', modelId: 'glm-5.3', pinned: true, alias: null }]
         saveNewSessionFormDraft({
             agent: 'claude', model: 'glm-5.3', cursorSelectedBase: 'auto', machineId: 'machine-1',
@@ -1677,6 +1680,7 @@ describe('NewSession launch preferences', () => {
 
     it('does not attribute the previous GLM model to Codex while its catalog is loading', async () => {
         setClaudeGlmBranded(true)
+        mocks.claudeModels = [discoveredGlm]
         mocks.modelPreferences = [
             { agent: 'claude', modelId: 'glm-5.3', pinned: true, alias: null },
             { agent: 'codex', modelId: 'gpt-6-luna', pinned: false, hidden: true, alias: null },
@@ -1695,6 +1699,7 @@ describe('NewSession launch preferences', () => {
 
     it('keeps the selected Codex model when its catalog fails after switching from GLM', async () => {
         setClaudeGlmBranded(true)
+        mocks.claudeModels = [discoveredGlm]
         mocks.modelPreferences = [{ agent: 'claude', modelId: 'glm-5.3', pinned: true, alias: null }]
         mocks.spawnSession.mockResolvedValue({ type: 'success', sessionId: 'codex-session' })
         const view = render(<NewSession api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
@@ -1712,6 +1717,7 @@ describe('NewSession launch preferences', () => {
 
     it('keeps the last model selected when agent switches are batched', async () => {
         setClaudeGlmBranded(true)
+        mocks.claudeModels = [discoveredGlm]
         mocks.spawnSession.mockResolvedValue({ type: 'success', sessionId: 'codex-session' })
         render(<NewSession api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
         await act(async () => {})
@@ -1727,6 +1733,7 @@ describe('NewSession launch preferences', () => {
 
     it('switches from GLM to Codex without carrying the GLM model into the selection or launch', async () => {
         setClaudeGlmBranded(true)
+        mocks.claudeModels = [discoveredGlm]
         mocks.modelPreferences = [
             { agent: 'claude', modelId: 'glm-5.3', pinned: true, alias: null },
             { agent: 'claude', modelId: 'auto', pinned: true, alias: null, showInAll: false },
@@ -1752,6 +1759,7 @@ describe('NewSession launch preferences', () => {
 
     it('uses configured agent order, visibility and first model with its saved speed', async () => {
         setClaudeGlmBranded(true)
+        mocks.claudeModels = [discoveredGlm]
         mocks.modelPreferences = [
             { agent: 'claude', modelId: 'glm-5.3', pinned: true, alias: null },
             { agent: 'codex', modelId: 'gpt-6.1-sol', pinned: true, alias: null, speed: 'standard' },
@@ -1773,18 +1781,19 @@ describe('NewSession launch preferences', () => {
     })
 
     it('applies Cursor speed separately for each chosen model', async () => {
-        mocks.cursorModels = [{ modelId: 'composer-2.5' }, { modelId: 'grok-4.7-xhigh' }]
-        mocks.cursorSkus = [{ modelId: 'composer-2.5-fast' }, { modelId: 'grok-4.7-xhigh-fast' }]
+        mocks.cursorModels = [{ modelId: 'composer-2.5' }, { modelId: 'grok-4.7' }]
+        mocks.cursorSkus = [{ modelId: 'composer-2.5-fast' }, { modelId: 'grok-4.7-xhigh' }, { modelId: 'grok-4.7-xhigh-fast' }]
         mocks.modelPreferences = [
             { agent: 'cursor', modelId: 'composer-2.5', pinned: true, alias: null, speed: 'fast' },
-            { agent: 'cursor', modelId: 'grok-4.7-xhigh', pinned: true, alias: null, speed: 'standard' }
+            { agent: 'cursor', modelId: 'grok-4.7', pinned: true, alias: null, speed: 'standard' }
         ]
         render(<NewSession api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
         await act(async () => {})
         await waitFor(() => expect(screen.getByRole('button', { name: 'Composer 2.5' })).toBeVisible())
         fireEvent.click(screen.getByRole('button', { name: 'Composer 2.5' }))
         await waitFor(() => expect(screen.getByRole('button', { name: 'misc.fastModeFast' })).toHaveAttribute('aria-pressed', 'true'))
-        fireEvent.click(screen.getByRole('button', { name: 'Grok 4.7 Extra High' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Grok 4.7' }))
+        fireEvent.click(screen.getByRole('button', { name: 'XHigh' }))
         await waitFor(() => expect(screen.getByRole('button', { name: 'misc.fastModeStandard' })).toHaveAttribute('aria-pressed', 'true'))
         fireEvent.click(screen.getByRole('button', { name: 'Composer 2.5' }))
         await waitFor(() => expect(screen.getByRole('button', { name: 'misc.fastModeFast' })).toHaveAttribute('aria-pressed', 'true'))
@@ -2079,6 +2088,7 @@ describe('NewSession launch preferences', () => {
 
     it('shows the curated models directly, filters them by agent and has no Other menu', async () => {
         setClaudeGlmBranded(true)
+        mocks.claudeModels = [discoveredGlm]
         render(<NewSession api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
         await act(async () => {})
         expect(screen.queryByRole('button', { name: 'newSession.model.loadOptions' })).toBeNull()
@@ -2562,7 +2572,8 @@ describe('NewSession launch preferences', () => {
         await waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({ permissionMode: 'bypassPermissions' })))
     })
 
-    it('keeps the effort field and ignores remembered effort for Claude', async () => {
+    it('offers only discovered Claude efforts and ignores remembered effort', async () => {
+        mocks.claudeModels = [{ value: 'default', effortLevels: ['low', 'high'] }]
         savePreferredAgent('claude')
         savePreferredLaunchSettings('machine-1', 'claude', {
             model: 'auto',
@@ -2574,7 +2585,7 @@ describe('NewSession launch preferences', () => {
         render(<NewSession initialAgent="claude" api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
         await act(async () => {})
 
-        expect(screen.getByTestId('launch-effort')).toHaveTextContent('auto')
+        expect(screen.getByRole('button', { name: 'High' })).toHaveAttribute('aria-pressed', 'false')
         fireEvent.click(screen.getByTestId('create'))
 
         await waitFor(() => expect(mocks.onSuccess).toHaveBeenCalledWith('claude-session', true))
@@ -2606,9 +2617,11 @@ describe('NewSession launch preferences', () => {
         await act(async () => {})
 
         await waitFor(() => expect(getMachineCursorModels).toHaveBeenCalledTimes(1))
-        expect(screen.getByRole('button', { name: 'Composer 2.5' })).toHaveAttribute('aria-pressed', 'true')
+        expect(screen.queryByRole('button', { name: 'Composer 2.5' })).toBeNull()
+        expect(screen.getByRole('button', { name: 'newSession.model.agentDefault', description: 'Cursor' })).toHaveAttribute('aria-pressed', 'true')
         expect(screen.queryByRole('button', { name: 'misc.fastModeFast' })).toBeNull()
-        fireEvent.click(screen.getByRole('button', { name: 'Grok 4.7 Extra High' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Grok 4.7' }))
+        fireEvent.click(screen.getByRole('button', { name: 'XHigh' }))
         expect(getMachineOpencodeModelVariants.mock.calls.length).toBe(0)
         await waitFor(() => expect(screen.getByTestId('create')).toBeEnabled())
         fireEvent.click(screen.getByTestId('create'))
@@ -2633,7 +2646,7 @@ describe('NewSession launch preferences', () => {
         await act(async () => {})
 
         await waitFor(() => expect(screen.getByTestId('create')).toBeEnabled())
-        expect(getMachineCursorModels.mock.calls.length).toBe(0)
+        expect(getMachineCursorModels).toHaveBeenCalledTimes(1) // All agents also shows discovered Cursor choices
         await waitFor(() => expect(mocks.opencodeModelsEnabled).toBe(true))
         await waitFor(() => expect(getMachineOpencodeModelsForCwd).toHaveBeenCalledTimes(1))
         expect(screen.queryByRole('button', { name: 'newSession.model.loadOptions' })).toBeNull()
@@ -3136,17 +3149,40 @@ describe('NewSession launch preferences', () => {
         expect(mocks.spawnSession).toHaveBeenCalledTimes(1)
     })
 
+    it('does not launch a stale pinned Claude model when discovery returns no catalog', async () => {
+        mocks.claudeModels = []
+        mocks.modelPreferences = [{ agent: 'claude', modelId: 'glm-5.3', pinned: true, alias: null }]
+        render(<NewSession initialAgent="claude" api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
+        await screen.findByText('newSession.model.loadFailed')
+        expect(screen.queryByRole('button', { name: /glm-5.3/i })).toBeNull()
+        expect(screen.queryByRole('group', { name: 'newSession.effort' })).toBeNull()
+        fireEvent.click(screen.getByTestId('create'))
+        await waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({ agent: 'claude', model: undefined, effort: undefined })))
+    })
+
+    it('launches a Claude model and effort from the same machine catalog', async () => {
+        mocks.claudeModels = [{ value: 'sonnet', displayName: 'Native Sonnet', effortLevels: ['high'] }]
+        render(<NewSession initialAgent="claude" api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
+        fireEvent.click(await screen.findByRole('button', { name: 'Native Sonnet' }))
+        fireEvent.click(screen.getByRole('button', { name: 'High' }))
+        fireEvent.click(screen.getByTestId('create'))
+        await waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({ agent: 'claude', model: 'sonnet', effort: 'high' })))
+    })
+
     it('uses the live Claude catalog and hides effort for a model with no effort levels', async () => {
         setClaudeGlmBranded(false)
         mocks.claudeModels = [
             { value: 'default', effortLevels: ['high'] },
             { value: 'haiku', displayName: 'Native Haiku', effortLevels: [] }
         ]
-        mocks.nextModelValue = 'haiku'
-        render(<NewSession initialAgent="claude" api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
-        await waitFor(() => expect(screen.getByTestId('model-options')).toHaveTextContent('Native Haiku'))
-        fireEvent.click(screen.getByTestId('model'))
-        await waitFor(() => expect(screen.queryByTestId('launch-effort')).toBeNull())
+        mocks.modelPreferences = [{ agent: 'claude', modelId: 'glm-5.3', pinned: true, alias: null }]
+        render(<NewSession initialAgent="claude" api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
+        await screen.findByRole('button', { name: 'Native Haiku' })
+        expect(screen.queryByTestId('model')).toBeNull()
+        expect(screen.queryByRole('button', { name: 'glm-5.3' })).toBeNull()
+        fireEvent.click(screen.getByRole('button', { name: 'High' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Native Haiku' }))
+        expect(screen.queryByRole('group', { name: 'newSession.effort' })).toBeNull()
         fireEvent.click(screen.getByTestId('create'))
         await waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({ agent: 'claude', model: 'haiku', effort: undefined })))
     })
@@ -3663,6 +3699,7 @@ describe('NewSession GLM-branded claude', () => {
         mocks.codexTerraName = 'GPT-6.1 Terra'
         mocks.codexDefaultModelId = 'gpt-6.1-sol'
         mocks.cursorModelsError = null
+        mocks.claudeModels = []
         mocks.cursorCurrentModelId = null
         mocks.useRealCatalogHooks = false
         localStorage.clear()
@@ -3675,24 +3712,25 @@ describe('NewSession GLM-branded claude', () => {
             exists: { 'C:\\repo': true }
         }))
         setClaudeGlmBranded(true)
+        mocks.claudeModels = [discoveredGlm]
     })
 
     afterEach(() => {
         setClaudeGlmBranded(false)
     })
 
-    it.each([false, true])('launches explicit GLM 5.3, returning to Flash: %s', async (returnToFlash) => {
+    it.each([false, true])('launches explicit GLM 5.3, returning to native default: %s', async (returnToDefault) => {
         savePreferredAgent('claude')
         mocks.spawnSession.mockResolvedValue({ type: 'success', sessionId: 'claude-session' })
         render(<NewSession initialAgent="claude" api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
         await act(async () => {})
-        expect(screen.getByRole('button', { name: 'GLM 5.3 Flash' })).toHaveAttribute('aria-pressed', 'true')
+        expect(screen.getByRole('button', { name: 'newSession.model.agentDefault', description: 'GLM' })).toHaveAttribute('aria-pressed', 'true')
         fireEvent.click(screen.getByRole('button', { name: 'GLM 5.3' }))
         await waitFor(() => expect(screen.getByRole('button', { name: 'GLM 5.3' })).toHaveAttribute('aria-pressed', 'true'))
-        if (returnToFlash) fireEvent.click(screen.getByRole('button', { name: 'GLM 5.3 Flash' }))
+        if (returnToDefault) fireEvent.click(screen.getByRole('button', { name: 'newSession.model.agentDefault', description: 'GLM' }))
         fireEvent.click(screen.getByTestId('create'))
         await waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({
-            agent: 'claude', model: returnToFlash ? undefined : 'glm-5.3'
+            agent: 'claude', model: returnToDefault ? undefined : 'glm-5.3'
         })))
     })
 
@@ -3730,6 +3768,7 @@ describe('NewSession fork launch defaults', () => {
         mocks.codexTerraName = 'GPT-6.1 Terra'
         mocks.codexDefaultModelId = 'gpt-6.1-sol'
         mocks.cursorModelsError = null
+        mocks.claudeModels = []
         mocks.cursorCurrentModelId = null
         mocks.useRealCatalogHooks = false
         localStorage.clear()
@@ -3748,8 +3787,8 @@ describe('NewSession fork launch defaults', () => {
             ...['agy', 'claude', 'codex', 'dsh', 'copilot', 'cursor', 'grok', 'kimi', 'opencode', 'pi']
                 .map((agent) => ({ agent, available: true, defaultModelName: undefined }))
         )
-        mocks.cursorModels = [{ modelId: 'composer-2.5' }, { modelId: 'grok-4.7-xhigh' }]
-        mocks.cursorSkus = [{ modelId: 'composer-2.5-fast' }, { modelId: 'grok-4.7-xhigh-fast' }]
+        mocks.cursorModels = [{ modelId: 'composer-2.5' }, { modelId: 'grok-4.7' }]
+        mocks.cursorSkus = [{ modelId: 'composer-2.5-fast' }, { modelId: 'grok-4.7-xhigh' }, { modelId: 'grok-4.7-xhigh-fast' }]
         mocks.cursorModelsLoading = false
         mocks.agyModels = [{ modelId: 'gemini-3.6-flash-low', name: 'Gemini 3.6 Flash (Low)' }]
         savePreferredAgent('codex')
@@ -3900,8 +3939,8 @@ describe('NewSession fork launch defaults', () => {
     })
 
     it.each([
-        { label: 'Grok 4.7 Extra High', model: 'grok-4.7-xhigh-fast', speed: 'fast' },
-        { label: 'Grok 4.7 Extra High', model: 'grok-4.7-xhigh', speed: 'standard' },
+        { label: 'Grok 4.7', model: 'grok-4.7-xhigh-fast', speed: 'fast' },
+        { label: 'Grok 4.7', model: 'grok-4.7-xhigh', speed: 'standard' },
         { label: 'Composer 2.5', model: 'composer-2.5-fast', speed: 'fast' },
         { label: 'Composer 2.5', model: 'composer-2.5', speed: 'standard' },
     ])('launches Cursor $label with $speed and YOLO', async ({ label, model, speed }) => {
@@ -3910,8 +3949,11 @@ describe('NewSession fork launch defaults', () => {
         render(<NewSession initialAgent="cursor" api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\\repo" onSuccess={mocks.onSuccess} onCancel={() => { }} />)
         await act(async () => {})
 
+        expect(screen.queryByText('cursorImport.inline.title')).toBeNull()
+        expect(screen.queryByRole('button', { name: 'cursorImport.inline.choose' })).toBeNull()
         fireEvent.click(screen.getByRole('button', { name: label }))
         expect(screen.getByRole('button', { name: label })).toHaveAttribute('aria-pressed', 'true')
+        if (model.includes('xhigh')) fireEvent.click(screen.getByRole('button', { name: 'XHigh' }))
         expect(screen.getByRole('button', { name: 'misc.fastModeStandard' })).toHaveAttribute('aria-pressed', 'true')
         if (speed === 'fast') fireEvent.click(screen.getByRole('button', { name: 'misc.fastModeFast' }))
         expect(screen.queryByText('newSession.yolo')).toBeNull()
@@ -3924,8 +3966,8 @@ describe('NewSession fork launch defaults', () => {
 
     it('keeps a restored Cursor effort when enabling advertised Fast', async () => {
         savePreferredAgent('cursor')
-        mocks.cursorModels = [{ modelId: 'grok-4.7-high' }]
-        mocks.cursorSkus = [{ modelId: 'grok-4.7-high-fast' }]
+        mocks.cursorModels = [{ modelId: 'grok-4.7' }]
+        mocks.cursorSkus = [{ modelId: 'grok-4.7-high' }, { modelId: 'grok-4.7-high-fast' }]
         saveNewSessionFormDraft({
             agent: 'cursor', model: 'grok-4.7-high', cursorSelectedBase: 'auto', machineId: 'machine-1',
             effort: 'auto', modelReasoningEffort: 'default', serviceTier: 'standard', collaborationMode: 'default',
@@ -3979,7 +4021,7 @@ describe('NewSession fork launch defaults', () => {
         await waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({ agent, model: agent === 'codex' ? 'gpt-6-luna' : undefined, serviceTier: undefined })))
     })
 
-    it('maps the verbose Cursor default onto Grok and keeps Standard/Fast', async () => {
+    it('keeps Cursor native default distinct from an explicit Grok effort and speed', async () => {
         savePreferredAgent('cursor')
         mocks.availableAgents.find((entry) => entry.agent === 'cursor')!.defaultModelName = 'Grok 4.7 256K Extra High Fast'
         mocks.cursorCurrentModelId = 'grok-4.7[fast=true,reasoning_effort=xhigh]'
@@ -3990,14 +4032,12 @@ describe('NewSession fork launch defaults', () => {
         await act(async () => {})
         fireEvent.click(screen.getByRole('radio', { name: 'Cursor' }))
 
-        const grok = screen.getByRole('button', { name: 'Grok 4.7 Extra High' })
-        expect(grok).toHaveAttribute('aria-pressed', 'true')
-        expect(grok).toHaveTextContent('Grok 4.7')
-        expect(grok).not.toHaveTextContent('256')
-        expect(grok.querySelector('svg')).toBeNull()
-        expect(screen.queryByRole('button', { name: /256/ })).toBeNull()
-        expect(screen.getByRole('button', { name: 'Composer 2.5' })).toHaveAttribute('aria-pressed', 'false')
-        expect(screen.getByRole('button', { name: 'misc.fastModeFast' })).toHaveAttribute('aria-pressed', 'true')
+        expect(screen.getByRole('button', { name: 'newSession.model.agentDefault' })).toHaveAttribute('aria-pressed', 'true')
+        const grok = screen.getByRole('button', { name: 'Grok 4.7' })
+        expect(grok).toHaveAttribute('aria-pressed', 'false')
+        fireEvent.click(grok)
+        fireEvent.click(screen.getByRole('button', { name: 'XHigh' }))
+        fireEvent.click(screen.getByRole('button', { name: 'misc.fastModeFast' }))
         fireEvent.click(screen.getByRole('button', { name: 'misc.fastModeStandard' }))
         fireEvent.click(screen.getByTestId('create'))
         await waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({
@@ -4042,6 +4082,7 @@ describe('NewSession fork launch defaults', () => {
 
     it.each([true, false])('orders model groups by agent regardless of usage (MiniMax available: %s)', async minimaxAvailable => {
         setClaudeGlmBranded(true)
+        mocks.claudeModels = [discoveredGlm]
         mocks.availableAgents.push({ agent: 'minimax', available: minimaxAvailable, defaultModelName: 'MiniMax M3.1-Flash-Preview' })
         mocks.popularModels = [
             { agent: 'cursor', model: 'composer-2.5', sessionCount: 20, lastUsedAt: 200 },
@@ -4050,7 +4091,7 @@ describe('NewSession fork launch defaults', () => {
         render(<NewSession api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
         await act(async () => {})
         const choices = screen.getByRole('region', { name: 'newSession.model' })
-        expect(within(choices).getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual(['GPT-6.1 Terra', 'GPT-6 Sol', 'GPT-6.1 Sol', 'GPT-6 Luna', 'GLM 5.3 Flash', 'GLM 5.3', 'Gemini 4 Argon', 'Muse Spark 1.3', 'DeepSeek V4.1 Flash', 'Gemini 3.8 Flash (High)', 'Grok 4.7 Extra High', 'Composer 2.5', ...(minimaxAvailable ? ['MiniMax M3.1-Flash-Preview'] : [])])
+        expect(within(choices).getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual(['GPT-6.1 Terra', 'GPT-6 Sol', 'GPT-6.1 Sol', 'GPT-6 Luna', 'newSession.model.agentDefault', 'GLM 5.3', 'Gemini 4 Argon', 'Muse Spark 1.3', 'DeepSeek V4.1 Flash', 'Gemini 3.8 Flash (High)', 'newSession.model.agentDefault', 'Composer 2.5', 'Grok 4.7', ...(minimaxAvailable ? ['MiniMax M3.1-Flash-Preview'] : [])])
         expect(screen.getByRole('button', { name: 'GPT-6.1 Terra' })).toHaveAttribute('aria-pressed', 'true')
         expect(screen.getByRole('button', { name: 'GPT-6.1 Terra' }).querySelector('svg')).not.toBeNull()
         expect(screen.getByRole('button', { name: 'GPT-6 Luna' })).toBeVisible()

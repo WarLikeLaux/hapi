@@ -29,26 +29,25 @@ export function useCursorModelsForMachine(args: {
             if (!machineId) {
                 throw new Error('Cursor models target unavailable')
             }
-            return await api.getMachineCursorModels(machineId)
+            const response = await api.getMachineCursorModels(machineId)
+            if (!response.success || !response.availableModels?.length) {
+                throw new Error(response.error ?? 'No Cursor models returned')
+            }
+            return response
         },
         enabled,
-        staleTime: 30 * 60_000,
+        staleTime: 60_000,
         gcTime: 24 * 60 * 60_000,
         retry: false,
     })
 
+    const catalog = enabled && !query.error ? query.data : undefined
     return {
-        availableModels: query.data?.availableModels ?? [],
-        cliModelSkus: query.data?.cliModelSkus ?? [],
-        currentModelId: query.data?.currentModelId ?? null,
+        availableModels: catalog?.availableModels ?? [],
+        cliModelSkus: catalog?.cliModelSkus ?? [],
+        currentModelId: catalog?.currentModelId ?? null,
         isLoading: enabled && query.isLoading,
-        error: !enabled ? null : query.data?.success === false
-            ? (query.data.error ?? 'Failed to load Cursor models')
-            : query.error instanceof Error
-                ? query.error.message
-                : query.error
-                    ? 'Failed to load Cursor models'
-                    : null,
+        error: enabled ? query.error?.message ?? null : null,
         refetch: () => {
             void query.refetch()
         }

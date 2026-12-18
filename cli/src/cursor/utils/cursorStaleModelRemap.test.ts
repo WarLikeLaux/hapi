@@ -14,6 +14,19 @@ describe('cursorStaleModelRemap', () => {
         _resetSharedCursorModelsCacheForTests();
     });
 
+    it('defers ACP-only bases to session config while preserving CLI variants', () => {
+        writeSharedCursorModelsCache({
+            success: true,
+            parameterized: true,
+            availableModels: [{ modelId: 'acp-only' }, { modelId: 'dual' }],
+            cliModelSkus: [{ modelId: 'dual-high' }],
+            currentModelId: null
+        });
+        expect(resolveCursorSpawnModel('acp-only')).toBeUndefined();
+        expect(resolveCursorSpawnModel('dual-high')).toBe('dual-high');
+        expect(resolveCursorSpawnModel('dual')).toBe('dual');
+    });
+
     it('pre-spawns with a remapped model when shared cache has cursor-grok skus', () => {
         writeSharedCursorModelsCache({
             success: true,

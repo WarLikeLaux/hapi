@@ -1,9 +1,4 @@
 import { randomId } from '@/lib/randomId'
-import { CursorImportActions } from './CursorImportActions'
-import { CursorSessionImportDialog } from '@/components/CursorSessionImportDialog'
-import { useLocalSessionImport } from '@/hooks/useLocalSessionImport'
-import type { LocalSessionImportApi, LocalSessionListItem } from '@/lib/localSessionImport'
-import { apiErrorMessage } from '@/api/client'
 import { useProjectPreferences } from '@/hooks/useProjectPreferences'
 import { useSessionManager } from './ManagerNavigation'
 import { ManagerTabs } from './ManagerTabs'
@@ -11,7 +6,7 @@ import { ProjectManager } from './ProjectManager'
 import { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { ApiClient } from '@/api/client'
 import type { CodexDuplicateSessionGroup, CodexLocalSessionSummary, Machine, OpencodeLocalSessionSummary, PiLocalSessionSummary, Session } from '@/types/api'
-import { MUSE_SPARK_MODEL_ID, getClaudeModelChoices, getClaudeEffortLevelsForModel, resolveClaudeEffortForModel, getDefaultOpencodeReasoningEffort, getDeprecatedOpencodeModelReplacement, isKnownFlavor, isRemovedAgyModel, resolveHapiYoloPermissionMode, type CodexCollaborationMode, type GrokPermissionMode, type PermissionMode, type CopilotAgentMode } from '@hapi/protocol'
+import { MUSE_SPARK_MODEL_ID, getClaudeModelChoices, getClaudeEffortLevelsForModel, getDefaultOpencodeReasoningEffort, getDeprecatedOpencodeModelReplacement, isKnownFlavor, isRemovedAgyModel, resolveHapiYoloPermissionMode, type CodexCollaborationMode, type GrokPermissionMode, type PermissionMode, type CopilotAgentMode } from '@hapi/protocol'
 import { CodexServiceTierSchema } from '@hapi/protocol/schemas'
 import { getCodexSpeedOptions, STANDARD_FAST_SPEEDS } from '@/components/AssistantChat/codexFastMode'
 import { formatCodexReasoningEffortLabel } from '@/components/AssistantChat/codexReasoningEffortOptions'
@@ -40,18 +35,14 @@ import { projectKey, useCreateSessionProjects } from './useCreateSessionProjects
 import { useSessionContextFilter } from '@/hooks/useSessionContextFilter'
 import { useSessionContextHubSync } from '@/hooks/useSessionContextHubSync'
 import { useTranslation } from '@/lib/use-translation'
-import { getClaudeGlmBranded, useClaudeGlmBranding } from '@/lib/claudeGlmBranding'
 import { getCodexModelReasoningEfforts, resolveCodexModel } from '@/lib/codexModelCapabilities'
 import { getSessionSpeedLabel } from '@/lib/sessionFastMode'
 import { getCodexModelDisplayName, getOpencodeModelDisplayName, modelChipText } from '@/lib/modelChipLabel'
 import {
     buildNewSessionCursorModelCatalog,
-    CURSOR_COMPOSER_STANDARD_WIRE,
-    CURSOR_GROK_XHIGH_WIRE,
-    cursorSelectionIsFast,
+    cursorLaunchOptions,
+    cursorLaunchEfforts,
     getCursorModelSpeedOptions,
-    isHardcodedCursorModelId,
-    resolveCursorQuickPickValue,
 } from './newSessionCursorModels'
 import {
     clearNewSessionFormDraft,
@@ -98,9 +89,6 @@ import {
     AGY_HIGH_MODEL_ID,
     AGY_HIGH_MODEL_LABEL,
     AGY_QUICK_MODEL_ID,
-    CLAUDE_GLM_HARDCODED_LABEL,
-    CLAUDE_GLM_MODEL_ID,
-    CLAUDE_GLM_MODEL_LABEL,
     CODEX_HARDCODED_OPTIONS,
     CODEX_DEFAULT_MODEL_ID,
     MINIMAX_HARDCODED_LABEL,
@@ -249,9 +237,6 @@ export function NewSession(props: {
     const [collaborationMode, setCollaborationMode] = useState<CodexCollaborationMode>('default')
     const [copilotAgentMode, setCopilotAgentMode] = useState<CopilotAgentMode>(() => editorDraft?.copilotAgentMode ?? continueFrom?.copilotAgentMode ?? 'interactive')
     const [yoloMode, setYoloMode] = useState(() => editorDraft?.yoloMode ?? loadPreferredYoloMode())
-    // Fork: when the hub brands claude as GLM (z.ai), the flavor has no
-    // meaningful effort control and the no-pick model is GLM 5.3 Flash.
-    const claudeGlmBranded = useClaudeGlmBranding()
     // Fork: YOLO is the launch default for every flavor — native-select
     // flavors start at their own YOLO-equivalent mode (claude/grok map to
     // bypassPermissions, codex family to yolo).
@@ -286,21 +271,6 @@ export function NewSession(props: {
     const [isBulkImportingOpencodeSessions, setIsBulkImportingOpencodeSessions] = useState(false)
     const [isOpencodeImportDialogOpen, setIsOpencodeImportDialogOpen] = useState(false)
     const opencodeLoadGenerationRef = useRef(0)
-    const cursorImportApiAdapter = useMemo<LocalSessionImportApi>(() => ({
-        getLocalSessions: (_flavor, cwd, adapterMachineId) => props.api.getCursorSessions(cwd ?? null, adapterMachineId ?? null),
-        importLocalSessions: (_flavor, payload) => props.api.importCursorSessions(payload)
-    }), [props.api])
-    const cursorImport = useLocalSessionImport({
-        api: cursorImportApiAdapter,
-        flavor: 'cursor',
-        directory,
-        machineId,
-        auto: false
-    })
-    const [selectedCursorImportSessionId, setSelectedCursorImportSessionId] = useState<string | null>(null)
-    const [isImportingCursorSession, setIsImportingCursorSession] = useState(false)
-    const [isBulkImportingCursorSessions, setIsBulkImportingCursorSessions] = useState(false)
-    const [isCursorImportDialogOpen, setIsCursorImportDialogOpen] = useState(false)
     const [isCreating, setIsCreating] = useState(false)
     const createInFlightRef = useRef(false)
     const [isBulkImportingCodexSessions, setIsBulkImportingCodexSessions] = useState(false)
@@ -321,8 +291,6 @@ export function NewSession(props: {
         || isBulkImportingPiSessions
         || isImportingOpencodeSession
         || isBulkImportingOpencodeSessions
-        || isImportingCursorSession
-        || isBulkImportingCursorSessions
     )
     const worktreeInputRef = useRef<HTMLInputElement>(null)
     const preserveRestoredDraftRef = useRef(Boolean(continueFrom || editorDraft))
@@ -582,15 +550,11 @@ export function NewSession(props: {
             setServiceTier('standard')
         }
     }, [agent, serviceTier])
-    useEffect(() => {
-        if (agent === 'claude' && claudeGlmBranded && model !== 'auto' && model !== CLAUDE_GLM_MODEL_ID) {
-            setModel('auto')
-        }
-    }, [agent, claudeGlmBranded, model])
+    const agentDefault = { value: 'auto', label: t('newSession.model.agentDefault') }
     const cursorModelsState = useCursorModelsForMachine({
         api: props.api,
         machineId,
-        enabled: Boolean(machineId) && (needsCatalog('cursor') || (managingAllModels && availableAgents.includes('cursor')))
+        enabled: Boolean(machineId) && (needsCatalog('cursor') || (manageAllModels && availableAgents.includes('cursor')))
     })
     const availableCursorCatalog = useMemo(
         () => buildNewSessionCursorModelCatalog(
@@ -600,52 +564,29 @@ export function NewSession(props: {
         ),
         [cursorModelsState.availableModels, cursorModelsState.cliModelSkus]
     )
-    const cursorEffectiveModel = model === 'auto' ? cursorModelsState.currentModelId : model
-    const cursorQuickPick = model === 'auto' || model === 'default[]'
-        ? resolveCursorQuickPickValue(cursorModelsState.currentModelId, configuredDefaultModelName)
+    const cursorOptions = useMemo(
+        () => cursorLaunchOptions(availableCursorCatalog, cursorModelsState.availableModels),
+        [availableCursorCatalog, cursorModelsState.availableModels]
+    )
+    const cursorModelOptions = [agentDefault, ...cursorOptions]
+    const cursorBase = availableCursorCatalog.wireToBase.get(model)
+    const cursorChoice = cursorBase
+        ? cursorOptions.find(option => availableCursorCatalog.wireToBase.get(option.value) === cursorBase)
         : undefined
-    const cursorSpeedLookup = cursorQuickPick ?? cursorEffectiveModel ?? 'auto'
+    const cursorEfforts = agent === 'cursor' ? cursorLaunchEfforts(availableCursorCatalog, model, t('newSession.model.default')) : []
     const cursorSpeedOptions = agent === 'cursor' && !cursorModelsState.isLoading && !cursorModelsState.error
-        ? getCursorModelSpeedOptions(cursorSpeedLookup, [...cursorModelsState.availableModels, ...cursorModelsState.cliModelSkus])
+        ? getCursorModelSpeedOptions(model, [...cursorModelsState.availableModels, ...cursorModelsState.cliModelSkus])
         : null
-    const cursorServiceTier = model === 'auto' || model === 'default[]'
-        ? (cursorSelectionIsFast(cursorModelsState.currentModelId, configuredDefaultModelName) ? 'fast' : 'standard')
-        : (cursorSpeedOptions?.fast === cursorEffectiveModel ? 'fast' : 'standard')
+    const cursorServiceTier = cursorSpeedOptions?.fast === model ? 'fast' : 'standard'
 
     useEffect(() => {
-        if (
-            agent !== 'cursor'
-            || cursorModelsState.isLoading
-            || cursorModelsState.error
-            || modelPreferences.loading
-        ) {
-            return
-        }
-        if (model !== 'auto' && model !== 'default[]' && !selectedCustomModel && !isHardcodedCursorModelId(model) && !availableCursorCatalog.wireToBase.has(model)
-            && ![...cursorModelsState.availableModels, ...cursorModelsState.cliModelSkus].some(option => option.modelId === model)) {
-            setModel('auto')
-            setCursorSelectedBase('auto')
-            return
-        }
-        if (
-            cursorSelectedBase !== 'auto'
-            && cursorSelectedBase !== 'default[]'
-            && !isHardcodedCursorModelId(model)
-            && !availableCursorCatalog.variantsByBase.has(cursorSelectedBase)
-        ) {
+        if (agent !== 'cursor' || cursorModelsState.isLoading) return
+        if (model !== 'auto' && !availableCursorCatalog.wireToBase.has(model)) setModel('auto')
+        if (cursorSelectedBase !== 'auto' && !availableCursorCatalog.variantsByBase.has(cursorSelectedBase)) {
             setCursorSelectedBase('auto')
         }
     }, [
-        agent,
-        selectedCustomModel,
-        modelPreferences.loading,
-        availableCursorCatalog,
-        cursorModelsState.error,
-        cursorModelsState.isLoading,
-        cursorModelsState.availableModels,
-        cursorModelsState.cliModelSkus,
-        cursorSelectedBase,
-        model
+        agent, availableCursorCatalog, cursorModelsState.isLoading, cursorSelectedBase, model
     ])
 
     const recentPaths = useMemo(
@@ -842,16 +783,20 @@ export function NewSession(props: {
     const agyGroup = agyGroups.find(group => group.value === agyBase)
     const savedAgyEffort = modelPreferences.preferences.find(row => row.agent === 'agy' && row.modelId === agyBase)?.reasoningEffort
 
-    const claudeModelsState = useClaudeModels({ api: props.api, machineId, enabled: needsCatalog('claude') && !claudeGlmBranded })
-    const claudeModelOptions = useMemo(() => {
-        const discovered = getClaudeModelChoices(claudeModelsState.availableModels)
-        return discovered.length ? [{ value: 'auto', label: t('newSession.model.default') }, ...discovered] : MODEL_OPTIONS.claude
-    }, [claudeModelsState.availableModels, t])
+    const claudeModelsState = useClaudeModels({
+        api: props.api, machineId,
+        enabled: needsCatalog('claude') || (manageAllModels && availableAgents.includes('claude'))
+    })
+    const claudeModelOptions = [agentDefault, ...getClaudeModelChoices(claudeModelsState.availableModels)]
+    const liveCatalog = agent === 'claude' ? claudeModelsState : agent === 'cursor' ? cursorModelsState : null
+    const isCatalogModel = agent === 'claude' ? claudeModelOptions.some(option => option.value === model)
+        : agent === 'cursor' ? Boolean(cursorChoice) : true
     const claudeEffortLevels = getClaudeEffortLevelsForModel(model === 'auto' ? null : model, claudeModelsState.availableModels)
     useEffect(() => {
-        if (agent === 'claude' && !claudeGlmBranded && effort !== 'auto'
-            && claudeEffortLevels && !claudeEffortLevels.includes(effort)) setEffort('auto')
-    }, [agent, claudeGlmBranded, effort, claudeEffortLevels])
+        if (agent !== 'claude' || claudeModelsState.isLoading) return
+        if (!isCatalogModel) setModel('auto')
+        if (effort !== 'auto' && !claudeEffortLevels?.includes(effort)) setEffort('auto')
+    }, [agent, isCatalogModel, claudeModelsState.isLoading, effort, claudeEffortLevels])
     const dshModelsState = useDshModelsForMachine({ api: props.api, machineId, enabled: agent === 'dsh' })
     const dshModelOptions = [{ value: 'auto', label: t('newSession.model.default') }, ...dshModelsState.availableModels.map(row => ({ value: row.modelId, label: row.name ?? row.modelId }))]
 
@@ -1223,18 +1168,6 @@ export function NewSession(props: {
         }
     }, [agent, machineId, props.api, trimmedDirectory, t])
 
-    useEffect(() => {
-        setSelectedCursorImportSessionId((current) => current && cursorImport.sessions.some((session) => session.id === current) ? current : null)
-    }, [cursorImport.sessions])
-
-    const formatCursorImportError = useCallback((code?: string, message?: string): string => {
-        if (!code) return message?.trim() || t('cursorImport.failed.body')
-        const key = `cursorImport.error.${code}` as const
-        const localized = t(key)
-        if (localized !== key) return localized
-        return message?.trim() || t('cursorImport.failed.body')
-    }, [t])
-
     const formatOpencodeImportError = useCallback((_code?: string, message?: string): string => {
         return message?.trim() || t('opencodeSync.failed.body')
     }, [t])
@@ -1559,66 +1492,6 @@ export function NewSession(props: {
         trimmedDirectory
     ])
 
-    const handleBulkImportCursorSessions = useCallback(async (sessionIds: string[]) => {
-        if (isBulkImportingCursorSessions || cursorImport.isLoading) return
-        setIsBulkImportingCursorSessions(true)
-        try {
-            const result = await props.api.importCursorSessions({
-                sessionIds,
-                cwd: trimmedDirectory || null,
-                machineId: cursorImport.machineId ?? machineId
-            })
-            const importedCount = result.results.filter((item) => item.hapiSessionId && !item.error && item.action === 'created').length
-            const failed = result.results.filter((item) => item.error)
-            if (importedCount > 0) {
-                addToast({
-                    title: t('cursorImport.success.title'),
-                    body: t('cursorImport.success.body', { n: importedCount }),
-                    sessionId: '',
-                    url: ''
-                })
-                await refetchSessions()
-                await cursorImport.refresh()
-            }
-            if (failed.length > 0) {
-                const first = failed[0]!.error!
-                addToast({
-                    title: t('cursorImport.failed.title'),
-                    body: t('cursorImport.failed.partial', {
-                        failed: failed.length,
-                        reason: formatCursorImportError(first.code, first.message)
-                    }),
-                    sessionId: '',
-                    url: ''
-                })
-                return
-            }
-            setIsCursorImportDialogOpen(false)
-            setSelectedCursorImportSessionId(null)
-        } catch (importError) {
-            addToast({
-                title: t('cursorImport.failed.title'),
-                body: apiErrorMessage(importError, t('cursorImport.failed.body')),
-                sessionId: '',
-                url: ''
-            })
-        } finally {
-            setIsBulkImportingCursorSessions(false)
-        }
-    }, [
-        addToast,
-        cursorImport.isLoading,
-        cursorImport.machineId,
-        cursorImport.refresh,
-        formatCursorImportError,
-        isBulkImportingCursorSessions,
-        machineId,
-        props.api,
-        refetchSessions,
-        t,
-        trimmedDirectory
-    ])
-
     const selectedCodexImportSession = useMemo(
         () => codexImportSessions.find((session) => session.id === selectedCodexImportSessionId) ?? null,
         [codexImportSessions, selectedCodexImportSessionId]
@@ -1631,17 +1504,14 @@ export function NewSession(props: {
         () => opencodeImportSessions.find((session) => session.id === selectedOpencodeImportSessionId) ?? null,
         [opencodeImportSessions, selectedOpencodeImportSessionId]
     )
-    const selectedCursorImportSession = useMemo(
-        () => cursorImport.sessions.find((session) => session.id === selectedCursorImportSessionId) ?? null,
-        [cursorImport.sessions, selectedCursorImportSessionId]
-    )
     // Pi history import reopens the native session as-is; the launch-only
     // model/effort controls would silently not apply, so hide them.
     const showPiLaunchConfig = agent !== 'pi' || !selectedPiImportSession
     const catalogDefaultModelId = agent === 'grok' ? grokModelsState.currentModelId
         : agent === 'kimi' ? kimiModelsState.currentModelId
             : agent === 'pi' ? piModelsState.currentModelId : agent === 'dsh' ? dshModelsState.currentModelId : null
-    const optionsForAgent = (agent: AgentType) => agent === 'claude' && !claudeGlmBranded ? claudeModelOptions
+    const optionsForAgent = (agent: AgentType) => agent === 'claude' ? claudeModelOptions
+        : agent === 'cursor' ? cursorModelOptions
         : agent === 'dsh' ? dshModelOptions
         : agent === 'codex' ? codexModelOptions
         : agent === 'grok' ? grokModelOptions
@@ -1688,16 +1558,10 @@ export function NewSession(props: {
     const opencodeName = (id: string) => getOpencodeModelDisplayName(id, opencodeCatalogName(id))
     const quickModels: Partial<Record<AgentType, readonly { value: string; label: string }[]>> = {
         codex: CODEX_HARDCODED_OPTIONS.map(({ value }) => ({ value, label: codexName(value) })),
-        claude: claudeGlmBranded ? [
-            { value: 'auto', label: CLAUDE_GLM_HARDCODED_LABEL },
-            { value: CLAUDE_GLM_MODEL_ID, label: CLAUDE_GLM_MODEL_LABEL },
-        ] : undefined,
+        claude: claudeModelOptions,
         agy: [agyQuickModel],
         opencode: OPENCODE_HARDCODED_OPTIONS.map(({ value }) => ({ value, label: opencodeName(value) })),
-        cursor: [
-            { value: CURSOR_GROK_XHIGH_WIRE, label: 'Grok 4.7 Extra High' },
-            { value: CURSOR_COMPOSER_STANDARD_WIRE, label: 'Composer 2.5' },
-        ],
+        cursor: cursorModelOptions,
         minimax: [{ value: 'auto', label: MINIMAX_HARDCODED_LABEL }],
     }
     const opencodeCatalogOptions = opencodeModelsState.availableModels
@@ -1705,13 +1569,13 @@ export function NewSession(props: {
         .map(option => ({ value: option.modelId, label: opencodeName(option.modelId) }))
     const manageModelOptions = catalogAgent === 'opencode'
         ? [...OPENCODE_HARDCODED_OPTIONS, ...opencodeCatalogOptions]
-        : catalogAgent === 'cursor'
-            ? [...(quickModels.cursor ?? []), ...cursorModelsState.availableModels.map(option => ({ value: option.modelId, label: option.name ?? option.modelId }))]
+        : catalogAgent === 'cursor' || catalogAgent === 'claude'
+            ? [...optionsForAgent(catalogAgent)]
             : catalogAgent === 'agy'
                 ? [agyQuickModel, ...agyGroups.filter(group => group.value !== AGY_QUICK_MODEL_ID)]
                 : [...(quickModels[catalogAgent] ?? []), ...optionsForAgent(catalogAgent).filter(option => catalogAgent !== 'codex' || (option.value !== 'auto' && option.value !== 'gpt-6-astra'))]
     for (const preference of modelPreferences.preferences) {
-        if (preference.agent === catalogAgent
+        if (preference.agent === catalogAgent && catalogAgent !== 'claude' && catalogAgent !== 'cursor'
             && !(catalogAgent === 'opencode' && getDeprecatedOpencodeModelReplacement(preference.modelId))
             && !manageModelOptions.some(option => option.value === preference.modelId)) {
             manageModelOptions.push({ value: preference.modelId, label: catalogAgent === 'codex' ? codexName(preference.modelId) : preference.modelId })
@@ -1723,24 +1587,25 @@ export function NewSession(props: {
     })
     const selectedModel = agent === 'agy' ? agyBase
         : agent === 'opencode' ? opencodeSelectedModel ?? OPENCODE_HARDCODED_MODEL_ID
-        : agent === 'cursor' ? cursorSpeedOptions?.standard ?? model : model
-    const cursorDefaultChoice = model === 'auto' && agent === 'cursor'
-        ? cursorQuickPick ?? quickModels.cursor?.find(option => option.value === cursorSpeedOptions?.standard || option.value === cursorEffectiveModel || option.label === nativeDefaultModelName)?.value
-        : undefined
-    let displayedModel = cursorDefaultChoice ?? selectedModel
-    if (agent === 'codex' && model === 'auto') {
-        displayedModel = resolveCodexModel(codexModelsState.models, null)?.id ?? 'auto'
-    } else if (agent === 'cursor' && selectedModel.endsWith('[fast=false]')) {
-        displayedModel = selectedModel.slice(0, -12)
-    }
+        : agent === 'cursor' ? cursorChoice?.value ?? 'auto' : model
+    const displayedModel = agent === 'codex' && model === 'auto'
+        ? resolveCodexModel(codexModelsState.models, null)?.id ?? 'auto'
+        : selectedModel
     const modelChoices: ModelChoice[] = availableAgents
         .filter(flavor => effectiveFilter === 'all' || flavor === effectiveFilter)
-        .flatMap(flavor => {
+        .flatMap<ModelChoice>(flavor => {
             const defaultName = agentAvailability.agents.find(entry => entry.agent === flavor)?.defaultModelName
             const savedForFlavor = modelPreferences.preferences.filter(row => row.agent === flavor
                 && !(flavor === 'opencode' && getDeprecatedOpencodeModelReplacement(row.modelId)))
             const catalogOptions = flavor === catalogAgent ? manageModelOptions : flavor === 'agy' ? agyGroups : []
             const choicesForFlavor = [...(quickModels[flavor] ?? [])].filter(option => !savedForFlavor.some(row => row.modelId === option.value && row.hidden))
+            // Pins may come from another machine or a previous provider. For
+            // these agents they can reorder/rename live rows, never add ids.
+            if (flavor === 'claude' || flavor === 'cursor') {
+                return choicesForFlavor.map(option => ({
+                    ...option, agent: flavor, alias: savedForFlavor.find(row => row.modelId === option.value)?.alias
+                }))
+            }
             for (const preference of savedForFlavor) {
                 if (preference.pinned && !preference.hidden && !choicesForFlavor.some(option => option.value === preference.modelId)) {
                     const known = catalogOptions.find(option => option.value === preference.modelId)
@@ -1779,7 +1644,11 @@ export function NewSession(props: {
                 .map(preference => choices.find(choice => choice.value === preference.modelId))
                 .filter((choice): choice is ModelChoice => choice !== undefined)
             const pinnedIds = new Set(pinned.map(choice => choice.value))
-            return [...pinned, ...choices.filter(choice => !pinnedIds.has(choice.value))]
+            const others = choices.filter(choice => !pinnedIds.has(choice.value))
+            if (manageAllModels && (flavor === 'claude' || flavor === 'cursor')) {
+                return [...pinned, ...others.filter((choice, index) => index < 4 || (flavor === agent && choice.value === displayedModel))]
+            }
+            return [...pinned, ...others]
         })
     const visibleModelChoices = manageAllModels
         ? orderedModelChoices.filter(choice => !modelPreferences.preferences.some(row => row.agent === choice.agent && row.modelId === choice.value && row.showInAll === false))
@@ -1933,11 +1802,6 @@ export function NewSession(props: {
         if (session.cwd?.trim()) setDirectory(session.cwd.trim())
     }, [])
 
-    const handleSelectCursorImportSession = useCallback((session: LocalSessionListItem) => {
-        setSelectedCursorImportSessionId(session.id)
-        if (session.cwd?.trim()) setDirectory(session.cwd.trim())
-    }, [])
-
     const handlePathClick = useCallback((path: string) => {
         defaultApplied.current = true
         setDirectory(path)
@@ -2029,14 +1893,9 @@ export function NewSession(props: {
             ? (!opencodeSelectedModel || opencodeSelectedModel === 'auto' ? OPENCODE_HARDCODED_MODEL_ID : opencodeSelectedModel)
             : agent === 'agy'
                 ? (agyModelPickedByUserRef.current ? agySelectedModel ?? AGY_HIGH_MODEL_ID : AGY_HIGH_MODEL_ID)
-                : agent === 'cursor'
-                    ? (model === 'auto' || !model ? undefined : model)
-                    : (model !== 'auto' ? model : undefined)
-        // GLM has no effort levels: a branded claude never passes one,
-        // even if a remembered value was restored before the flag arrived.
-        const resolvedEffort = ((agent === 'claude' && !claudeGlmBranded) || agent === 'grok' || agent === 'pi') && effort !== 'auto'
-            ? (agent === 'claude' ? resolveClaudeEffortForModel(effort, model === 'auto' ? null : model, claudeModelsState.availableModels) ?? undefined : effort)
-            : undefined
+                : model !== 'auto' && isCatalogModel ? model : undefined
+        const resolvedEffort = ((agent === 'claude' && claudeEffortLevels?.includes(effort)) || agent === 'grok' || agent === 'pi') && effort !== 'auto'
+            ? effort : undefined
         const resolvedModelReasoningEffort = agent === 'opencode'
             ? (modelReasoningEffort !== 'default' ? modelReasoningEffort : opencodeDefaultEffort)
             : agent === 'codex' && effectiveCodexEffort !== 'default'
@@ -2073,7 +1932,7 @@ export function NewSession(props: {
     async function handleCreate() {
         if (!machineId || !selectedMachine || !trimmedDirectory || projectBlocked || createInFlightRef.current) return
 
-        if (props.onStartChat && (initialPrompt.trim() || initialImages.length) && !continueFrom && !selectedCodexImportSession && !selectedPiImportSession && !selectedCursorImportSession) {
+        if (props.onStartChat && (initialPrompt.trim() || initialImages.length) && !continueFrom && !selectedCodexImportSession && !selectedPiImportSession) {
             props.onStartChat(buildCompositionState())
             return
         }
@@ -2222,29 +2081,6 @@ export function NewSession(props: {
                 return
             }
 
-            if (agent === 'cursor' && selectedCursorImportSession) {
-                setIsImportingCursorSession(true)
-                const result = await props.api.importCursorSessions({
-                    sessionIds: [selectedCursorImportSession.id],
-                    cwd: selectedCursorImportSession.cwd ?? trimmedDirectory,
-                    machineId: cursorImport.machineId ?? machineId
-                })
-                const imported = result.results.find((item) => item.cursorSessionId === selectedCursorImportSession.id)
-                if (imported?.error) {
-                    setIsImportingCursorSession(false)
-                    haptic.notification('error')
-                    setError(formatCursorImportError(imported.error.code, imported.error.message))
-                    return
-                }
-                if (!imported?.hapiSessionId) throw new Error(result.error || t('cursorImport.failed.body'))
-                const reopened = await props.api.reopenSession(imported.hapiSessionId)
-                haptic.notification('success')
-                clearNewSessionFormDraft()
-                setLastUsedMachineId(machineId)
-                props.onSuccess(reopened.sessionId)
-                return
-            }
-
             const result = await spawnSession({ ...buildLaunchInput(), machineId, groupId: targetGroupId })
 
 
@@ -2278,7 +2114,6 @@ export function NewSession(props: {
             setIsImportingCodexSession(false)
             setIsImportingPiSession(false)
             setIsImportingOpencodeSession(false)
-            setIsImportingCursorSession(false)
             haptic.notification('error')
             setError(e instanceof Error ? e.message : 'Failed to create session')
         } finally {
@@ -2291,6 +2126,7 @@ export function NewSession(props: {
         (agent === 'codex'
             && (model !== 'auto' || modelReasoningEffort !== 'default')
             && codexModelsState.isLoading)
+        || (agent === 'claude' && claudeModelsState.isLoading && (model !== 'auto' || effort !== 'auto'))
         || (agent === 'cursor'
             && model !== 'default[]'
             && (model !== 'auto' || cursorSelectedBase !== 'auto')
@@ -2350,7 +2186,7 @@ export function NewSession(props: {
         const input = buildLaunchInput()
         const codexModel = agent === 'codex' ? resolveCodexModel(codexModelsState.models, input.model) : null
         const selectedChoice = modelChoices.find(choice => choice.agent === agent && choice.value === displayedModel)
-        const modelName = selectedChoice?.label ?? (agent === 'claude' && claudeGlmBranded ? (model === 'auto' ? CLAUDE_GLM_HARDCODED_LABEL : CLAUDE_GLM_MODEL_LABEL) : undefined)
+        const modelName = selectedChoice?.label
             ?? (agent === 'agy' ? AGY_HIGH_MODEL_LABEL : undefined)
             ?? (agent === 'opencode' ? OPENCODE_HARDCODED_OPTIONS.find(option => option.value === (opencodeSelectedModel ?? 'auto'))?.label : undefined)
             ?? (agent === 'minimax' && model === 'auto' ? MINIMAX_HARDCODED_LABEL : undefined)
@@ -2535,22 +2371,12 @@ export function NewSession(props: {
                     onClear={() => setSelectedOpencodeImportSessionId(null)}
                 />
             ) : null}
-            {!props.editor && !continueFrom && agent === 'cursor' ? (
-                <CursorImportActions
-                    selectedSession={selectedCursorImportSession}
-                    isLoading={cursorImport.isLoading}
-                    isDisabled={isFormDisabled}
-                    error={cursorImport.error}
-                    onChooseHistory={() => {
-                        setIsCursorImportDialogOpen(true)
-                        void cursorImport.refresh()
-                    }}
-                    onClear={() => setSelectedCursorImportSessionId(null)}
-                />
-            ) : null}
             <ModelChoices
                 options={modelPreferences.loading ? [] : visibleModelChoices}
                 showAgent={effectiveFilter === 'all'}
+                isLoading={liveCatalog?.isLoading}
+                collapsible={effectiveFilter === 'cursor' || effectiveFilter === 'claude'}
+                key={effectiveFilter}
                 agent={agent}
                 model={displayedModel}
                 isDisabled={isFormDisabled || !machineId || agentAvailability.isLoading || Boolean(agentAvailability.error)}
@@ -2586,6 +2412,12 @@ export function NewSession(props: {
                     : agent === 'pi' ? piModelsState.error : agent === 'dsh' ? dshModelsState.error : null}
                 onModelChange={setModel}
             /> : null}
+            {liveCatalog && !liveCatalog.isLoading && (liveCatalog.error || !liveCatalog.availableModels.length) ? (
+                <p role="alert" className="px-3 py-2 text-sm text-[var(--app-hint)]">
+                    {t('newSession.model.loadFailed')}{liveCatalog.error ? ' · ' + liveCatalog.error : ''}
+                    <button type="button" className="ml-2 underline" onClick={liveCatalog.refetch}>{t('button.retry')}</button>
+                </p>
+            ) : null}
             {agent === 'codex' && codexModelsState.error ? <p role="alert" className="px-3 py-2 text-sm text-red-600">{t('newSession.model.loadFailed')}: {codexModelsState.error}</p> : null}
             <div className={codexSpeedOptions.length > 0 || cursorSpeedOptions ? 'flex flex-col divide-y divide-[var(--app-divider)] lg:flex-row lg:flex-wrap lg:divide-y-0' : ''}>
             {!modelPreferences.loading && agent === 'agy' && agyGroup?.variants.length ? <section className="flex min-w-0 items-center gap-2 p-2 sm:gap-3 sm:p-3" role="group" aria-label={t('newSession.effort')}>
@@ -2593,7 +2425,11 @@ export function NewSession(props: {
                 <EffortChips options={agyGroup.variants.map(variant => ({ value: variant.id, label: formatCodexReasoningEffortLabel(variant.effort) }))}
                     value={agyWire} disabled={isFormDisabled} onChange={value => { agyModelPickedByUserRef.current = true; setAgySelectedModel(value) }} />
             </section> : null}
-            {showPiLaunchConfig && !(agent === 'claude' && (claudeGlmBranded || claudeEffortLevels?.length === 0)) ? (
+            {cursorEfforts.length > 1 ? <section className="flex min-w-0 items-center gap-2 p-2 sm:gap-3 sm:p-3" role="group" aria-label={t('newSession.effort')}>
+                <ChoiceLabel kind="effort" />
+                <EffortChips options={cursorEfforts} value={model} disabled={isFormDisabled} onChange={setModel} />
+            </section> : null}
+            {showPiLaunchConfig && (agent !== 'claude' || Boolean(claudeEffortLevels?.length)) ? (
                 <EffortField
                     agent={agent}
                     effort={effort}
@@ -2686,7 +2522,7 @@ export function NewSession(props: {
                         if (fallback) applyModelChoice(fallback)
                     }
                 }} /> : null}
-            {!projectManagerOpen && !modelManagerOpen && props.onStartChat && !props.editor && !continueFrom && !selectedCodexImportSession && !selectedPiImportSession && !selectedCursorImportSession ? <div className="px-3 py-3">
+            {!projectManagerOpen && !modelManagerOpen && props.onStartChat && !props.editor && !continueFrom && !selectedCodexImportSession && !selectedPiImportSession ? <div className="px-3 py-3">
                 <InitialPrompt label={t('newSession.initialPrompt')} value={initialPrompt} onChange={setInitialPrompt}
                     images={initialImages} onImagesChange={setInitialImages} onReadingChange={setReadingImages}
                     agent={agent} disabled={isFormDisabled} placeholder={t('batch.promptPlaceholder')}
@@ -2699,7 +2535,7 @@ export function NewSession(props: {
             ) : null}
 
             {!props.editor && !mobileManager && (!projectManagerOpen || projectPreferences.loading || projectPreferences.error) ? <ActionButtons
-                isPending={isCreating || isPending || isImportingCodexSession || isImportingPiSession || isImportingCursorSession}
+                isPending={isCreating || isPending || isImportingCodexSession || isImportingPiSession}
                 canCreate={canCreate}
                 isDisabled={isFormDisabled || readingImages}
                 createLabel={createLabel}
@@ -2708,7 +2544,7 @@ export function NewSession(props: {
                 managing={projectManagerOpen || modelManagerOpen}
                 onManageProjects={() => setManager(projectManagerOpen ? null : 'projects')}
                 manageProjectsOpen={projectManagerOpen}
-                onAddChat={props.onAddChat && !selectedCodexImportSession && !selectedPiImportSession && !selectedCursorImportSession ? handleAddChat : undefined}
+                onAddChat={props.onAddChat && !selectedCodexImportSession && !selectedPiImportSession ? handleAddChat : undefined}
                 onManageModels={modelManagerOpen || canManageModels ? () => setManager(modelManagerOpen ? null : 'models') : undefined}
                 manageModelsOpen={modelManagerOpen}
                 onManage={isNarrow ? () => setManager(canManageModels ? 'models' : 'projects') : undefined}
@@ -2777,26 +2613,6 @@ export function NewSession(props: {
                 }}
                 isPending={isBulkImportingOpencodeSessions}
                 isLoading={isLoadingOpencodeImportSessions}
-            />
-            <CursorSessionImportDialog
-                isOpen={isCursorImportDialogOpen}
-                onClose={() => setIsCursorImportDialogOpen(false)}
-                sessions={cursorImport.sessions}
-                currentSessionId={selectedCursorImportSessionId}
-                currentWorkDirectory={trimmedDirectory}
-                onConfirm={async (sessionIds) => {
-                    if (sessionIds.length === 1) {
-                        const session = cursorImport.sessions.find((candidate) => candidate.id === sessionIds[0])
-                        if (session) {
-                            handleSelectCursorImportSession(session)
-                            setIsCursorImportDialogOpen(false)
-                        }
-                        return
-                    }
-                    await handleBulkImportCursorSessions(sessionIds)
-                }}
-                isPending={isBulkImportingCursorSessions}
-                isLoading={cursorImport.isLoading}
             />
             <ConfirmDialog
                 isOpen={isDuplicateMergeConfirmOpen && duplicateSessionGroups.length > 0}

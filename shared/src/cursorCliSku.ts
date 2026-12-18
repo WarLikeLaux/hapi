@@ -38,8 +38,13 @@ export function cursorModelBaseId(modelId: string): string {
     return bracket === -1 ? trimmed : trimmed.slice(0, bracket);
 }
 
-function stripCursorFamilyPrefix(base: string): string {
-    return base.startsWith('cursor-') ? base.slice('cursor-'.length) : base;
+function comparableCursorBase(base: string): string {
+    // Older Claude SKUs put the version first (claude-4.6-sonnet).
+    // Compare aliases only. Never send a derived id to Cursor.
+    return base.replace(/^cursor-/, '').replace(
+        /^claude-(\d+(?:\.\d+)?)-(opus|sonnet|haiku)$/,
+        (_, version: string, family: string) => `claude-${family}-${version.replace('.', '-')}`
+    );
 }
 
 /**
@@ -53,7 +58,7 @@ export function cursorModelBaseMatches(a: string, b: string): boolean {
     if (left === right) {
         return true;
     }
-    return stripCursorFamilyPrefix(left) === stripCursorFamilyPrefix(right);
+    return comparableCursorBase(left) === comparableCursorBase(right);
 }
 
 /** Longest-first suffixes from Cursor CLI sku ids (e.g. `gpt-5.5-high-fast` → `gpt-5.5`). */
@@ -62,6 +67,9 @@ const CLI_SKU_SUFFIXES = [
     '-extra-high',
     '-xhigh-fast',
     '-xhigh',
+    '-minimal',
+    '-max-fast',
+    '-max',
     '-high-fast',
     '-high',
     '-medium-fast',
@@ -167,6 +175,10 @@ function inferSkuParamHints(slug: string): Record<string, string> {
     if (lower.includes('extra-high') || lower.includes('xhigh')) {
         hints.reasoning = 'extra-high';
         hints.effort = 'xhigh';
+    } else if (lower.includes('-minimal')) {
+        hints.effort = 'minimal';
+    } else if (lower.includes('-max')) {
+        hints.effort = 'max';
     } else if (lower.includes('-high')) {
         hints.reasoning = 'high';
         hints.effort = 'high';

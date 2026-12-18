@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+    cursorLaunchOptions,
+    cursorLaunchEfforts,
     buildNewSessionCursorEffortOptions,
     buildNewSessionCursorModelCatalog,
     buildNewSessionCursorModelOptions,
@@ -245,5 +247,23 @@ describe('new session cursor model options', () => {
             'context=200k',
             'context=300k'
         ])
+    })
+})
+
+describe('Cursor launch options', () => {
+    it('shows only the two bases this machine returned, even with unmatched CLI variants', () => {
+        const models = [{ modelId: 'native-a', name: 'First' }, { modelId: 'native-b', name: 'Second' }]
+        const catalog = buildNewSessionCursorModelCatalog(models, 'auto', [{ modelId: 'other-high' }])
+        expect(cursorLaunchOptions(catalog, models)).toEqual([
+            { value: 'native-a', label: 'First' },
+            { value: 'native-b', label: 'Second' }
+        ])
+    })
+
+    it('preserves speed when changing effort without inventing a missing fast id', () => {
+        const skus = ['demo-low', 'demo-low-fast', 'demo-high-fast', 'demo-high', 'demo-max']
+        const catalog = buildNewSessionCursorModelCatalog([{ modelId: 'demo' }], 'auto', skus.map(modelId => ({ modelId })))
+        expect(cursorLaunchEfforts(catalog, 'demo-low-fast', 'Default').map(row => row.value))
+            .toEqual(['demo', 'demo-low-fast', 'demo-high-fast', 'demo-max'])
     })
 })
