@@ -43,7 +43,9 @@ Steer appears only while the session is active, a turn is running, and the sessi
 
 If HAPI cannot confirm whether a steer reached the agent, the row says so and offers **Retry** or **Cancel**. A failed steer leaves the message in the queue.
 
-With **Steer** as the follow-up default, the web app does this for you: the message is queued, then steered as if you had pressed the button. It stays queued, and is delivered when the turn ends, if the agent cannot steer, the turn cannot take it, an approval or question is waiting for your answer, an earlier message is still waiting, or a Claude session runs a CLI older than the hub. Scheduled messages, slash commands and messages with attachments always queue.
+With **Steer** as the follow-up default, the web app does this for you: the message is queued, then steered as if you had pressed the button. It stays queued, and is delivered when the turn ends, if the agent cannot steer, the turn cannot take it, an approval or question is waiting for your answer, an earlier message is still waiting, or a Claude session runs a CLI older than the hub. Scheduled messages and slash commands always queue.
+
+Codex can receive screenshots and other attachments in the current turn. For other agents, the automatic **Steer** setting leaves messages with attachments in the queue.
 
 To choose for one message, right-click **Send** (long-press on a touchscreen) while a turn is running and pick **Steer** or **Queue**.
 

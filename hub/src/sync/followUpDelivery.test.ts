@@ -53,6 +53,9 @@ afterEach(() => {
 })
 
 describe('follow-up delivery', () => {
+    const image = { id: 'img', filename: 'clipboard.png', mimeType: 'image/png', size: 123, path: '/tmp/clipboard.png' }
+    const file = { id: 'a', filename: 'a.txt', mimeType: 'text/plain', size: 1, path: '/tmp/a.txt' }
+
     const steerableSessions: Array<[string, SessionOptions]> = [
         ['Claude', { flavor: 'claude' }],
         ['Codex', { flavor: 'codex' }],
@@ -70,6 +73,21 @@ describe('follow-up delivery', () => {
 
         expect(steer).toHaveBeenCalledWith(sessionId, 'm1', { automatic: true })
         expect(store.messages.getUninvokedLocalMessages(sessionId).map((m) => m.localId)).toEqual(['m1'])
+    })
+
+    it.each([
+        { name: 'a screenshot without text', text: '', attachments: [image], deliveryMode: 'default' as const },
+        { name: 'a file with text', text: 'review', attachments: [file], deliveryMode: 'default' as const },
+        { name: 'mixed attachments over a Queue default', text: 'compare', attachments: [image, file], deliveryMode: 'steer' as const },
+    ])('steers $name into the active Codex turn', async ({ text, attachments, deliveryMode }) => {
+        const sessionId = await createSession({ flavor: 'codex', followUpDefault: deliveryMode === 'steer' ? 'queue' : undefined })
+        await engine.sendMessage(sessionId, { text, attachments: [...attachments], deliveryMode, localId: 'm1' })
+        await settle()
+
+        expect(steer).toHaveBeenCalledWith(sessionId, 'm1', { automatic: true })
+        expect(store.messages.getUninvokedLocalMessages(sessionId)).toMatchObject([
+            { localId: 'm1', content: { content: { text, attachments } } }
+        ])
     })
 
     it('leaves the message queued when the steer is refused', async () => {
@@ -104,10 +122,10 @@ describe('follow-up delivery', () => {
         ['the Claude runner predates the automatic-steer guard', { automaticSteer: false }, { text: 'hi', deliveryMode: 'default' as const }],
         ['an approval or question is waiting', { requests: { r1: { tool: 'Bash', arguments: {}, createdAt: 1 } } }, { text: 'hi', deliveryMode: 'default' as const }],
         ['the text is a slash command', {}, { text: '/compact', deliveryMode: 'default' as const }],
-        ['the message has attachments', {}, {
-            text: 'hi', deliveryMode: 'default' as const,
-            attachments: [{ id: 'a', filename: 'a.txt', mimeType: 'text/plain', size: 1, path: '/tmp/a.txt' }]
-        }],
+        ['Claude has an attachment', {}, { text: 'hi', deliveryMode: 'default' as const, attachments: [file] }],
+        ['OpenCode has an image', { flavor: 'opencode' }, { text: 'hi', deliveryMode: 'default' as const, attachments: [image] }],
+        ['Codex explicitly queues an image', { flavor: 'codex' }, { text: '', deliveryMode: 'queue' as const, attachments: [image] }],
+        ['Codex follows Queue for a file', { flavor: 'codex', followUpDefault: 'queue' as const }, { text: 'hi', deliveryMode: 'default' as const, attachments: [file] }],
     ])('only queues when %s', async (_name, sessionOptions, payload) => {
         const sessionId = await createSession(sessionOptions)
         await engine.sendMessage(sessionId, { localId: 'm1', ...payload })

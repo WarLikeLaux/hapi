@@ -3258,7 +3258,9 @@ export class SyncEngine {
         const session = this.sessionCache.getSession(sessionId)
         // Pi keeps its direct steer for an explicit request (attachments included).
         if (payload.deliveryMode === 'steer' && session?.metadata?.flavor === 'pi') return false
-        if (payload.internalControl || !payload.localId || payload.scheduledAt != null || payload.attachments?.length) return false
+        if (payload.internalControl || !payload.localId || payload.scheduledAt != null) return false
+        // Codex steers the full queued input, including images and file references.
+        if (payload.attachments?.length && session?.metadata?.flavor !== 'codex') return false
         // Slash commands run between turns.
         if (payload.text.trimStart().startsWith('/')) return false
         return this.canSteerFollowUp(sessionId)
