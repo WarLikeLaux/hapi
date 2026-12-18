@@ -1220,6 +1220,7 @@ describe('NewSession launch preferences', () => {
         ['models', 'browser'], ['projects', 'browser'],
     ])('returns from %s with %s Back without losing the launch draft', async (manager, back) => {
         mocks.narrowViewport = true
+        mocks.modelPreferences = [{ agent: 'codex', modelId: 'gpt-6.1-sol', pinned: false, alias: null, showInAll: true }]
         const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
         onTestFinished(() => scroll.mockRestore())
         const history = createMemoryHistory({ initialEntries: ['/sessions', '/sessions/new?directory=seed'] })
@@ -1318,6 +1319,7 @@ describe('NewSession launch preferences', () => {
     })
 
     it('keeps independent model pairs and Speed when duplicating and launching multiple cards', async () => {
+        mocks.modelPreferences = [{ agent: 'cursor', modelId: 'composer-2.5', pinned: false, alias: null, showInAll: true }]
         mocks.cursorModels = [{ modelId: 'composer-2.5' }]
         mocks.cursorSkus = [{ modelId: 'composer-2.5-fast' }]
         const launch = vi.fn().mockResolvedValue({ state: 'succeeded', sessionId: 'started' })
@@ -1918,6 +1920,11 @@ describe('NewSession launch preferences', () => {
     })
 
     it('opens Codex on GPT-6.1 Terra with Fast and orders the three requested badges', async () => {
+        mocks.modelPreferences = [
+            { agent: 'codex', modelId: 'gpt-6.1-terra', pinned: false, alias: null, showInAll: true },
+            { agent: 'codex', modelId: 'gpt-6-sol', pinned: false, alias: null, showInAll: true },
+            { agent: 'codex', modelId: 'gpt-6.1-sol', pinned: false, alias: null, showInAll: true },
+        ]
         render(
             <NewSession
                 api={api}
@@ -2144,6 +2151,7 @@ describe('NewSession launch preferences', () => {
     })
 
     it('shows the curated models directly, filters them by agent and has no Other menu', async () => {
+        mocks.modelPreferences = [{ agent: 'codex', modelId: 'gpt-6-luna', pinned: false, alias: null, showInAll: true }]
         setClaudeGlmBranded(true)
         mocks.claudeModels = [discoveredGlm]
         render(<NewSession api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
@@ -2158,6 +2166,21 @@ describe('NewSession launch preferences', () => {
         expect(screen.getByRole('button', { name: 'GPT-6 Luna' })).toHaveAttribute('aria-pressed', 'true')
         expect(screen.queryByRole('button', { name: 'newSession.model.loadOptions' })).toBeNull()
         setClaudeGlmBranded(false)
+    })
+
+    it('hides per-agent models by default until enabled or pinned', async () => {
+        mocks.modelPreferences = [
+            { agent: 'cursor', modelId: 'composer-2.5', pinned: false, alias: null, showInAll: true },
+            { agent: 'cursor', modelId: 'grok-4.7', pinned: true, alias: null, showInAll: false },
+        ]
+        mocks.cursorModels = [{ modelId: 'composer-2.5' }, { modelId: 'grok-4.7' }, { modelId: 'claude-sonnet-4.5' }]
+        mocks.cursorSkus = []
+        render(<NewSession initialAgent="cursor" api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
+        await act(async () => {})
+        fireEvent.click(screen.getByRole('radio', { name: 'Cursor' }))
+        expect(screen.getByRole('button', { name: 'Composer 2.5' })).toBeVisible()
+        expect(screen.getByRole('button', { name: 'Grok 4.7' })).toBeVisible()
+        expect(screen.queryByRole('button', { name: 'Claude Sonnet 4.5' })).toBeNull()
     })
 
     it.each(['Native model', 'MiniMax M3.1-Flash-Preview'])('shows the minimax native default %s without hiding its release status or pinning it at launch', async defaultModelName => {
@@ -3218,6 +3241,7 @@ describe('NewSession launch preferences', () => {
     })
 
     it('uses the live Claude levels for each Manage models row, including Agent default', async () => {
+        mocks.modelPreferences = [{ agent: 'claude', modelId: 'fable', pinned: false, alias: null, showInAll: true }]
         mocks.claudeModels = [
             { value: 'default', effortLevels: ['low', 'high'] },
             { value: 'opus', displayName: 'Opus 5.5', effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
@@ -4148,6 +4172,7 @@ describe('NewSession fork launch defaults', () => {
     })
 
     it('keeps Cursor native default distinct from an explicit Grok effort and speed', async () => {
+        mocks.modelPreferences = [{ agent: 'cursor', modelId: 'grok-4.7', pinned: false, alias: null, showInAll: true }]
         savePreferredAgent('cursor')
         mocks.availableAgents.find((entry) => entry.agent === 'cursor')!.defaultModelName = 'Grok 4.7 256K Extra High Fast'
         mocks.cursorCurrentModelId = 'grok-4.7[fast=true,reasoning_effort=xhigh]'
@@ -4207,6 +4232,7 @@ describe('NewSession fork launch defaults', () => {
     })
 
     it.each([true, false])('orders model groups by agent regardless of usage (MiniMax available: %s)', async minimaxAvailable => {
+        mocks.modelPreferences = [{ agent: 'codex', modelId: 'gpt-6-luna', pinned: false, alias: null, showInAll: true }]
         setClaudeGlmBranded(true)
         mocks.claudeModels = [discoveredGlm]
         mocks.availableAgents.push({ agent: 'minimax', available: minimaxAvailable, defaultModelName: 'MiniMax M3.1-Flash-Preview' })
@@ -4237,6 +4263,10 @@ describe('NewSession fork launch defaults', () => {
     })
 
     it('shows configured choices on mobile with no selected filter, supports clearing an agent and preserves the launched pair', async () => {
+        mocks.modelPreferences = [
+            { agent: 'opencode', modelId: 'opencode-go/deepseek-v4.1-flash', pinned: false, alias: null, showInAll: true },
+            { agent: 'opencode', modelId: 'opencode-go/muse-spark-1.3-contributor', pinned: false, alias: null, showInAll: true },
+        ]
         mocks.directoryExists = true
         mocks.opencodeModelsLoading = false
         mocks.opencodeVariantsLoading = false

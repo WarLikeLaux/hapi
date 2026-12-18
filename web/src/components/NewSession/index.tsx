@@ -1663,9 +1663,14 @@ export function NewSession(props: {
             }
             return [...pinned, ...others]
         })
+    // Per-agent pickers hide models by default: only the agent default, the
+    // always-available quick model, and models the user explicitly enabled
+    // ("Show in All agents") or pinned in Manage are listed. The aggregated
+    // All-agents view keeps its softer rule (everything except opted out).
     const visibleModelChoices = manageAllModels
         ? orderedModelChoices.filter(choice => !modelPreferences.preferences.some(row => row.agent === choice.agent && row.modelId === choice.value && row.showInAll === false))
-        : orderedModelChoices
+        : orderedModelChoices.filter(choice => choice.value === 'auto' || choice.value === AGY_QUICK_MODEL_ID
+            || modelPreferences.preferences.some(row => row.agent === choice.agent && row.modelId === choice.value && (row.pinned || row.showInAll === true)))
     const managedAgents = manageAllModels ? availableAgents : [catalogAgent]
     const canManageModels = Boolean(machineId) && !agentAvailability.isLoading && !agentAvailability.error && !modelPreferences.loading
         && (manageAllModels ? managedAgents.length > 0 : effectiveFilter === catalogAgent && catalogAgent !== 'dsh' && (catalogAgent !== 'pi' || showPiLaunchConfig))
@@ -1705,10 +1710,14 @@ export function NewSession(props: {
     }, [agent, model, cursorModelsState.isLoading, cursorModelsState.availableModels, cursorModelsState.cliModelSkus])
 
     useEffect(() => {
-        if (modelPreferences.loading || !modelPreferences.preferences.some(row => row.agent === agent && row.modelId === displayedModel && row.hidden)) return
+        if (modelPreferences.loading || manageAllModels) return
+        // A selected model the user hid (or opted out of the picker) falls back
+        // to the first visible choice instead of staying selected invisibly.
+        if (!modelPreferences.preferences.some(row => row.agent === agent && row.modelId === displayedModel
+            && (row.hidden || (row.showInAll === false && !row.pinned)))) return
         const fallback = visibleModelChoices.find(choice => choice.agent === agent)
         if (fallback) applyModelChoice(fallback)
-    }, [agent, displayedModel, modelPreferences.loading, modelPreferences.preferences, visibleModelChoices])
+    }, [agent, displayedModel, manageAllModels, modelPreferences.loading, modelPreferences.preferences, visibleModelChoices])
 
     // Agent-change effects reset permissions/effort before applying the explicit
     // pair. Otherwise those resets could silently replace a clicked model.
