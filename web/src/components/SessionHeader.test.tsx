@@ -101,6 +101,15 @@ describe('resolveSessionHeaderMachineLabel', () => {
 })
 
 describe('SessionHeader', () => {
+    it('shows the default icon for an unaliased project in both headers', () => {
+        renderHeader(baseSession({ metadata: { flavor: 'codex', path: '/code/health', host: 'R3' } }))
+        for (const id of ['session-header-project', 'session-header-mobile-project']) {
+            const badge = screen.getByTestId(id)
+            expect(badge).toHaveTextContent('health')
+            expect(badge.querySelector('.lucide-cross')).toHaveAttribute('aria-hidden', 'true')
+        }
+    })
+
     it('updates both project badges live and restores the folder name when the alias is removed', async () => {
         const path = '/home/warlikelaux/code/teletypeapp-api'
         const client = new QueryClient()

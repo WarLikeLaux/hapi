@@ -129,6 +129,20 @@ describe('SessionRowSummary background status', () => {
         expect(container.querySelector('img')).toBeNull()
     })
 
+    it('uses the project icon once beside the agent, preserving the plain label and custom override', () => {
+        const path = '/code/suno'
+        const row = (avatarDataUrl: string | null) => <I18nProvider>
+            <SessionRowSummary session={makeSummary()} projectLabel="Music" projectPath={path}
+                project={{ ...defaultProjectPreference('r3', path), avatarDataUrl }} />
+        </I18nProvider>
+        const { container, rerender } = render(row(null))
+        expect(container.querySelector('.lucide-music')?.nextElementSibling).toHaveClass('absolute')
+        expect(screen.getByTestId('session-project-label').querySelector('svg')).toBeNull()
+        rerender(row('data:image/png;base64,test'))
+        expect(container.querySelector('.lucide-music')).toBeNull()
+        expect(container.querySelector('img')).toHaveAttribute('src', 'data:image/png;base64,test')
+    })
+
     it('assigns stable distinct colors from full project paths', () => {
         const apiHue = getProjectLabelHue('/workspace/project-api')
         const php8Hue = getProjectLabelHue('/workspace/project-api-v2')
