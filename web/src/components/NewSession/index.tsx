@@ -457,6 +457,7 @@ export function NewSession(props: {
         if (agentAvailability.isLoading || agentAvailability.error || availableAgents.length === 0) return
         if (availableAgents.includes(agent)) return
         preserveRestoredDraftRef.current = false
+        initialChoicePending.current = true
         setAgent(availableAgents[0]!)
     }, [agent, agentAvailability.error, agentAvailability.isLoading, availableAgents])
     const codexModelsState = useCodexModels({
@@ -1704,13 +1705,24 @@ export function NewSession(props: {
         applyModelChoice(first)
     }, [agent, effectiveFilter, modelPreferences.loading, modelPreferences.preferences, cursorModelsState.error, claudeModelsState.isLoading])
 
-    const previousVisibleSelection = useRef<ModelChoice | undefined>(undefined)
+    const previousVisibleSelection = useRef<{ machineId: string | null; choice: ModelChoice } | null>(null)
     useEffect(() => {
-        if (modelPreferences.loading || modelManagerOpen || liveCatalog?.isLoading) return
+        if (modelPreferences.loading || modelManagerOpen || !selectedAgentAvailable || liveCatalog?.isLoading) return
         const previous = previousVisibleSelection.current
+        const switchedMachine = previous?.choice.agent === agent && previous.machineId !== machineId
+        if (switchedMachine && agent === 'codex' && codexModelsState.isLoading) return
         const selected = visibleModelChoices.find(choice => choice.agent === agent && choice.value === displayedModel)
-        previousVisibleSelection.current = selected
-        const disappeared = previous?.agent === agent && previous.value === displayedModel
+        previousVisibleSelection.current = selected ? { machineId, choice: selected } : null
+        // Codex shortcuts are shared across machines, even when their catalogs differ.
+        if (switchedMachine && agent === 'codex' && !codexModel) {
+            const available = visibleModelChoices.find(choice =>
+                choice.agent === 'codex' && resolveCodexModel(codexModelsState.models, choice.value))
+            if (available) {
+                applyModelChoice(available)
+                return
+            }
+        }
+        const disappeared = switchedMachine || (previous?.choice.agent === agent && previous.choice.value === displayedModel)
         const hidden = !manageAllModels && modelPreferences.preferences.some(row =>
             row.agent === agent && row.modelId === displayedModel && (row.hidden || (!row.showInAll && !row.pinned)))
         if (selected || (!disappeared && !hidden)) return
@@ -1727,7 +1739,11 @@ export function NewSession(props: {
             setModel('auto')
             setEffort('auto')
         }
-    }, [agent, displayedModel, modelManagerOpen, manageAllModels, modelPreferences.loading, modelPreferences.preferences, liveCatalog?.isLoading, visibleModelChoices, firstVisibleModel, handleAgentChange])
+    }, [
+        agent, machineId, selectedAgentAvailable, displayedModel, modelManagerOpen, manageAllModels,
+        modelPreferences.loading, modelPreferences.preferences, liveCatalog?.isLoading, codexModel,
+        codexModelsState.isLoading, codexModelsState.models, visibleModelChoices, firstVisibleModel, handleAgentChange
+    ])
 
     // Agent-change effects reset permissions/effort before applying the explicit
     // pair. Otherwise those resets could silently replace a clicked model.
@@ -1743,9 +1759,15 @@ export function NewSession(props: {
         defaultApplied.current = true
         preserveRestoredDraftRef.current = false
         setMachineId(newMachineId)
-        if (agent === 'claude') setEffort('auto')
-        setModel(agent === 'codex' ? CODEX_DEFAULT_MODEL_ID : 'auto')
-        setCursorSelectedBase('auto')
+        // Keep a selected shortcut while the destination catalogs load. The
+        // visibility effect handles shortcuts missing on the new machine.
+        const keepShortcut = previousVisibleSelection.current?.choice.agent === agent
+            && (agent === 'codex' || agent === 'claude' || agent === 'cursor')
+        if (!keepShortcut) {
+            if (agent === 'claude') setEffort('auto')
+            setModel(agent === 'codex' ? CODEX_DEFAULT_MODEL_ID : 'auto')
+            setCursorSelectedBase('auto')
+        }
         setSelectedCodexImportSessionId(null)
         setCodexImportSessions([])
         setCodexImportMachineId(null)
