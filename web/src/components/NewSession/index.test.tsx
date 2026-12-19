@@ -466,6 +466,9 @@ describe('NewSession launch preferences', () => {
         mocks.codexTerraName = 'GPT-6.1 Terra'
         mocks.codexDefaultModelId = 'gpt-6.1-sol'
         mocks.cursorModelsError = null
+        mocks.cursorModelsLoading = false
+        mocks.cursorModels = []
+        mocks.cursorSkus = []
         mocks.cursorCurrentModelId = null
         mocks.useRealCatalogHooks = false
         localStorage.clear()
@@ -1519,6 +1522,8 @@ describe('NewSession launch preferences', () => {
     })
 
     it('checks an unknown launch with its original request and restores the result after remount', async () => {
+        mocks.claudeModels = [{ value: 'opus', displayName: 'Opus' }]
+        mocks.modelPreferences.push(...visibleModels('claude', 'opus'))
         const launch = vi.fn().mockRejectedValueOnce(new Error('Response lost'))
             .mockResolvedValueOnce({ state: 'succeeded', sessionId: 'late-chat' })
         const view = await renderComposer(launch, { groupId: 'existing-group', initialAgent: 'claude' })
@@ -1526,7 +1531,7 @@ describe('NewSession launch preferences', () => {
         await waitFor(() => expect(screen.getByRole('button', { name: 'batch.launchOne' })).toBeEnabled())
         fireEvent.click(screen.getByRole('button', { name: 'batch.launchOne' }))
         await waitFor(() => expect(screen.getByText('batch.indeterminate')).toBeVisible())
-        expect(launch.mock.calls[0][1]).toMatchObject({ groupId: 'existing-group', agent: 'claude', initialPrompt: '' })
+        expect(launch.mock.calls[0][1]).toMatchObject({ groupId: 'existing-group', agent: 'claude', model: 'opus', initialPrompt: '' })
         view.unmount()
         await renderComposer(launch, { groupId: 'existing-group' })
         expect(screen.queryByRole('button', { name: 'batch.retryChat' })).toBeNull()
@@ -1623,6 +1628,86 @@ describe('NewSession launch preferences', () => {
         fireEvent.click(screen.getByRole('radio', { name: 'Claude' }))
         fireEvent.click(screen.getByTestId('create'))
         await waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({ groupId: 'group', agent: 'claude', directory: 'C:\\repo' })))
+    })
+
+    it('launches the first visible group shortcut with its own effort and speed instead of hidden Terra', async () => {
+        mocks.modelPreferences = [
+            { agent: 'codex', modelId: 'gpt-6.1-terra', hidden: true, pinned: false, showInAll: true, alias: null, reasoningEffort: 'medium' },
+            { agent: 'codex', modelId: 'gpt-6-sol', pinned: true, showInAll: true, alias: 'Sol', reasoningEffort: 'high', speed: 'standard' },
+        ]
+        mocks.spawnSession.mockResolvedValue({ type: 'success', sessionId: 'group-chat' })
+        render(<NewSession api={api} machines={[machine]} groupId="group" initialAgent="codex" initialMachineId={machine.id}
+            initialDirectory={'C:\\repo'} onSuccess={mocks.onSuccess} onCancel={() => {}} />)
+
+        await screen.findByRole('button', { name: 'Sol', pressed: true })
+        expect(screen.getByRole('radio', { name: 'newSession.allAgents' })).toBeChecked()
+        expect(screen.getByRole('button', { name: 'High', pressed: true })).toBeVisible()
+        expect(screen.getByRole('button', { name: 'misc.fastModeStandard', pressed: true })).toBeVisible()
+        fireEvent.click(screen.getByTestId('create'))
+        await waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({
+            groupId: 'group', agent: 'codex', model: 'gpt-6-sol', modelReasoningEffort: 'high', serviceTier: 'standard',
+        })))
+    })
+
+    it('waits for the group agent catalog, then respects model clicks and filter changes in the launch', async () => {
+        mocks.claudeLoading = true
+        mocks.modelPreferences = [
+            ...visibleModels('codex', 'gpt-6-sol', 'gpt-6.1-sol'),
+            { agent: 'claude', modelId: 'opus', pinned: true, showInAll: true, alias: 'Opus', reasoningEffort: 'medium' },
+            { agent: 'opencode', modelId: 'opencode-go/deepseek-v4.1-flash', pinned: true, showInAll: true, alias: 'DeepSeek', reasoningEffort: 'max' },
+        ]
+        mocks.opencodeVariants = { 'opencode-go/deepseek-v4.1-flash': ['low', 'max'] }
+        mocks.spawnSession.mockResolvedValue({ type: 'success', sessionId: 'group-chat' })
+        const form = () => <NewSession api={api} machines={[machine]} groupId="group" initialAgent="claude"
+            initialMachineId={machine.id} initialDirectory={'C:\\repo'} onSuccess={mocks.onSuccess} onCancel={() => {}} />
+        const view = render(form())
+        const selected = (name: string) => expect(screen.getByRole('button', { name, pressed: true })).toBeVisible()
+        const filter = (name: string) => fireEvent.click(screen.getByRole('radio', { name }))
+        await screen.findByRole('button', { name: 'GPT-6 Sol' })
+        expect(screen.getByTestId('create')).toBeDisabled()
+        mocks.claudeLoading = false
+        mocks.claudeModels = [{ value: 'opus', displayName: 'Opus', effortLevels: ['low', 'medium'] }]
+        view.rerender(form())
+        selected('Opus')
+        selected('Medium')
+        fireEvent.click(screen.getByRole('button', { name: 'GPT-6 Sol' }))
+        selected('GPT-6 Sol')
+        selected('misc.fastModeFast')
+        filter('Codex')
+        fireEvent.click(screen.getByRole('button', { name: 'GPT-6.1 Sol' }))
+        selected('GPT-6.1 Sol')
+        fireEvent.click(screen.getByRole('button', { name: 'Low' }))
+        filter('OpenCode')
+        selected('DeepSeek')
+        selected('Max')
+        expect(screen.queryByRole('group', { name: 'newSession.speed' })).toBeNull()
+        filter('newSession.allAgents')
+        selected('DeepSeek')
+        await waitFor(() => expect(screen.getByTestId('create')).toBeEnabled())
+        fireEvent.click(screen.getByTestId('create'))
+        await waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({
+            groupId: 'group', agent: 'opencode', model: 'opencode-go/deepseek-v4.1-flash',
+            modelReasoningEffort: 'max', effort: undefined, serviceTier: undefined,
+        })))
+    })
+
+    it('falls back to All agents when the group agent has no shortcuts and waits for a new Cursor selection', async () => {
+        mocks.modelPreferences = [...visibleModels('codex', 'gpt-6-sol'), ...visibleModels('cursor', 'composer-2.5')]
+        mocks.cursorModelsLoading = true
+        const form = () => <NewSession api={api} machines={[machine]} groupId="group" initialAgent="claude"
+            initialMachineId={machine.id} initialDirectory={'C:\\repo'} onSuccess={mocks.onSuccess} onCancel={() => {}} />
+        const view = render(form())
+        await screen.findByRole('button', { name: 'GPT-6 Sol', pressed: true })
+        fireEvent.click(screen.getByRole('radio', { name: 'Cursor' }))
+        expect(screen.getByTestId('create')).toBeDisabled()
+        mocks.cursorModelsLoading = false
+        mocks.cursorModels = [{ modelId: 'composer-2.5' }]
+        view.rerender(form())
+        expect(screen.getByRole('button', { name: 'Composer 2.5', pressed: true })).toBeVisible()
+        expect(screen.getByTestId('create')).toBeEnabled()
+        fireEvent.click(screen.getByRole('radio', { name: 'Claude' }))
+        fireEvent.click(screen.getByRole('radio', { name: 'newSession.allAgents' }))
+        expect(screen.getByRole('button', { name: 'GPT-6 Sol', pressed: true })).toBeVisible()
     })
 
     it('falls back to an available group agent with an explanation', async () => {

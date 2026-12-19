@@ -210,7 +210,9 @@ export function NewSession(props: {
     }, [manager, mobileManager])
     const [agentFilter, setAgentFilter] = useState<AgentType | 'all'>(editorDraft?.agentFilter ?? 'all')
     const pendingModelChoice = useRef<ModelChoice | null>(null)
-    const initialChoicePending = useRef(!editorDraft && !continueFrom && !props.initialAgent)
+    // A group seeds the agent and directory, but still needs a visible launch model.
+    const groupAgent = props.groupId ? props.initialAgent : undefined
+    const initialChoicePending = useRef(!editorDraft && !continueFrom && (!props.initialAgent || Boolean(props.groupId)))
     const agentChoicePending = useRef<AgentType | null>(null)
     const [agent, setAgent] = useState<AgentType>(() => editorDraft?.agent ?? continueAgent ?? props.initialAgent ?? 'codex')
     const [model, setModel] = useState(() => {
@@ -1678,23 +1680,29 @@ export function NewSession(props: {
     const canManageModels = Boolean(machineId) && !agentAvailability.isLoading && !agentAvailability.error && !modelPreferences.loading
         && (manageAllModels ? managedAgents.length > 0 : effectiveFilter === catalogAgent && catalogAgent !== 'dsh' && (catalogAgent !== 'pi' || showPiLaunchConfig))
 
-    // A hidden Agent default can leave a leading Claude/Cursor group empty until discovery finishes.
     const firstVisibleModel = visibleModelChoices[0]
-    const waitingForFirstModel = initialChoicePending.current && availableAgents.some((flavor, index) =>
-        (!firstVisibleModel || index <= availableAgents.indexOf(firstVisibleModel.agent))
-        && ((flavor === 'claude' && claudeModelsState.isLoading) || (flavor === 'cursor' && cursorModelsState.isLoading)))
+    const groupShortcut = groupAgent && visibleModelChoices.find(choice => choice.agent === groupAgent)
+    // Agents with a separate ModelSelector (including Pi imports) can use their native default.
+    const hasNativeSelector = groupAgent && availableAgents.includes(groupAgent) && !quickModels[groupAgent]
+    const initialShortcut = groupShortcut ?? (hasNativeSelector ? undefined : firstVisibleModel)
+    const waitingForFirstModel = initialChoicePending.current && availableAgents.some((flavor, index) => {
+        const loading = (flavor === 'claude' && claudeModelsState.isLoading) || (flavor === 'cursor' && cursorModelsState.isLoading)
+        if (!loading) return false
+        if (flavor === groupAgent) return true
+        // A catalog still loading ahead of the fallback can change which shortcut is first.
+        return !groupShortcut && !hasNativeSelector && (!firstVisibleModel || index <= availableAgents.indexOf(firstVisibleModel.agent))
+    })
     useEffect(() => {
         if (!initialChoicePending.current || waitingForFirstModel || modelPreferences.loading || agentAvailability.isLoading || agentAvailability.error) return
-        const first = firstVisibleModel
-        if (!first) return
+        if (!initialShortcut) return
         initialChoicePending.current = false
-        if (first.agent === agent) applyModelChoice(first)
-        else { pendingModelChoice.current = first; setAgent(first.agent) }
-    }, [modelPreferences.loading, waitingForFirstModel, firstVisibleModel, agentAvailability.isLoading, agentAvailability.error])
+        if (initialShortcut.agent === agent) applyModelChoice(initialShortcut)
+        else { pendingModelChoice.current = initialShortcut; setAgent(initialShortcut.agent) }
+    }, [modelPreferences.loading, waitingForFirstModel, initialShortcut, agentAvailability.isLoading, agentAvailability.error])
 
     useEffect(() => {
         if (!agentChoicePending.current || agentChoicePending.current !== agent || modelPreferences.loading) return
-        if (agent === 'claude' && claudeModelsState.isLoading) return
+        if (liveCatalog?.isLoading) return
         if (agent === 'cursor' && cursorModelsState.error) {
             agentChoicePending.current = null
             return
@@ -1703,16 +1711,16 @@ export function NewSession(props: {
         if (!first) return
         agentChoicePending.current = null
         applyModelChoice(first)
-    }, [agent, effectiveFilter, modelPreferences.loading, modelPreferences.preferences, cursorModelsState.error, claudeModelsState.isLoading])
+    }, [agent, effectiveFilter, modelPreferences.loading, modelPreferences.preferences, cursorModelsState.error, liveCatalog?.isLoading])
 
+    const selectedShortcut = visibleModelChoices.find(choice => choice.agent === agent && choice.value === displayedModel)
     const previousVisibleSelection = useRef<{ machineId: string | null; choice: ModelChoice } | null>(null)
     useEffect(() => {
         if (modelPreferences.loading || modelManagerOpen || !selectedAgentAvailable || liveCatalog?.isLoading) return
         const previous = previousVisibleSelection.current
         const switchedMachine = previous?.choice.agent === agent && previous.machineId !== machineId
         if (switchedMachine && agent === 'codex' && codexModelsState.isLoading) return
-        const selected = visibleModelChoices.find(choice => choice.agent === agent && choice.value === displayedModel)
-        previousVisibleSelection.current = selected ? { machineId, choice: selected } : null
+        previousVisibleSelection.current = selectedShortcut ? { machineId, choice: selectedShortcut } : null
         // Codex shortcuts are shared across machines, even when their catalogs differ.
         if (switchedMachine && agent === 'codex' && !codexModel) {
             const available = visibleModelChoices.find(choice =>
@@ -1725,7 +1733,7 @@ export function NewSession(props: {
         const disappeared = switchedMachine || (previous?.choice.agent === agent && previous.choice.value === displayedModel)
         const hidden = !manageAllModels && modelPreferences.preferences.some(row =>
             row.agent === agent && row.modelId === displayedModel && (row.hidden || (!row.showInAll && !row.pinned)))
-        if (selected || (!disappeared && !hidden)) return
+        if (selectedShortcut || (!disappeared && !hidden)) return
 
         // Turning off the last setting can delete the preference altogether.
         // Do not keep launching a shortcut that just disappeared.
@@ -2190,7 +2198,7 @@ export function NewSession(props: {
             && (agentChoicePending.current === 'claude' || model !== 'auto' || effort !== 'auto' || Boolean(savedClaudeEffort)))
         || (agent === 'cursor'
             && model !== 'default[]'
-            && (model !== 'auto' || cursorSelectedBase !== 'auto')
+            && (agentChoicePending.current === 'cursor' || model !== 'auto' || cursorSelectedBase !== 'auto')
             && cursorModelsState.isLoading)
         || (agent === 'grok'
             && deferredDirectory !== ''
@@ -2371,12 +2379,13 @@ export function NewSession(props: {
                 showAllAgents={!isNarrow}
                 allowClear={isNarrow}
                 onFilterChange={modelManagerOpen ? setManagerFilter : value => {
-                    initialChoicePending.current = false
+                    initialChoicePending.current = value === 'all' && !selectedShortcut
+                    agentChoicePending.current = null
                     setAgentFilter(value)
                     if (value !== 'all') {
                         const hasPendingChoice = pendingModelChoice.current !== null
                         pendingModelChoice.current = null
-                        if (value !== agent || hasPendingChoice) {
+                        if (value !== agent || hasPendingChoice || !selectedShortcut) {
                             agentChoicePending.current = value
                             handleAgentChange(value)
                         }
