@@ -1,7 +1,7 @@
 import { SelectControl } from '@/components/ui/select-control'
 import { SessionGroupActions } from '@/components/SessionGroupActions'
 import { SessionItemActions } from '@/components/SessionItemActions'
-import type { ApiClient } from '@/api/client'
+import type { ApiClient, ProjectPreference } from '@/api/client'
 import type { SessionContextId, SessionContextOptions } from '@/lib/sessionContexts'
 import { resolveSessionContext } from '@/lib/sessionContexts'
 import { SessionRowLayout, SessionWorkingIcon, SESSION_LIST_ITEM_CLASS } from '@/components/SessionRowLayout'
@@ -12,10 +12,14 @@ import { useNarrowViewport } from '@/hooks/useNarrowViewport'
 import { usePlatform } from '@/hooks/usePlatform'
 import * as Popover from '@radix-ui/react-popover'
 import { AgentFlavorIcon } from '@/components/AgentFlavorIcon'
+import { renderProjectIcon } from '@/components/projectIcon'
+import { projectIconColor } from '@/components/SessionRowSummary'
+import { getSessionProjectPath, projectName } from '@/lib/sessionProjectLabel'
+import { basename } from '@/utils/path'
 import { presentSessionGroup } from '@/lib/sessionGroups'
 import { getSessionGroupMembers } from '@/lib/sessionGroupMembers'
 import { useIsSessionParking } from '@/hooks/mutations/useSessionActions'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { SessionGroup, UpdateSessionGroup } from '@hapi/protocol'
 import type { SessionSummary } from '@/types/api'
 import { getSessionTitle } from '@/lib/sessionTitle'
@@ -147,7 +151,39 @@ function GroupChatSwitcher({ members, selectedSessionId, onSelect }: {
     </Popover.Root>
 }
 
+type GroupProjectLookup = (session: SessionSummary) => ProjectPreference | undefined
+
+function groupProjectIcons(chats: SessionSummary[], lookup?: GroupProjectLookup) {
+    const icons = new Map<string, ReactNode>()
+    const names = new Set<string>()
+    for (const chat of chats) {
+        const project = lookup?.(chat)
+        const path = project?.path ?? getSessionProjectPath(chat.metadata)
+        if (!path) continue
+        // Several project aliases may share the same uploaded logo.
+        const key = project?.avatarDataUrl ?? basename(path).toLowerCase()
+        const icon = renderProjectIcon(path, project?.avatarDataUrl, 'size-full')
+        if (!icon) continue
+        names.add(projectName(project ?? { path }))
+        if (!icons.has(key)) {
+            icons.set(key, <span className="block size-full" style={{ color: projectIconColor(path, project?.colorHue ?? undefined) }}>{icon}</span>)
+        }
+    }
+    return { icons: [...icons.values()], label: [...names].join(', ') }
+}
+
+function GroupAvatar({ icons, label }: { icons: ReactNode[]; label: string }) {
+    return <span className="relative flex size-full items-center justify-center" role="img" aria-label={label} title={label}>
+        {icons.length === 0 ? <GroupIcon className="size-full" /> : icons.length === 1 ? icons[0] : <>
+            <span className="absolute -left-0.5 -top-0.5 size-6 rounded-full bg-[var(--app-bg)] p-0.5">{icons[0]}</span>
+            <span className="absolute -bottom-0.5 -right-0.5 size-6 rounded-full bg-[var(--app-bg)] p-0.5">{icons[1]}</span>
+            {icons.length > 2 ? <span className="absolute -right-1 -top-1 rounded bg-[var(--app-secondary-bg)] px-0.5 text-[10px] font-medium">+{icons.length - 2}</span> : null}
+        </>}
+    </span>
+}
+
 export function SessionGroupRows(props: {
+    projectForSession?: GroupProjectLookup
     groups: SessionGroup[]; sessions: SessionSummary[]; selectedGroupId?: string
     search: string; onOpen: (group: SessionGroup) => void
     api?: ApiClient | null; onNew?: (group: SessionGroup) => void; onHidden?: (group: SessionGroup) => void
@@ -161,6 +197,10 @@ export function SessionGroupRows(props: {
     return <>{props.groups.map(group => {
         const { chats, partiallyClosed, questions, permissions, unread, working, flavors, section, activityAt } = presentSessionGroup(group, sessionsById, getSessionLastSeenAt, getSessionManualUnreadAt)
         if (query && ![group.name, ...chats.map(getSessionTitle)].some(name => name.toLocaleLowerCase().includes(query))) return null
+        const projects = groupProjectIcons(chats, props.projectForSession)
+        const agents = flavors.map(flavor => <AgentFlavorIcon key={flavor} flavor={flavor}
+            className={projects.icons.length ? 'size-3.5' : 'size-full'} avatar />)
+        const agentLabel = flavors.join(', ')
         const questionLabel = t('groups.questions', { count: questions })
         const unreadLabel = t('groups.unreadCount', { count: unread })
         return <SessionGroupActions key={group.id} group={group} sessions={props.sessions} api={props.api ?? null}
@@ -170,13 +210,9 @@ export function SessionGroupRows(props: {
             aria-current={props.selectedGroupId === group.id ? 'page' : undefined}
             className={cn(SESSION_LIST_ITEM_CLASS, props.selectedGroupId === group.id && 'bg-[var(--app-secondary-bg)]')}>
             <SessionRowLayout title={group.name} active={section !== 'recent' && !group.parked}
-                avatar={<span className="relative flex h-full w-full items-center justify-center" role="img" aria-label={flavors.length ? flavors.join(', ') : t('groups.workspace')} title={flavors.join(', ')}>
-                    {flavors.length === 0 ? <GroupIcon className="h-full w-full" /> : flavors.length === 1 ? <AgentFlavorIcon flavor={flavors[0]} className="h-full w-full" avatar /> : <>
-                        <span className="absolute left-0 top-0 h-6 w-6 rounded-full bg-[var(--app-bg)] p-0.5"><AgentFlavorIcon flavor={flavors[0]} className="h-full w-full" avatar /></span>
-                        <span className="absolute bottom-0 right-0 h-6 w-6 rounded-full bg-[var(--app-bg)] p-0.5"><AgentFlavorIcon flavor={flavors[1]} className="h-full w-full" avatar /></span>
-                        {flavors.length > 2 ? <span className="absolute -right-1 -top-1 rounded bg-[var(--app-secondary-bg)] px-0.5 text-[10px] font-medium">+{flavors.length - 2}</span> : null}
-                    </>}
-                </span>}
+                avatar={projects.icons.length
+                    ? <GroupAvatar icons={projects.icons} label={projects.label} />
+                    : <GroupAvatar icons={agents} label={agentLabel || t('groups.workspace')} />}
                 titleIndicator={working ? <span className="inline-flex shrink-0" aria-label={t('groups.working')} title={t('groups.working')}><SessionWorkingIcon /></span> : null}
                 indicators={<>
                     {group.pinned ? <span title={t('groups.unpinGroup')} aria-label={t('groups.unpinGroup')}><GroupIcon pin /></span> : null}
@@ -188,6 +224,10 @@ export function SessionGroupRows(props: {
             >
                 <div className="flex min-w-0 items-center gap-2 text-xs text-[var(--app-hint)]">
                     <span className="min-w-0 truncate rounded-[5px] border border-[var(--app-border)] bg-[var(--app-secondary-bg)] px-1.5 py-px font-medium leading-tight">{t('groups.chatCount', { count: chats.length })}</span>
+                    {projects.icons.length && agents.length ? <span className="flex shrink-0 items-center gap-1" role="img" aria-label={agentLabel} title={agentLabel}>
+                        {agents.slice(0, 2)}
+                        {agents.length > 2 ? <span>+{agents.length - 2}</span> : null}
+                    </span> : null}
                     {group.closed ? <span>{t(partiallyClosed ? 'groups.closeIncomplete' : 'groups.closed')}</span> : group.parked ? <span>{t('groups.parked')}</span> : null}
                     {working ? <span className="truncate">{t('groups.workingCount', { count: working })}</span> : null}
                 </div>
