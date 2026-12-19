@@ -1786,6 +1786,60 @@ describe('NewSession launch preferences', () => {
         setClaudeGlmBranded(false)
     })
 
+    it('drags agent chips directly without switching filters or editing models', async () => {
+        mocks.availableAgents = mocks.availableAgents.filter(row => ['codex', 'claude', 'cursor'].includes(row.agent))
+        render(<NewSession api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
+        fireEvent.click(await screen.findByRole('button', { name: 'Manage models' }))
+        const picker = within(screen.getByRole('group', { name: 'newSession.agent' }))
+        fireEvent.click(picker.getByRole('radio', { name: 'Claude' }))
+        const cursor = picker.getByRole('radio', { name: 'Cursor' }).closest('label')!
+        const codex = picker.getByRole('radio', { name: 'Codex' }).closest('label')!
+        cursor.setPointerCapture = vi.fn()
+        vi.spyOn(codex, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 10, 80, 32))
+        const pointer = (type: string, x: number) => fireEvent(cursor, Object.assign(
+            new MouseEvent(type, { bubbles: true, clientX: x, clientY: 20 }), { pointerId: 1, isPrimary: true }
+        ))
+        pointer('pointerdown', 210)
+        pointer('pointermove', 208)
+        expect(cursor).not.toHaveAttribute('data-dragging')
+        pointer('pointermove', 50)
+        expect(codex).toHaveAttribute('data-target')
+        pointer('pointercancel', 50)
+        expect(mocks.reorderAgents).not.toHaveBeenCalled()
+        expect(codex).not.toHaveAttribute('data-target')
+        pointer('pointerdown', 210)
+        pointer('pointermove', 50)
+        pointer('pointerup', 50)
+        fireEvent.click(cursor, { detail: 1 })
+        await waitFor(() => expect(mocks.reorderAgents).toHaveBeenCalledWith(['cursor', 'codex', 'claude']))
+        expect(picker.getByRole('radio', { name: 'Claude' })).toBeChecked()
+        expect(picker.getAllByRole('radio').map(input => input.getAttribute('value'))).toEqual(['all', 'cursor', 'codex', 'claude'])
+        expect(mocks.reorderModelPreferences).not.toHaveBeenCalled()
+        expect(mocks.saveModelPreference).not.toHaveBeenCalled()
+    })
+
+    it('only moves enabled shortcuts in All agents and never pins catalog rows when sorting', async () => {
+        mocks.claudeModels = ['opus', 'sonnet', 'haiku', 'fable'].map(value => ({ value, displayName: value }))
+        mocks.modelPreferences = [
+            { agent: 'claude', modelId: 'opus', pinned: true, showInAll: true, alias: null },
+            { agent: 'claude', modelId: 'sonnet', pinned: true, showInAll: false, alias: null },
+            { agent: 'claude', modelId: 'haiku', pinned: false, showInAll: false, alias: 'Fast' },
+            ...visibleModels('claude', 'fable')
+        ]
+        render(<NewSession api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
+        fireEvent.click(await screen.findByRole('button', { name: 'Manage models' }))
+        const group = within(screen.getByRole('region', { name: 'Claude' }))
+        expect(group.queryByRole('button', { name: /^(Remove|Add) / })).toBeNull()
+        expect(group.queryByRole('button', { name: /Move (haiku|sonnet)/i })).toBeNull()
+        expect(group.getByRole('checkbox', { name: /Show haiku.*in All agents/i })).not.toBeChecked()
+        fireEvent.click(group.getByRole('button', { name: /Move opus.*down/i }))
+        await waitFor(() => expect(mocks.reorderModelPreferences).toHaveBeenCalledWith('claude', ['fable', 'sonnet', 'opus']))
+        fireEvent.click(screen.getByRole('radio', { name: 'Claude' }))
+        expect(screen.getByRole('button', { name: /Add haiku/i })).toBeVisible()
+        expect(screen.getByRole('button', { name: /Remove sonnet/i })).toBeVisible()
+        expect(screen.queryByRole('button', { name: /Remove haiku/i })).toBeNull()
+    })
+
     it('moves an entire agent in Manage models and restores its first visible model on a new form', async () => {
         mocks.availableAgents = mocks.availableAgents.filter(row => ['codex', 'claude', 'cursor'].includes(row.agent))
         mocks.claudeModels = [{ value: 'opus', displayName: 'Opus', effortLevels: ['low', 'high'] }]
@@ -1998,6 +2052,20 @@ describe('NewSession launch preferences', () => {
         expect(screen.getByRole('option', { name: 'GPT-5.6 Sol' })).toHaveValue('gpt-5.6-sol')
     })
 
+    it('omits separators and placeholders for single, identical and missing model names', async () => {
+        mocks.codexTerraName = '   '
+        mocks.modelPreferences = [...visibleModels('codex', 'custom-id', 'gpt-5.6-sol')]
+        render(<NewSession api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
+        fireEvent.click(await screen.findByRole('button', { name: 'Manage models' }))
+        const codex = within(screen.getByRole('region', { name: 'Codex' }))
+        expect(codex.getByTitle('gpt-6.1-terra').textContent).toBe('GPT-6.1 Terra')
+        expect(codex.getByTitle('gpt-5.6-sol').textContent).toBe('GPT-5.6 Sol')
+        expect(codex.getByTitle('gpt-6-sol').textContent).toBe('GPT-6 Sol')
+        expect(codex.getByTitle('custom-id').textContent).toBe('custom-id')
+        const opencode = within(screen.getByRole('region', { name: 'OpenCode' }))
+        expect(opencode.getByTitle(OPENCODE_HARDCODED_MODEL_ID).textContent).toBe('Gemini 4 Argon')
+    })
+
     it('shows both Codex name sources and applies the saved alias by itself', async () => {
         mocks.codexTerraName = 'Catalog Terra'
         render(<NewSession api={api} machines={[machine]} initialMachineId="machine-1" initialDirectory="C:\\repo" onSuccess={mocks.onSuccess} onCancel={() => {}} />)
@@ -2092,7 +2160,10 @@ describe('NewSession launch preferences', () => {
             { modelId: 'gemini-4-argon-high', name: 'Gemini 4 Argon (High)' },
             { modelId: 'gpt-oss-120b-medium', name: 'GPT-OSS 120B (Medium)' }
         ]
-        mocks.modelPreferences = [{ agent: 'agy', modelId: 'gemini-4-argon', pinned: true, alias: null }]
+        mocks.modelPreferences = [
+            { agent: 'agy', modelId: 'gemini-4-argon', pinned: true, alias: null },
+            ...visibleModels('agy', 'gemini-3.8-flash')
+        ]
         const props = { initialAgent: 'agy' as const, api, machines: [machine], initialMachineId: 'machine-1', initialDirectory: 'C:\\repo', onSuccess: mocks.onSuccess, onCancel: () => {} }
         const view = render(<NewSession {...props} />)
         await act(async () => {})
@@ -2859,11 +2930,11 @@ describe('NewSession launch preferences', () => {
         fireEvent.change(screen.getByRole('textbox', { name: 'Search models' }), { target: { value: 'ember' } })
         await waitFor(() => expect(getMachineOpencodeModelsForCwd).toHaveBeenCalledTimes(1))
         expect(screen.queryByText('Retired Ember')).not.toBeInTheDocument()
-        expect(screen.queryByRole('button', { name: 'Add OpenCode Go / Muse Ember 1.1' })).not.toBeInTheDocument()
+        expect(screen.queryByRole('checkbox', { name: 'Show OpenCode Go / Muse Ember 1.1 in All agents' })).not.toBeInTheDocument()
 
         await act(async () => { await client.invalidateQueries() })
 
-        expect(await screen.findByRole('button', { name: 'Add OpenCode Go / Muse Ember 1.1' })).toBeVisible()
+        expect(await screen.findByRole('checkbox', { name: 'Show OpenCode Go / Muse Ember 1.1 in All agents' })).toBeVisible()
         expect(screen.queryByText('Retired Ember')).not.toBeInTheDocument()
         view.unmount()
         client.clear()
@@ -3274,6 +3345,10 @@ describe('NewSession launch preferences', () => {
         const toggles = screen.getAllByRole('checkbox', { name: /in All agents/ })
         expect(toggles.length).toBeGreaterThan(5)
         for (const toggle of toggles) expect(toggle).not.toBeChecked()
+        expect(screen.queryByRole('button', { name: /^Remove / })).toBeNull()
+        fireEvent.click(screen.getByRole('radio', { name: 'Codex' }))
+        expect(screen.getByRole('button', { name: 'Add GPT-6.1 Terra' })).toBeVisible()
+        expect(screen.queryByRole('button', { name: /^Remove / })).toBeNull()
         fireEvent.click(screen.getByRole('button', { name: 'Hide models' }))
         expect(screen.queryByRole('region', { name: 'newSession.model' })).toBeNull()
         fireEvent.click(screen.getByRole('button', { name: 'Manage models' }))

@@ -1669,9 +1669,10 @@ export function NewSession(props: {
         })
     // Only explicit opt-ins belong in All agents. A pin on its own is local
     // to the agent. Filter the entire catalog so later releases work too.
-    const visibleModelChoices = orderedModelChoices.filter(choice => modelPreferences.preferences.some(row =>
-        row.agent === choice.agent && row.modelId === choice.value && !row.hidden
-        && (row.showInAll === true || (!manageAllModels && row.pinned))))
+    const shortcuts = orderedModelChoices.filter(choice => modelPreferences.preferences.some(row =>
+        row.agent === choice.agent && row.modelId === choice.value && !row.hidden && (row.showInAll || row.pinned)))
+    const visibleModelChoices = manageAllModels ? shortcuts.filter(choice => modelPreferences.preferences.some(row =>
+        row.agent === choice.agent && row.modelId === choice.value && row.showInAll)) : shortcuts
     const managedAgents = manageAllModels ? availableAgents : [catalogAgent]
     const canManageModels = Boolean(machineId) && !agentAvailability.isLoading && !agentAvailability.error && !modelPreferences.loading
         && (manageAllModels ? managedAgents.length > 0 : effectiveFilter === catalogAgent && catalogAgent !== 'dsh' && (catalogAgent !== 'pi' || showPiLaunchConfig))
@@ -2338,7 +2339,10 @@ export function NewSession(props: {
                 selector is not rendered — sessions always launch in place
                 (`sessionType` stays 'simple'; the draft restore clamps it). */}
             {!projectManagerOpen ? <AgentSelector
+                key={modelManagerOpen ? 'manage' : 'select'}
                 agent={agent}
+                onReorder={modelManagerOpen && canManageModels ? modelPreferences.reorderAgents : undefined}
+                savingOrder={modelPreferences.savingAgentOrder}
                 muted={props.editor && !continueFrom ? muted : undefined}
                 onMutedChange={setMuted}
                 filter={effectiveFilter}
@@ -2522,11 +2526,10 @@ export function NewSession(props: {
                 key={effectiveFilter}
                 groups={managedAgents.map(flavor => ({
                     agent: flavor,
-                    // Claude lists the full catalog below the shortcuts. Only rows
-                    // in the actual per-agent picker can be moved or removed.
-                    shown: (flavor === 'claude' && !manageAllModels ? visibleModelChoices : orderedModelChoices)
-                        .filter(choice => choice.agent === flavor)
-                        .map(choice => flavor === 'opencode' ? labelManagedOpencodeModel(choice) : choice)
+                    options: orderedModelChoices.filter(choice => choice.agent === flavor)
+                        .map(choice => flavor === 'opencode' ? labelManagedOpencodeModel(choice) : choice),
+                    shortcutIds: shortcuts.filter(choice => choice.agent === flavor).map(choice => choice.value),
+                    shownIds: visibleModelChoices.filter(choice => choice.agent === flavor).map(choice => choice.value)
                 }))}
                 catalog={manageAllModels ? undefined : {
                     agent: catalogAgent,
