@@ -10,6 +10,8 @@ import { AppContextTestProvider } from '@/test/app-context'
 import { ToastProvider } from '@/lib/toast-context'
 import { configureSessionReadState, markSessionSeen } from '@/lib/sessionLastSeen'
 import { LOW_RATE_TICK_MS } from '@/lib/lowRateTicker'
+import { queryKeys } from '@/lib/query-keys'
+import { defaultProjectPreference } from '@/lib/sessionProjectLabel'
 import { SessionList } from './SessionList'
 
 vi.mock('@tanstack/react-router', async (importOriginal) => ({
@@ -33,6 +35,9 @@ function mount(chats: SessionSummary[], standalone: SessionSummary[] = [], parke
     const group: SessionGroup = { id: 'hapi', name: 'HAPI', closed: false, parked, version: 1, updatedAt: 1000,
         members: chats.filter(session => !extraGroups.some(group => group.members.some(member => member.sessionId === session.id))).map(session => ({ sessionId: session.id, pinned: false })) }
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    client.setQueryData(queryKeys.projectPreferences, { projects: ['api', 'api-php8'].map(path => ({
+        ...defaultProjectPreference('main', '/work/' + path), avatarDataUrl: 'data:image/png;base64,test',
+    })) })
     const tree = (sessions: SessionSummary[], standaloneSessions = standalone, currentGroup = group) => <QueryClientProvider client={client}><ToastProvider><I18nProvider><AppContextTestProvider>
         <SessionList sessions={standaloneSessions} groupedSessions={sessions} sessionGroups={[currentGroup, ...extraGroups]} hasGroupRows
             machineLabelsById={{ main: 'Main machine', remote: 'Remote machine' }} machineOrder={['remote', 'main']}
@@ -47,6 +52,34 @@ function groupIn(section: string) {
 }
 
 describe('group placement and agent icons', () => {
+    it('uses the saved project avatar for one chat and combines identical avatars across copies', () => {
+        const first = chat('first', { metadata: { path: '/work/api', machineId: 'main', flavor: 'codex' } })
+        const second = chat('second', { metadata: { path: '/work/api-php8', machineId: 'main', flavor: 'claude' } })
+        const update = mount([first])
+        const row = () => groupIn('Working sessions')
+        expect(within(row()).getByRole('img', { name: 'api' }).querySelector('img'))
+            .toHaveAttribute('src', 'data:image/png;base64,test')
+        update([first, second], [], { id: 'hapi', name: 'HAPI', closed: false, parked: false, version: 2, updatedAt: 2000,
+            members: [first, second].map(session => ({ sessionId: session.id, pinned: false })) })
+        expect(within(row()).getByRole('img', { name: 'api, api-php8' }).querySelectorAll('img')).toHaveLength(1)
+        expect(within(row()).getByRole('img', { name: 'claude, codex' })).toBeVisible()
+    })
+
+    it('shows two distinct projects even with one agent, then falls back when neither has an icon', () => {
+        const pair = (a: string, b: string) => [a, b].map((path, i) => chat(String(i), {
+            metadata: { path: '/work/' + path, machineId: 'remote', flavor: 'codex' },
+        }))
+        const update = mount(pair('masik', 'canary-hub'))
+        const row = () => groupIn('Working sessions')
+        const avatar = within(row()).getByRole('img', { name: 'masik, canary-hub' })
+        expect(avatar.querySelector('.lucide-cat')).toBeVisible()
+        expect(avatar.querySelector('.lucide-bird')).toBeVisible()
+        expect(within(row()).getByRole('img', { name: 'codex' })).toBeVisible()
+        update(pair('hapi', 'api'))
+        expect(within(row()).getAllByRole('img')).toHaveLength(1)
+        expect(within(row()).getByRole('img', { name: 'codex' })).toBeVisible()
+    })
+
     it('provides a session reference when dragging a chat into the composer', () => {
         mount([], [chat('Working', { hasConversationContent: true })])
         const setData = vi.fn()

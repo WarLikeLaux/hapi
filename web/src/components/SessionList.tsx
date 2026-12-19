@@ -2433,7 +2433,7 @@ export function SessionList(props: {
     const searchResultTab = excluding ? 'chats' : searchResultSelection ?? (chatsHaveNoMatches ? 'messages' : 'chats')
     const showSessionSections = !showBlockedOnly && (!hasTextQuery || searchResultTab === 'chats')
     const renderChatGroups = (chatGroups: ChatGroup[]) => <SessionGroupRows key={chatGroups[0]?.id} groups={chatGroups} sessions={props.groupedSessions ?? []}
-        selectedGroupId={props.selectedGroupId} search="" onOpen={group => props.onSelectGroup?.(group)}
+        projectForSession={sessionProject} selectedGroupId={props.selectedGroupId} search="" onOpen={group => props.onSelectGroup?.(group)}
         api={props.api} onNew={props.onNewGroupChat} onHidden={props.onGroupHidden}
         onActionError={(group, message) => setGroupActionError(`${group.name}\n${message}`)} />
 

@@ -76,6 +76,10 @@ export function getProjectLabelHue(projectIdentity: string): number {
     return PROJECT_LABEL_HUES[(hash >>> 0) % PROJECT_LABEL_HUES.length]
 }
 
+export function projectIconColor(path: string, hue = getProjectLabelHue(path)) {
+    return `light-dark(hsl(${hue} 75% 34%), hsl(${hue} 85% 72%))`
+}
+
 export function SessionProjectBadge({ label, path, testId, className, colorHue, icon, title = path }: {
     title?: string
     colorHue?: number | null
@@ -215,7 +219,6 @@ export function SessionRowSummary(props: {
     const iconPath = props.project?.path ?? projectPath ?? getSessionProjectPath(s.metadata)
     const projectIcon = renderProjectIcon(iconPath, props.project?.avatarDataUrl,
         props.project?.avatarDataUrl ? 'block size-full' : 'block size-7')
-    const iconHue = props.project?.colorHue ?? getProjectLabelHue(iconPath ?? '')
     const projectTitle = projectPath && projectLabel
         ? `${projectLabel} — ${projectPath}`
         : projectLabel
@@ -263,7 +266,7 @@ export function SessionRowSummary(props: {
             title={sessionName}
             avatar={projectIcon ? (
                 <span aria-hidden="true" className="relative block size-full"
-                    style={{ color: `light-dark(hsl(${iconHue} 75% 34%), hsl(${iconHue} 85% 72%))` }}>
+                    style={{ color: projectIconColor(iconPath ?? '', props.project?.colorHue ?? undefined) }}>
                     {projectIcon}
                     <span className="absolute -bottom-0.5 -right-0.5 flex size-[17px] items-center justify-center rounded-full bg-[var(--app-bg)] p-[2px] text-[var(--app-fg)]">
                         <AgentFlavorIcon flavor={s.metadata?.flavor} className="h-full w-full" avatar />
