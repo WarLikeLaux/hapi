@@ -1,3 +1,4 @@
+import { renderProjectIcon } from '@/components/projectIcon'
 import { useRef, useState } from 'react'
 import { ProjectAvatarSchema, type ProjectPreference } from '@hapi/protocol/apiTypes'
 import { useTranslation } from '@/lib/use-translation'
@@ -60,7 +61,7 @@ export function ProjectAppearance({ project, label, disabled, inMenu, onChange }
 
     return <fieldset disabled={disabled || busy} className="mx-2 mb-1.5 min-w-0 border-b border-[var(--app-divider)] py-2 text-sm disabled:opacity-60">
         <div className="flex items-center gap-2">
-            {project.avatarDataUrl ? <img alt="" src={project.avatarDataUrl} className="size-9 shrink-0 rounded-full" /> : null}
+            {renderProjectIcon(project.path, project.avatarDataUrl, 'size-9 shrink-0')}
             <input ref={input} hidden type="file" accept="image/png,image/jpeg,image/webp" aria-label={upload}
                 onChange={event => {
                     const file = event.currentTarget.files?.[0]

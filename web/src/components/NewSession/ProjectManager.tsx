@@ -1,3 +1,4 @@
+import { renderProjectIcon } from '@/components/projectIcon'
 import { SelectControl } from '@/components/ui/select-control'
 import { useState } from 'react'
 import * as Popover from '@radix-ui/react-popover'
@@ -232,6 +233,7 @@ export function ProjectManager(props: {
                 const isChecked = checked.includes(project.key)
                 const info = <>
                     <span className="flex min-w-0 items-center gap-1.5">
+                        {renderProjectIcon(project.path, project.avatarDataUrl, 'size-4 shrink-0')}
                         <span className="truncate text-sm font-medium" title={project.path}>{name}</span>
                         {project.priority && <span className="shrink-0 rounded px-1 text-[11px] text-[var(--app-link)]">{t('newSession.projects.pinned')}</span>}
                         {project.isDefault && <span className={`max-w-[52%] shrink-0 truncate text-[11px] ${verifiedDefault ? 'text-[var(--app-link)]' : 'text-[var(--app-hint)]'}`}

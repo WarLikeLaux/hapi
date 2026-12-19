@@ -65,6 +65,27 @@ describe('DirectorySection', () => {
         expect(onPathClick).toHaveBeenCalledWith(path)
     })
 
+    it('matches exact folder names across machines, ignoring aliases and parent directories', () => {
+        const working = [
+            { path: 'C:\\code\\HOMELAB\\', alias: 'desk', icon: 'mini-pc' },
+            { path: '/code/masik', alias: null, icon: 'cat' },
+            { path: '/code/hapi', alias: null, icon: null },
+            { path: '/code/workspace', alias: 'hq', icon: 'layers' },
+            { path: '/code/canary-hub', alias: null, icon: 'bird' },
+            { path: '/code/health/demo', alias: 'health', icon: null },
+        ].map(({ path, alias, icon }) => ({
+            ...defaultProjectPreference('m', path), alias, icon, key: projectKey('m', path),
+            host: 'Host', activity: 0, status: 'available' as const,
+        }))
+        render(<MachineProjectShortcuts working={working} recent={[]} preferences={working}
+            checking={false} isDisabled={false} machineId="m" directory="" onSelect={vi.fn()} />)
+        for (const { path, icon } of working) {
+            const chip = screen.getByRole('button', { name: path + ' · Host' })
+            if (icon) expect(chip.querySelector('.lucide-' + icon)).toHaveAttribute('aria-hidden', 'true')
+            else expect(chip.querySelector('svg, img, [style*="mask"]')).toBeNull()
+        }
+    })
+
     it('shows saved avatars on the three Teletype shortcuts and preserves selection by machine and path', () => {
         const base = '/home/warlikelaux/code/teletypeapp-api'
         const avatarDataUrl = 'data:image/png;base64,test'

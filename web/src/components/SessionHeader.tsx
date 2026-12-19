@@ -1,3 +1,4 @@
+import { renderProjectIcon } from '@/components/projectIcon'
 import { useMinuteTick } from '@/hooks/useMinuteTick'
 import { useGroupPin } from '@/hooks/useGroupPin'
 import { isSessionBusy, toSessionSummary } from '@hapi/protocol'
@@ -217,6 +218,7 @@ export function SessionHeader(props: {
     const project = projectDirectory ? projectFor(session.metadata?.machineId, projectDirectory) : undefined
     const projectAlias = project?.alias?.trim()
     const projectLabel = projectDirectory ? projectName({ path: projectDirectory, alias: projectAlias }) : null
+    const projectIcon = renderProjectIcon(projectDirectory, project?.avatarDataUrl, 'mr-1 inline-block size-4 align-middle')
     // On mobile, give a long title the top row and share the second row
     // between the summary and actions. Measure natural text/button widths
     // so switching rows cannot feed back into the fit calculation.
@@ -261,7 +263,7 @@ export function SessionHeader(props: {
         observer.observe(titleEl)
         observer.observe(buttonsEl)
         return () => observer.disconnect()
-    }, [title, projectAlias, project?.avatarDataUrl, headerMetadata.project])
+    }, [title, projectLabel, project?.avatarDataUrl, headerMetadata.project])
     const worktreeBranch = session.metadata?.worktree?.branch?.trim() || null
     const gitBranchScope = `${session.metadata?.machineId ?? session.id}:${session.metadata?.path ?? session.id}`
     const liveGitBranch = useSessionGitBranch(api, session.id, session.active, Boolean(api), gitBranchScope)
@@ -561,8 +563,8 @@ export function SessionHeader(props: {
         setMenuOpen((open) => !open)
     }
 
-    const mobileProject = headerMetadata.project && projectAlias && projectDirectory ? (
-        <SessionProjectBadge label={projectAlias} path={projectDirectory} colorHue={project?.colorHue} avatarDataUrl={project?.avatarDataUrl}
+    const mobileProject = headerMetadata.project && (projectAlias || projectIcon) && projectLabel && projectDirectory ? (
+        <SessionProjectBadge label={projectLabel} path={projectDirectory} colorHue={project?.colorHue} icon={projectIcon}
             testId="session-header-mobile-project" className="max-w-[35%] shrink-0 text-xs" />
     ) : null
 
@@ -632,7 +634,7 @@ export function SessionHeader(props: {
                         <div className="hidden flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[var(--app-hint)] sm:flex">
                             {isParking ? <span role="status">{t('dialog.park.confirming')}</span> : null}
                             {projectLabel && projectDirectory ? (
-                                <SessionProjectBadge label={projectLabel} path={projectDirectory} colorHue={project?.colorHue} avatarDataUrl={project?.avatarDataUrl}
+                                <SessionProjectBadge label={projectLabel} path={projectDirectory} colorHue={project?.colorHue} icon={projectIcon}
                                     testId="session-header-project" className="max-w-[12rem]" />
                             ) : null}
                             {showMachine ? (

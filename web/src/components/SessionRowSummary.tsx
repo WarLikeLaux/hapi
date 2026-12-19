@@ -1,6 +1,7 @@
+import { renderProjectIcon } from '@/components/projectIcon'
 import type { ProjectPreference } from '@/api/client'
 import { SessionRowLayout, SessionWorkingIcon } from '@/components/SessionRowLayout'
-import { useMemo, useSyncExternalStore, type CSSProperties } from 'react'
+import { useMemo, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import type { SessionSummary } from '@/types/api'
 import { AgentFlavorIcon } from '@/components/AgentFlavorIcon'
 import { MachineDeviceIcon } from '@/components/MachineDeviceIcon'
@@ -14,6 +15,7 @@ import { formatRelativeTime } from '@/lib/relativeTime'
 import { formatScheduledTooltipDetail } from '@/lib/scheduledTime'
 import { getCodexImportedAt, subscribeCodexImportedSessions } from '@/lib/codexImportedSessions'
 import { getSessionTitle } from '@/lib/sessionTitle'
+import { getSessionProjectPath } from '@/lib/sessionProjectLabel'
 import { useTranslation } from '@/lib/use-translation'
 import { getWorktreeSessionLabel } from '@/lib/sessionWorktreeLabel'
 import { useMinuteTick } from '@/hooks/useMinuteTick'
@@ -74,10 +76,10 @@ export function getProjectLabelHue(projectIdentity: string): number {
     return PROJECT_LABEL_HUES[(hash >>> 0) % PROJECT_LABEL_HUES.length]
 }
 
-export function SessionProjectBadge({ label, path, testId, className, colorHue, avatarDataUrl, title = path }: {
+export function SessionProjectBadge({ label, path, testId, className, colorHue, icon, title = path }: {
     title?: string
     colorHue?: number | null
-    avatarDataUrl?: string | null
+    icon?: ReactNode
     label: string
     path?: string
     testId: string
@@ -95,7 +97,7 @@ export function SessionProjectBadge({ label, path, testId, className, colorHue, 
                 '--session-project-border': `light-dark(hsl(${hue} 70% 72%), hsl(${hue} 68% 45%))`,
             } as CSSProperties}
         >
-            {avatarDataUrl && <img src={avatarDataUrl} alt="" draggable={false} className="mr-1 inline-block size-4 rounded-full align-middle" />}
+            {icon}
             {label}
         </span>
     )
@@ -210,6 +212,10 @@ export function SessionRowSummary(props: {
         activityTimeBasis = 'default',
     } = props
     const { t } = useTranslation()
+    const iconPath = props.project?.path ?? projectPath ?? getSessionProjectPath(s.metadata)
+    const projectIcon = renderProjectIcon(iconPath, props.project?.avatarDataUrl,
+        props.project?.avatarDataUrl ? 'block size-full' : 'block size-7')
+    const iconHue = props.project?.colorHue ?? getProjectLabelHue(iconPath ?? '')
     const projectTitle = projectPath && projectLabel
         ? `${projectLabel} — ${projectPath}`
         : projectLabel
@@ -255,10 +261,11 @@ export function SessionRowSummary(props: {
             className={className}
             active={s.active || props.isParking === true}
             title={sessionName}
-            avatar={props.project?.avatarDataUrl ? (
-                <span aria-hidden="true" className="relative block size-full">
-                    <img src={props.project.avatarDataUrl} alt="" className="size-full rounded-full object-cover" />
-                    <span className="absolute -bottom-0.5 -right-0.5 flex size-[17px] items-center justify-center rounded-full bg-[var(--app-bg)] p-[2px]">
+            avatar={projectIcon ? (
+                <span aria-hidden="true" className="relative block size-full"
+                    style={{ color: `light-dark(hsl(${iconHue} 75% 34%), hsl(${iconHue} 85% 72%))` }}>
+                    {projectIcon}
+                    <span className="absolute -bottom-0.5 -right-0.5 flex size-[17px] items-center justify-center rounded-full bg-[var(--app-bg)] p-[2px] text-[var(--app-fg)]">
                         <AgentFlavorIcon flavor={s.metadata?.flavor} className="h-full w-full" avatar />
                     </span>
                 </span>

@@ -43,6 +43,18 @@ function renderManager(known: CreateSessionProject[] = [], checkMachinePathsExis
 }
 
 describe('project management', () => {
+    it('previews the default without saving it and restores it when the uploaded image is removed', async () => {
+        const save = renderManager([{ ...row('m1', '/code/health', 'available'), avatarDataUrl: 'data:image/png;base64,test' }])
+        const item = screen.getByRole('listitem')
+        expect(item.querySelector('img')).toHaveAttribute('src', 'data:image/png;base64,test')
+        fireEvent.click(screen.getByLabelText('newSession.projects.actions · health · R3'))
+        expect(save).not.toHaveBeenCalled()
+        fireEvent.click(screen.getByRole('button', { name: 'project.removeAvatar' }))
+        await waitFor(() => expect(item.querySelector('.lucide-cross')).toBeInTheDocument())
+        expect(screen.getByRole('dialog').querySelector('.lucide-cross')).toBeInTheDocument()
+        expect(save).toHaveBeenCalledWith([expect.objectContaining({ avatarDataUrl: null })])
+    })
+
     it('adds an absolute project path without history and lets it become the default', async () => {
         const save = renderManager()
         fireEvent.click(screen.getByRole('button', { name: 'newSession.projects.addPath' }))
