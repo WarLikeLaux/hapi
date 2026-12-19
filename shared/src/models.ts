@@ -121,8 +121,15 @@ function getClaudeModelFamily(value: string): string {
  */
 export function getClaudeModelChoices(catalog: readonly ClaudeModelSummary[]): ClaudeModelChoice[] {
     const families = new Set<string>()
+    // Keep the first row for each launch ID, just like getClaudeEffortLevelsForModel.
+    // The caller supplies the default choice under HAPI's reserved 'auto' ID.
+    const seen = new Set(['default', 'auto'])
     const choices: ClaudeModelChoice[] = catalog
-        .filter((model) => model.value !== 'default')
+        .filter(({ value }) => {
+            if (seen.has(value)) return false
+            seen.add(value)
+            return true
+        })
         .map((model) => {
             const family = getClaudeModelFamily(model.value)
             const section = families.has(family) ? 'other' : 'main'

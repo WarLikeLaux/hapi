@@ -24,7 +24,7 @@ export function createModelPreferenceTable(db: Database): void {
         pin_order INTEGER,
         reasoning_effort TEXT,
         speed TEXT,
-        show_in_all INTEGER NOT NULL DEFAULT 1,
+        show_in_all INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (namespace, agent, model_id)
     )`)
 }
@@ -76,7 +76,7 @@ export class ModelPreferenceStore {
             WHERE namespace = ? AND agent = ? AND model_id = ?`).get(namespace, preference.agent, preference.modelId) as {
                 pinned: number; pinOrder: number | null
             } | null
-        if (!preference.pinned && !preference.alias && !preference.hidden && !preference.reasoningEffort && !preference.speed && preference.showInAll !== false) {
+        if (!preference.pinned && !preference.alias && !preference.hidden && !preference.reasoningEffort && !preference.speed && !preference.showInAll) {
             this.db.query('DELETE FROM model_preferences WHERE namespace = ? AND agent = ? AND model_id = ?')
                 .run(namespace, preference.agent, preference.modelId)
             return preference
@@ -89,15 +89,15 @@ export class ModelPreferenceStore {
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(namespace, agent, model_id) DO UPDATE SET
                 pinned = excluded.pinned, alias = excluded.alias, hidden = excluded.hidden, pin_order = excluded.pin_order, reasoning_effort = excluded.reasoning_effort, speed = excluded.speed, show_in_all = excluded.show_in_all`)
-            .run(namespace, preference.agent, preference.modelId, preference.pinned ? 1 : 0, preference.alias, preference.hidden ? 1 : 0, nextOrder, preference.reasoningEffort ?? null, preference.speed ?? null, preference.showInAll === false ? 0 : 1)
+            .run(namespace, preference.agent, preference.modelId, preference.pinned ? 1 : 0, preference.alias, preference.hidden ? 1 : 0, nextOrder, preference.reasoningEffort ?? null, preference.speed ?? null, preference.showInAll ? 1 : 0)
         return preference
     }
 
     reorder(namespace: string, agent: string, modelIds: string[]): void {
         const apply = this.db.transaction(() => {
             for (const [index, modelId] of modelIds.entries()) {
-                this.db.query(`INSERT INTO model_preferences (namespace, agent, model_id, pinned, hidden, pin_order)
-                    VALUES (?, ?, ?, 1, 0, ?)
+                this.db.query(`INSERT INTO model_preferences (namespace, agent, model_id, pinned, hidden, pin_order, show_in_all)
+                    VALUES (?, ?, ?, 1, 0, ?, 0)
                     ON CONFLICT(namespace, agent, model_id) DO UPDATE SET pinned = 1, hidden = 0, pin_order = excluded.pin_order`)
                     .run(namespace, agent, modelId, index + 1)
             }

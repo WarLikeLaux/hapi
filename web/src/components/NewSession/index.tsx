@@ -6,7 +6,7 @@ import { ProjectManager } from './ProjectManager'
 import { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { ApiClient } from '@/api/client'
 import type { CodexDuplicateSessionGroup, CodexLocalSessionSummary, Machine, OpencodeLocalSessionSummary, PiLocalSessionSummary, Session } from '@/types/api'
-import { MUSE_SPARK_MODEL_ID, getClaudeModelChoices, getClaudeEffortLevelsForModel, getDefaultOpencodeReasoningEffort, getDeprecatedOpencodeModelReplacement, isKnownFlavor, isRemovedAgyModel, resolveHapiYoloPermissionMode, type CodexCollaborationMode, type GrokPermissionMode, type PermissionMode, type CopilotAgentMode } from '@hapi/protocol'
+import { CLAUDE_EFFORT_LEVELS, MUSE_SPARK_MODEL_ID, getClaudeModelChoices, getClaudeEffortLevelsForModel, getDefaultOpencodeReasoningEffort, getDeprecatedOpencodeModelReplacement, isKnownFlavor, isRemovedAgyModel, resolveHapiYoloPermissionMode, type CodexCollaborationMode, type GrokPermissionMode, type PermissionMode, type CopilotAgentMode } from '@hapi/protocol'
 import { CodexServiceTierSchema } from '@hapi/protocol/schemas'
 import { getCodexSpeedOptions, STANDARD_FAST_SPEEDS } from '@/components/AssistantChat/codexFastMode'
 import { formatCodexReasoningEffortLabel } from '@/components/AssistantChat/codexReasoningEffortOptions'
@@ -210,7 +210,6 @@ export function NewSession(props: {
     }, [manager, mobileManager])
     const [agentFilter, setAgentFilter] = useState<AgentType | 'all'>(editorDraft?.agentFilter ?? 'all')
     const pendingModelChoice = useRef<ModelChoice | null>(null)
-    const pendingCursorSpeed = useRef<{ id: string; speed: 'fast' | 'standard' } | null>(null)
     const initialChoicePending = useRef(!editorDraft && !continueFrom && !props.initialAgent)
     const agentChoicePending = useRef<AgentType | null>(null)
     const [agent, setAgent] = useState<AgentType>(() => editorDraft?.agent ?? continueAgent ?? props.initialAgent ?? 'codex')
@@ -787,15 +786,19 @@ export function NewSession(props: {
         api: props.api, machineId,
         enabled: needsCatalog('claude') || (manageAllModels && availableAgents.includes('claude'))
     })
-    const claudeModelOptions = [agentDefault, ...getClaudeModelChoices(claudeModelsState.availableModels)]
+    const claudeModelOptions = getClaudeModelChoices(claudeModelsState.availableModels)
+    const savedClaudeDefault = modelPreferences.preferences.find(row => row.agent === 'claude' && row.modelId === 'auto')
+    const explicitClaudeDefault = !savedClaudeDefault?.hidden && (savedClaudeDefault?.pinned || savedClaudeDefault?.showInAll)
+    const claudeOptions = explicitClaudeDefault ? [agentDefault, ...claudeModelOptions] : claudeModelOptions
     const liveCatalog = agent === 'claude' ? claudeModelsState : agent === 'cursor' ? cursorModelsState : null
-    const isCatalogModel = agent === 'claude' ? claudeModelOptions.some(option => option.value === model)
+    const isCatalogModel = agent === 'claude' ? model === 'auto' || claudeModelOptions.some(option => option.value === model)
         : agent === 'cursor' ? Boolean(cursorChoice) : true
-    function claudeLevels(id: string) {
-        const levels = getClaudeEffortLevelsForModel(id === 'auto' ? null : id, claudeModelsState.availableModels)
-        return levels?.length ? levels : undefined
+    function claudeLevels(id: string): readonly string[] | undefined {
+        const reported = getClaudeEffortLevelsForModel(id === 'auto' ? null : id, claudeModelsState.availableModels)
+        const levels = CLAUDE_EFFORT_LEVELS.filter(level => reported?.includes(level))
+        return levels.length ? levels : undefined
     }
-    const claudeEffortLevels = claudeLevels(model)
+    const claudeEffortLevels = model === 'auto' && !explicitClaudeDefault ? undefined : claudeLevels(model)
     const savedClaudeEffort = modelPreferences.preferences.find(row => row.agent === 'claude' && row.modelId === model)?.reasoningEffort
     // 'auto' follows the model preference. An explicit Default bypasses it for this launch.
     const effectiveClaudeEffort = effort === 'default' ? undefined
@@ -1522,7 +1525,7 @@ export function NewSession(props: {
     const catalogDefaultModelId = agent === 'grok' ? grokModelsState.currentModelId
         : agent === 'kimi' ? kimiModelsState.currentModelId
             : agent === 'pi' ? piModelsState.currentModelId : agent === 'dsh' ? dshModelsState.currentModelId : null
-    const optionsForAgent = (agent: AgentType) => agent === 'claude' ? claudeModelOptions
+    const optionsForAgent = (agent: AgentType) => agent === 'claude' ? claudeOptions
         : agent === 'cursor' ? cursorModelOptions
         : agent === 'dsh' ? dshModelOptions
         : agent === 'codex' ? codexModelOptions
@@ -1545,7 +1548,6 @@ export function NewSession(props: {
     function applyModelChoice(choice: ModelChoice) {
         const speed = modelPreferences.preferences.find(row => row.agent === choice.agent && row.modelId === choice.value)?.speed
         if (choice.agent === 'codex') setServiceTier(speed ?? 'fast')
-        pendingCursorSpeed.current = choice.agent === 'cursor' ? { id: choice.value, speed: speed === 'fast' ? 'fast' : 'standard' } : null
         if (choice.agent === 'claude') setEffort('auto')
         if (choice.agent === 'codex' || choice.agent === 'opencode') setModelReasoningEffort('default')
         if (choice.agent === 'agy') {
@@ -1556,9 +1558,14 @@ export function NewSession(props: {
             setAgySelectedModel(group?.variants.find(item => item.effort === saved)?.id ?? group?.variants.find(item => item.effort === 'high')?.id ?? group?.variants[0]?.id ?? fallback)
         } else if (choice.agent === 'opencode') {
             setOpencodeSelectedModel(choice.value === 'auto' ? null : choice.value)
+        } else if (choice.agent === 'cursor') {
+            // Choices already come from this catalog. Re-selecting the same
+            // model must not queue a reset for the next manual speed change.
+            const options = getCursorModelSpeedOptions(choice.value, [...cursorModelsState.availableModels, ...cursorModelsState.cliModelSkus])
+            setModel(options?.[speed === 'fast' ? 'fast' : 'standard'] ?? choice.value)
+            setCursorSelectedBase('auto')
         } else {
             setModel(choice.value)
-            if (choice.agent === 'cursor') setCursorSelectedBase('auto')
         }
     }
 
@@ -1571,7 +1578,7 @@ export function NewSession(props: {
     const opencodeName = (id: string) => getOpencodeModelDisplayName(id, opencodeCatalogName(id))
     const quickModels: Partial<Record<AgentType, readonly { value: string; label: string }[]>> = {
         codex: CODEX_HARDCODED_OPTIONS.map(({ value }) => ({ value, label: codexName(value) })),
-        claude: claudeModelOptions,
+        claude: claudeOptions,
         agy: [agyQuickModel],
         opencode: OPENCODE_HARDCODED_OPTIONS.map(({ value }) => ({ value, label: opencodeName(value) })),
         cursor: cursorModelOptions,
@@ -1620,7 +1627,7 @@ export function NewSession(props: {
                 }))
             }
             for (const preference of savedForFlavor) {
-                if (preference.pinned && !preference.hidden && !choicesForFlavor.some(option => option.value === preference.modelId)) {
+                if ((preference.pinned || preference.showInAll) && !preference.hidden && !choicesForFlavor.some(option => option.value === preference.modelId)) {
                     const known = catalogOptions.find(option => option.value === preference.modelId)
                     const fallbackLabel = flavor === 'codex' ? codexName(preference.modelId)
                         : flavor === 'opencode' ? opencodeName(preference.modelId) : preference.modelId
@@ -1658,19 +1665,13 @@ export function NewSession(props: {
                 .filter((choice): choice is ModelChoice => choice !== undefined)
             const pinnedIds = new Set(pinned.map(choice => choice.value))
             const others = choices.filter(choice => !pinnedIds.has(choice.value))
-            if (manageAllModels && (flavor === 'claude' || flavor === 'cursor')) {
-                return [...pinned, ...others.filter((choice, index) => index < 4 || (flavor === agent && choice.value === displayedModel))]
-            }
             return [...pinned, ...others]
         })
-    // Per-agent pickers hide models by default: only the agent default, the
-    // always-available quick model, and models the user explicitly enabled
-    // ("Show in All agents") or pinned in Manage are listed. The aggregated
-    // All-agents view keeps its softer rule (everything except opted out).
-    const visibleModelChoices = manageAllModels
-        ? orderedModelChoices.filter(choice => !modelPreferences.preferences.some(row => row.agent === choice.agent && row.modelId === choice.value && row.showInAll === false))
-        : orderedModelChoices.filter(choice => choice.value === 'auto' || choice.value === AGY_QUICK_MODEL_ID
-            || modelPreferences.preferences.some(row => row.agent === choice.agent && row.modelId === choice.value && (row.pinned || row.showInAll === true)))
+    // Only explicit opt-ins belong in All agents. A pin on its own is local
+    // to the agent. Filter the entire catalog so later releases work too.
+    const visibleModelChoices = orderedModelChoices.filter(choice => modelPreferences.preferences.some(row =>
+        row.agent === choice.agent && row.modelId === choice.value && !row.hidden
+        && (row.showInAll === true || (!manageAllModels && row.pinned))))
     const managedAgents = manageAllModels ? availableAgents : [catalogAgent]
     const canManageModels = Boolean(machineId) && !agentAvailability.isLoading && !agentAvailability.error && !modelPreferences.loading
         && (manageAllModels ? managedAgents.length > 0 : effectiveFilter === catalogAgent && catalogAgent !== 'dsh' && (catalogAgent !== 'pi' || showPiLaunchConfig))
@@ -1691,6 +1692,7 @@ export function NewSession(props: {
 
     useEffect(() => {
         if (!agentChoicePending.current || agentChoicePending.current !== agent || modelPreferences.loading) return
+        if (agent === 'claude' && claudeModelsState.isLoading) return
         if (agent === 'cursor' && cursorModelsState.error) {
             agentChoicePending.current = null
             return
@@ -1699,25 +1701,32 @@ export function NewSession(props: {
         if (!first) return
         agentChoicePending.current = null
         applyModelChoice(first)
-    }, [agent, effectiveFilter, modelPreferences.loading, modelPreferences.preferences, cursorModelsState.error])
+    }, [agent, effectiveFilter, modelPreferences.loading, modelPreferences.preferences, cursorModelsState.error, claudeModelsState.isLoading])
 
+    const previousVisibleSelection = useRef<ModelChoice | undefined>(undefined)
     useEffect(() => {
-        const pending = pendingCursorSpeed.current
-        if (agent !== 'cursor' || !pending || cursorModelsState.isLoading || (!cursorModelsState.error && !cursorModelsState.availableModels.length && !cursorModelsState.cliModelSkus.length)) return
-        const options = getCursorModelSpeedOptions(pending.id, [...cursorModelsState.availableModels, ...cursorModelsState.cliModelSkus])
-        if (options) setModel(options[pending.speed])
-        pendingCursorSpeed.current = null
-    }, [agent, model, cursorModelsState.isLoading, cursorModelsState.availableModels, cursorModelsState.cliModelSkus])
+        if (modelPreferences.loading || modelManagerOpen || liveCatalog?.isLoading) return
+        const previous = previousVisibleSelection.current
+        const selected = visibleModelChoices.find(choice => choice.agent === agent && choice.value === displayedModel)
+        previousVisibleSelection.current = selected
+        const disappeared = previous?.agent === agent && previous.value === displayedModel
+        const hidden = !manageAllModels && modelPreferences.preferences.some(row =>
+            row.agent === agent && row.modelId === displayedModel && (row.hidden || (!row.showInAll && !row.pinned)))
+        if (selected || (!disappeared && !hidden)) return
 
-    useEffect(() => {
-        if (modelPreferences.loading || manageAllModels) return
-        // A selected model the user hid (or opted out of the picker) falls back
-        // to the first visible choice instead of staying selected invisibly.
-        if (!modelPreferences.preferences.some(row => row.agent === agent && row.modelId === displayedModel
-            && (row.hidden || (row.showInAll === false && !row.pinned)))) return
-        const fallback = visibleModelChoices.find(choice => choice.agent === agent)
-        if (fallback) applyModelChoice(fallback)
-    }, [agent, displayedModel, manageAllModels, modelPreferences.loading, modelPreferences.preferences, visibleModelChoices])
+        // Turning off the last setting can delete the preference altogether.
+        // Do not keep launching a shortcut that just disappeared.
+        const fallback = visibleModelChoices.find(choice => choice.agent === agent) ?? firstVisibleModel
+        if (fallback && fallback.agent !== agent) {
+            pendingModelChoice.current = fallback
+            handleAgentChange(fallback.agent)
+        } else if (fallback) {
+            applyModelChoice(fallback)
+        } else if (disappeared && (agent === 'claude' || agent === 'cursor')) {
+            setModel('auto')
+            setEffort('auto')
+        }
+    }, [agent, displayedModel, modelManagerOpen, manageAllModels, modelPreferences.loading, modelPreferences.preferences, liveCatalog?.isLoading, visibleModelChoices, firstVisibleModel, handleAgentChange])
 
     // Agent-change effects reset permissions/effort before applying the explicit
     // pair. Otherwise those resets could silently replace a clicked model.
@@ -2154,7 +2163,8 @@ export function NewSession(props: {
         (agent === 'codex'
             && (model !== 'auto' || modelReasoningEffort !== 'default')
             && codexModelsState.isLoading)
-        || (agent === 'claude' && claudeModelsState.isLoading && (model !== 'auto' || effort !== 'auto' || Boolean(savedClaudeEffort)))
+        || (agent === 'claude' && claudeModelsState.isLoading
+            && (agentChoicePending.current === 'claude' || model !== 'auto' || effort !== 'auto' || Boolean(savedClaudeEffort)))
         || (agent === 'cursor'
             && model !== 'default[]'
             && (model !== 'auto' || cursorSelectedBase !== 'auto')
@@ -2424,6 +2434,13 @@ export function NewSession(props: {
                     }
                 }}
             />
+            {effectiveFilter === 'claude' && !modelPreferences.loading && !visibleModelChoices.length
+                && !props.editor && canManageModels && !claudeModelsState.isLoading && claudeModelsState.availableModels.length > 0 ? (
+                <button type="button" className="mx-3 min-h-9 text-xs text-[var(--app-link)]"
+                    disabled={isFormDisabled} onClick={() => setManager('models')}>
+                    + {t('newSession.models.addShortcut')}
+                </button>
+            ) : null}
             {!quickModels[agent] ? <ModelSelector
                 agent={agent} model={model} options={namedLaunchModelOptions}
                 isDisabled={isFormDisabled || Boolean(agent === 'grok' ? grokModelsState.error
@@ -2505,13 +2522,18 @@ export function NewSession(props: {
                 key={effectiveFilter}
                 groups={managedAgents.map(flavor => ({
                     agent: flavor,
-                    shown: orderedModelChoices.filter(choice => choice.agent === flavor)
+                    // Claude lists the full catalog below the shortcuts. Only rows
+                    // in the actual per-agent picker can be moved or removed.
+                    shown: (flavor === 'claude' && !manageAllModels ? visibleModelChoices : orderedModelChoices)
+                        .filter(choice => choice.agent === flavor)
                         .map(choice => flavor === 'opencode' ? labelManagedOpencodeModel(choice) : choice)
                 }))}
                 catalog={manageAllModels ? undefined : {
                     agent: catalogAgent,
                     options: catalogAgent === 'opencode' ? manageModelOptions.map(labelManagedOpencodeModel) : manageModelOptions
                 }}
+                claudeCatalogStatus={claudeModelsState.isLoading ? 'loading'
+                    : claudeModelsState.error || !claudeModelsState.availableModels.length ? 'error' : 'ready'}
                 searchCatalogs={manageAllModels ? { opencode: opencodeCatalogOptions } : undefined}
                 getAgentModelName={(flavor, id) => {
                     if (flavor === 'codex') return codexModelsState.models.find(model => model.id === id)?.displayName

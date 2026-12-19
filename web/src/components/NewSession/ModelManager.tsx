@@ -27,14 +27,16 @@ function ModelRow(props: {
     onMove: (id: string, direction: -1 | 1) => void
 }) {
     const { t } = useTranslation()
-    const compactClaudeRow = props.agent === 'claude' && props.shown && Boolean(props.effortOptions?.length)
+    const savedEffort = props.preference?.reasoningEffort
+    const effort = props.agent === 'claude' && !props.effortOptions?.includes(savedEffort ?? '') ? null : savedEffort
+    const compactClaudeRow = props.agent === 'claude' && Boolean(props.effortOptions?.length)
     const showNameSources = props.agent === 'codex' || props.agent === 'opencode'
     const hapiModelName = getHapiModelDisplayName(props.agent, props.option.value)
     const [alias, setAlias] = useState(props.preference?.alias ?? '')
     const cancelBlur = useRef(false)
     useEffect(() => setAlias(props.preference?.alias ?? ''), [props.preference?.alias])
     const save = (pinned: boolean, hidden: boolean) => props.onSave({
-        agent: props.agent, modelId: props.option.value, pinned, hidden, alias: alias.trim() || null, reasoningEffort: props.preference?.reasoningEffort ?? null, speed: props.preference?.speed ?? null, showInAll: props.preference?.showInAll ?? true
+        agent: props.agent, modelId: props.option.value, pinned, hidden, alias: alias.trim() || null, reasoningEffort: props.preference?.reasoningEffort ?? null, speed: props.preference?.speed ?? null, showInAll: !hidden && !props.preference?.hidden && props.preference?.showInAll === true
     })
     return <div className={`min-w-0 gap-3 border-b border-[var(--app-divider)] py-3 last:border-b-0 sm:items-center sm:gap-2 sm:py-2 ${showNameSources
         ? 'grid grid-cols-[auto_minmax(0,1fr)_minmax(0,1.3fr)] items-center gap-x-1.5 px-2 @max-[19.75rem]:grid-cols-2 @[56rem]:flex'
@@ -49,13 +51,17 @@ function ModelRow(props: {
                         <span>{hapiModelName ?? '—'}</span>
                     </> : props.option.value}
                 </div>
-            </> : <span className="block truncate text-sm font-medium text-[var(--app-fg)] sm:text-xs">{props.option.label}</span>}
+            </> : <>
+                <span className="block truncate text-sm font-medium text-[var(--app-fg)] sm:text-xs">{props.option.label}</span>
+                {props.agent === 'claude' && props.option.value !== 'auto' && props.option.value !== props.option.label
+                    ? <span className="block break-all text-xs text-[var(--app-hint)]">{props.option.value}</span> : null}
+            </>}
         </div>
         <div className="flex items-center gap-1">
         {props.shown ? <>
             <button type="button" className={control} disabled={props.index === 0} aria-label={t('newSession.models.moveUp', { model: props.option.label })} onClick={() => props.onMove(props.option.value, -1)}>↑</button>
             <button type="button" className={control} disabled={props.index === props.count - 1} aria-label={t('newSession.models.moveDown', { model: props.option.label })} onClick={() => props.onMove(props.option.value, 1)}>↓</button>
-            <button type="button" className={control} disabled={props.count <= 1} aria-label={t('newSession.models.remove', { model: props.option.label })} onClick={() => { void save(false, true); props.onRemove(props.option.value) }}>×</button>
+            <button type="button" className={control} disabled={props.agent !== 'claude' && props.count <= 1} aria-label={t('newSession.models.remove', { model: props.option.label })} onClick={() => { void save(false, true); props.onRemove(props.option.value) }}>×</button>
         </> : <button type="button" className={control} aria-label={t('newSession.models.addNamed', { model: props.option.label })} onClick={() => void save(true, false)}>+</button>}
         </div>
         </div>
@@ -63,9 +69,9 @@ function ModelRow(props: {
             ? 'grid min-w-0 grid-cols-2 items-center gap-2 @[19rem]:grid-cols-[5.5rem_auto_minmax(0,1fr)] sm:flex sm:shrink-0'
             : 'grid min-w-0 grid-cols-2 items-center gap-2 sm:flex sm:shrink-0'}>
         {props.effortOptions ? <SelectControl compact containerClassName="sm:w-24" aria-label={t('newSession.models.effortFor', { model: props.option.label })}
-            value={props.preference?.reasoningEffort ?? ''} onChange={event => void props.onSave({
+            value={effort ?? ''} onChange={event => void props.onSave({
                 agent: props.agent, modelId: props.option.value, pinned: props.preference?.pinned ?? false,
-                hidden: props.preference?.hidden ?? false, alias: alias.trim() || null, reasoningEffort: event.target.value || null, speed: props.preference?.speed ?? null, showInAll: props.preference?.showInAll ?? true
+                hidden: props.preference?.hidden ?? false, alias: alias.trim() || null, reasoningEffort: event.target.value || null, speed: props.preference?.speed ?? null, showInAll: props.preference?.showInAll ?? false
             })}>
             <option value="">{t('newSession.effort')}</option>
             {props.effortOptions.map(value => <option key={value} value={value}>{value === 'xhigh' ? 'XHigh' : value.charAt(0).toUpperCase() + value.slice(1)}</option>)}
@@ -75,16 +81,16 @@ function ModelRow(props: {
                 agent: props.agent, modelId: props.option.value, pinned: props.preference?.pinned ?? false,
                 hidden: props.preference?.hidden ?? false, alias: alias.trim() || null,
                 reasoningEffort: props.preference?.reasoningEffort ?? null,
-                speed: (event.target.value || null) as ModelPreference['speed'], showInAll: props.preference?.showInAll ?? true
+                speed: (event.target.value || null) as ModelPreference['speed'], showInAll: props.preference?.showInAll ?? false
             })}>
             <option value="">{t('newSession.speed')}</option>
             {props.speedOptions.map(speed => <option key={speed} value={speed}>{t(CODEX_SPEED_LABELS[speed])}</option>)}
         </SelectControl> : null}
-        {props.shown ? <label className={`flex min-h-9 cursor-pointer items-center gap-2 text-xs text-[var(--app-fg)] sm:shrink-0 ${showNameSources ? 'col-start-1 row-start-3 @max-[19.75rem]:col-start-2 @max-[19.75rem]:row-start-2' : ''}`}>
+        {props.shown || props.agent === 'claude' ? <label className={`flex min-h-9 cursor-pointer items-center gap-2 text-xs text-[var(--app-fg)] sm:shrink-0 ${showNameSources ? 'col-start-1 row-start-3 @max-[19.75rem]:col-start-2 @max-[19.75rem]:row-start-2' : ''}`}>
             <input type="checkbox" className="peer sr-only" aria-label={t('newSession.models.showInAllFor', { model: props.option.label })}
-                checked={props.preference?.showInAll !== false} onChange={event => void props.onSave({
+                checked={props.preference?.showInAll === true && !props.preference.hidden} onChange={event => void props.onSave({
                     agent: props.agent, modelId: props.option.value, pinned: props.preference?.pinned ?? false,
-                    hidden: props.preference?.hidden ?? false, alias: alias.trim() || null,
+                    hidden: false, alias: alias.trim() || null,
                     reasoningEffort: props.preference?.reasoningEffort ?? null, speed: props.preference?.speed ?? null,
                     showInAll: event.target.checked
                 })} />
@@ -110,6 +116,7 @@ function ModelRow(props: {
 export function ModelManager(props: {
     groups: { agent: AgentType; shown: ModelOption[] }[]
     catalog?: { agent: AgentType; options: ModelOption[] }
+    claudeCatalogStatus: 'loading' | 'error' | 'ready'
     searchCatalogs?: Partial<Record<AgentType, ModelOption[]>>
     preferences: ModelPreference[]
     getAgentModelName: (agent: AgentType, id: string) => string | undefined
@@ -158,8 +165,14 @@ export function ModelManager(props: {
     }
     const catalogGroup = matchingGroups.find(group => group.agent === catalog?.agent)
     const available = catalogGroup?.options.filter(option => !catalogGroup.shownIds.includes(option.value)) ?? []
+    const isClaude = catalog?.agent === 'claude'
+    const missing = isClaude && props.claudeCatalogStatus === 'ready'
+        ? props.preferences.filter(row => row.agent === 'claude' && !row.hidden && (row.pinned || row.showInAll)
+            && !catalog.options.some(option => option.value === row.modelId))
+        : []
     const candidateId = selectedId === '__custom__' ? newId.trim() : selectedId
-    const canAdd = Boolean(candidateId && (catalog?.agent !== 'opencode' || !getDeprecatedOpencodeModelReplacement(candidateId)))
+    const canAdd = Boolean(candidateId && (!isClaude || available.some(option => option.value === candidateId))
+        && (catalog?.agent !== 'opencode' || !getDeprecatedOpencodeModelReplacement(candidateId)))
     const move = (agent: AgentType, shownIds: string[], id: string, direction: -1 | 1) => {
         const index = shownIds.indexOf(id)
         const target = index + direction
@@ -170,21 +183,32 @@ export function ModelManager(props: {
     }
     return <div className="@container mx-3 mt-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-subtle-bg)] p-2">
         {catalog ? <>
-            <p className="mb-2 px-1 text-xs text-[var(--app-hint)]">{t('newSession.models.hint')}</p>
+            <p className="mb-2 px-1 text-xs text-[var(--app-hint)]">{isClaude
+                ? t('newSession.models.claudeHint') : t('newSession.models.hint')}</p>
+            {isClaude && props.claudeCatalogStatus !== 'ready' ? <p role="status" className="mb-2 px-1 text-xs text-[var(--app-hint)]">
+                {props.claudeCatalogStatus === 'loading' ? t('newSession.model.loading') : t('newSession.model.loadFailed')}
+            </p> : null}
+            {missing.length ? <p className="mb-2 break-words px-1 text-xs text-[var(--app-hint)]">
+                <span className="text-[var(--app-fg)]">{missing.map(row => row.modelId).join(', ')}</span>
+                {' · '}{t('newSession.models.missingShortcuts')}
+            </p> : null}
             <div className="mb-2 flex gap-2">
                 <SelectControl aria-label={t('newSession.models.choose')} value={selectedId} onChange={event => setSelectedId(event.target.value)}
                     containerClassName="flex-1">
                     <option value="">{t('newSession.models.choose')}</option>
                     {available.map(option => {
                         const alias = props.preferences.find(row => row.agent === catalog.agent && row.modelId === option.value)?.alias
-                        return <option key={option.value} value={option.value}>{resolveModelDisplayLabel(option.label, alias)}</option>
+                        const label = resolveModelDisplayLabel(option.label, alias)
+                        return <option key={option.value} value={option.value}>
+                            {isClaude && label !== option.label ? `${option.label} (${label})` : label}
+                        </option>
                     })}
-                    <option value="__custom__">{t('newSession.models.custom')}</option>
+                    {!isClaude ? <option value="__custom__">{t('newSession.models.custom')}</option> : null}
                 </SelectControl>
                 <button type="button" disabled={!canAdd} className="rounded-lg border border-[var(--app-border)] px-3 text-xs disabled:opacity-40" onClick={() => {
                     if (!canAdd) return
                     const previous = props.preferences.find(row => row.agent === catalog.agent && row.modelId === candidateId)
-                    void props.onSave({ agent: catalog.agent, modelId: candidateId, pinned: true, hidden: false, alias: previous?.alias ?? null, reasoningEffort: previous?.reasoningEffort ?? null, speed: previous?.speed ?? null, showInAll: previous?.showInAll ?? true })
+                    void props.onSave({ agent: catalog.agent, modelId: candidateId, pinned: true, hidden: false, alias: previous?.alias ?? null, reasoningEffort: previous?.reasoningEffort ?? null, speed: previous?.speed ?? null, showInAll: !previous?.hidden && previous?.showInAll === true })
                     setNewId('')
                     setSelectedId('')
                 }}>{t('newSession.models.add')}</button>
