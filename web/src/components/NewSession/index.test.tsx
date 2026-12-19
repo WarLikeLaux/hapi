@@ -901,6 +901,80 @@ describe('NewSession launch preferences', () => {
         expect(screen.getByRole('textbox', { name: 'newSession.directory' })).toHaveAccessibleDescription('New machine')
     })
 
+    it.each([false, true])('keeps the visible Codex shortcut and its launch settings across machines (manual pick: %s)', async (manual) => {
+        const path = 'C:\\new-repo'
+        mocks.projectPreferences = [{ machineId: secondMachine.id, path, alias: 'rig', section: 'auto', priority: false, isDefault: false }]
+        mocks.existingProjectPaths = [path]
+        mocks.checkPathsExists.mockResolvedValue({ exists: { [path]: true } })
+        mocks.modelPreferences = [
+            { agent: 'codex', modelId: 'gpt-6.1-terra', hidden: true, pinned: false, showInAll: true, alias: null, reasoningEffort: 'medium' },
+            { agent: 'codex', modelId: 'gpt-6-sol', pinned: true, showInAll: true, alias: 'First', reasoningEffort: 'high', speed: 'fast' },
+            { agent: 'codex', modelId: 'gpt-6.1-sol', pinned: true, showInAll: true, alias: 'Second', reasoningEffort: 'high' },
+        ]
+        mocks.spawnSession.mockResolvedValue({ type: 'success', sessionId: 'remote' })
+        render(<NewSession api={api} machines={[machine, secondMachine]} initialMachineId={machine.id}
+            initialDirectory={'C:\\repo'} onSuccess={mocks.onSuccess} onCancel={() => {}} />)
+
+        await screen.findByRole('button', { name: 'First', pressed: true })
+        if (manual) {
+            fireEvent.click(screen.getByRole('button', { name: 'Second' }))
+            fireEvent.click(screen.getByRole('button', { name: 'Low' }))
+            fireEvent.click(screen.getByRole('button', { name: 'misc.fastModeStandard' }))
+        }
+        fireEvent.click(await screen.findByRole('button', { name: path + ' · New machine' }))
+        expect(screen.getByRole('button', { name: manual ? 'Second' : 'First' })).toHaveAttribute('aria-pressed', 'true')
+        expect(screen.getByRole('button', { name: manual ? 'Low' : 'High' })).toHaveAttribute('aria-pressed', 'true')
+        expect(screen.getByRole('button', { name: manual ? 'misc.fastModeStandard' : 'misc.fastModeFast' })).toHaveAttribute('aria-pressed', 'true')
+        fireEvent.click(screen.getByTestId('create'))
+        await waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({
+            machineId: secondMachine.id, directory: path, agent: 'codex',
+            model: manual ? 'gpt-6.1-sol' : 'gpt-6-sol',
+            modelReasoningEffort: manual ? 'low' : 'high', serviceTier: manual ? 'standard' : 'fast',
+        })))
+        expect(mocks.saveModelPreference).not.toHaveBeenCalled()
+    })
+
+    it('waits for the destination Codex catalog before falling back to an available shortcut', async () => {
+        mocks.useRealCatalogHooks = true
+        mocks.availableAgents = mocks.availableAgents.filter(row => row.agent === 'codex')
+        mocks.modelPreferences = [
+            { agent: 'codex', modelId: 'gpt-6.3-astra', pinned: true, showInAll: true, alias: 'Astra' },
+            { agent: 'codex', modelId: 'gpt-6.2-sol', pinned: true, showInAll: true, alias: 'Sol', reasoningEffort: 'high', speed: 'standard' }
+        ]
+        const destination = Promise.withResolvers<CodexModelsResponse>()
+        const catalogApi = {
+            ...api,
+            getMachineCodexModels: async (id: string) => id === machine.id
+                ? { success: true, models: [{ id: 'gpt-6.3-astra', displayName: 'Astra', isDefault: true }] }
+                : destination.promise
+        } as unknown as ApiClient
+        mocks.spawnSession.mockResolvedValue({ type: 'success', sessionId: 'remote' })
+        render(<NewSession api={catalogApi} machines={[machine, secondMachine]} initialMachineId={machine.id}
+            initialDirectory={'C:\\repo'} onSuccess={mocks.onSuccess} onCancel={() => {}} />)
+        await screen.findByRole('button', { name: 'Astra', pressed: true })
+        fireEvent.change(screen.getByRole('textbox', { name: 'newSession.directory' }), { target: { value: 'C:\\new-repo' } })
+        expect(screen.getByTestId('create')).toBeDisabled()
+        destination.resolve({ success: true, models: [{
+            id: 'gpt-6.2-sol', displayName: 'Sol', isDefault: true, supportedReasoningEfforts: ['low', 'high'], serviceTiers: ['fast']
+        }] })
+        await screen.findByRole('button', { name: 'Sol', pressed: true })
+        fireEvent.click(screen.getByTestId('create'))
+        await waitFor(() => expect(mocks.spawnSession).toHaveBeenCalledWith(expect.objectContaining({
+            machineId: secondMachine.id, model: 'gpt-6.2-sol', modelReasoningEffort: 'high', serviceTier: 'standard'
+        })))
+    })
+
+    it('selects a visible shortcut when the previous agent is absent on the new machine', async () => {
+        mocks.claudeModels = [{ value: 'opus', displayName: 'Opus' }]
+        mocks.modelPreferences = [...visibleModels('claude', 'opus'), ...visibleModels('codex', 'gpt-6-sol')]
+        render(<NewSession api={api} machines={[machine, secondMachine]} initialMachineId={machine.id}
+            initialDirectory={'C:\\repo'} onSuccess={mocks.onSuccess} onCancel={() => {}} />)
+        fireEvent.click(await screen.findByRole('button', { name: 'Opus' }))
+        mocks.availableAgents = mocks.availableAgents.filter(row => row.agent === 'codex')
+        fireEvent.change(screen.getByRole('textbox', { name: 'newSession.directory' }), { target: { value: 'C:\\new-repo' } })
+        expect(screen.getByRole('button', { name: 'GPT-6 Sol' })).toHaveAttribute('aria-pressed', 'true')
+    })
+
     it('chooses, browses and launches the project on its machine when both machines have the same path', async () => {
         const path = 'C:\\work\\hapi'
         mocks.projectPreferences = [{
