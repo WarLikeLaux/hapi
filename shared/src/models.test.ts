@@ -105,6 +105,18 @@ describe('getClaudeModelChoices', () => {
         ])
     })
 
+    test('deduplicates launch IDs without merging fixed releases or mixing their effort levels', () => {
+        const catalog = [
+            { value: 'auto', displayName: 'Auto' },
+            { value: 'fable', displayName: 'Fable 5.2', effortLevels: ['high'] },
+            { value: 'fable', displayName: 'Fable', effortLevels: [] },
+            { value: 'claude-fable-5-1', displayName: 'Fable 5.1' },
+            { value: 'claude-fable-5', displayName: 'Fable 5' }
+        ]
+        expect(getClaudeModelChoices(catalog).map(choice => choice.label)).toEqual(['Fable 5.2', 'Fable 5.1', 'Fable 5'])
+        expect(getClaudeEffortLevelsForModel('fable', catalog)).toEqual(['high'])
+    })
+
     test('reads the family from full ids and variants, keeping the CLI order within each section', () => {
         const choices = getClaudeModelChoices([
             { value: 'opus', displayName: 'Opus 5.5' },

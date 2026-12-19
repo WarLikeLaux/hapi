@@ -19,7 +19,7 @@ const preferenceSchema = z.object({
     hidden: z.boolean().optional().default(false),
     reasoningEffort: z.string().trim().min(1).max(64).nullable().optional().default(null),
     speed: CodexServiceTierSchema.nullable().optional().default(null),
-    showInAll: z.boolean().optional().default(true)
+    showInAll: z.boolean().optional().default(false)
 }).refine(value => value.agent === 'codex' || value.speed !== 'ultrafast', { path: ['speed'], message: 'Ultrafast is only supported for Codex' })
 
 export function createModelPreferenceRoutes(store: Store): Hono<WebAppEnv> {

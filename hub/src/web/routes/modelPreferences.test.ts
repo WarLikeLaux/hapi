@@ -51,15 +51,15 @@ describe('model preferences', () => {
             const loadedResponse = await app.request('/api/model-preferences', { headers: defaultHeaders })
             const loaded = await loadedResponse.json() as { preferences: unknown[] }
             expect(loaded.preferences).toEqual([
-                { agent: 'codex', modelId: 'gpt-6-sol', pinned: true, alias: null, hidden: false, reasoningEffort: null, speed: null, showInAll: true }, preference
+                { agent: 'codex', modelId: 'gpt-6-sol', pinned: true, alias: null, hidden: false, reasoningEffort: null, speed: null, showInAll: false }, preference
             ])
             expect((await app.request('/api/model-preferences', {
                 method: 'PUT', headers: defaultHeaders,
-                body: JSON.stringify({ ...preference, pinned: false, alias: null, reasoningEffort: null, speed: null, showInAll: true })
+                body: JSON.stringify({ ...preference, pinned: false, alias: null, reasoningEffort: null, speed: null, showInAll: false })
             })).status).toBe(200)
             const clearedResponse = await app.request('/api/model-preferences', { headers: defaultHeaders })
             expect((await clearedResponse.json() as { preferences: unknown[] }).preferences).toEqual([
-                { agent: 'codex', modelId: 'gpt-6-sol', pinned: true, alias: null, hidden: false, reasoningEffort: null, speed: null, showInAll: true }
+                { agent: 'codex', modelId: 'gpt-6-sol', pinned: true, alias: null, hidden: false, reasoningEffort: null, speed: null, showInAll: false }
             ])
             expect((await app.request('/api/model-preferences', {
                 method: 'PUT', headers: defaultHeaders,
@@ -74,6 +74,32 @@ describe('model preferences', () => {
             store.close()
         } finally {
             rmSync(dir, { recursive: true, force: true })
+        }
+    })
+
+    it('stores a standalone All agents opt-in and keeps other model edits off by default', async () => {
+        const store = new Store(':memory:')
+        try {
+            const app = appFor(store)
+            const auth = await headers('default')
+            const put = async (preference: object) => {
+                const response = await app.request('/api/model-preferences', {
+                    method: 'PUT', headers: auth,
+                    body: JSON.stringify({ agent: 'claude', modelId: 'opus', alias: null, pinned: false, ...preference })
+                })
+                expect(response.status).toBe(200)
+            }
+            await put({ showInAll: true })
+            expect(store.modelPreferences.list('default')).toMatchObject([{ modelId: 'opus', showInAll: true }])
+            await put({ showInAll: false })
+            expect(store.modelPreferences.list('default')).toEqual([])
+            await put({ reasoningEffort: 'high' })
+            expect(store.modelPreferences.list('default')).toMatchObject([{ reasoningEffort: 'high', showInAll: false }])
+            await put({ modelId: 'sonnet', showInAll: true })
+            store.modelPreferences.reorder('default', 'claude', ['opus', 'sonnet', 'haiku'])
+            expect(store.modelPreferences.list('default').map(row => row.showInAll)).toEqual([false, true, false])
+        } finally {
+            store.close()
         }
     })
 
