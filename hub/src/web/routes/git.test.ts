@@ -53,7 +53,7 @@ describe('Git status route', () => {
             success: true,
             createMergeRequestUrl: 'https://gitlab.example.test/group/project/-/merge_requests/new?merge_request%5Bsource_branch%5D=custom'
         })
-        expect(calls).toEqual([['session', 'session-1', '/project']])
+        expect(calls).toEqual([['session', 'session-1', '/project', false]])
     })
 
     it('returns coherent branch and MR data from the current runner when the session CLI lacks discovery', async () => {
@@ -81,7 +81,7 @@ describe('Git status route', () => {
             }
         } as unknown as Partial<SyncEngine>
 
-        const response = await buildApp(engine).request('/api/sessions/session-1/git-status')
+        const response = await buildApp(engine).request('/api/sessions/session-1/git-status?view=branch')
 
         expect(await response.json()).toMatchObject({
             success: true,
@@ -90,8 +90,8 @@ describe('Git status route', () => {
             createMergeRequestUrl: 'https://gitlab.example.test/group/project/-/merge_requests/new?merge_request%5Bsource_branch%5D=feature'
         })
         expect(calls).toEqual([
-            ['session', 'session-1', '/project'],
-            ['machine', 'machine-1', '/project']
+            ['session', 'session-1', '/project', true],
+            ['machine', 'machine-1', '/project', true]
         ])
     })
 
@@ -119,7 +119,7 @@ describe('Git status route', () => {
 
         expect(response.status).toBe(200)
         expect(await response.json()).toMatchObject({ success: true })
-        expect(calls).toEqual([['machine', 'machine-1', '/project']])
+        expect(calls).toEqual([['machine', 'machine-1', '/project', false]])
     })
 
     it('falls back to the session RPC when legacy metadata has no machine id', async () => {
@@ -140,7 +140,7 @@ describe('Git status route', () => {
 
         await buildApp(engine).request('/api/sessions/session-1/git-status')
 
-        expect(calls).toEqual([['session-1', '/project']])
+        expect(calls).toEqual([['session-1', '/project', false]])
     })
 })
 

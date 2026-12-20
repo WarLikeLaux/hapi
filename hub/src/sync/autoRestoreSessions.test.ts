@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Store } from '../store'
 import { RpcRegistry } from '../socket/rpcRegistry'
 import { SyncEngine } from './syncEngine'
@@ -6,13 +9,13 @@ import type { RpcGateway } from './rpcGateway'
 
 const NAMESPACE = 'default'
 
-function createEngine(): SyncEngine {
+function createEngine(store = new Store(':memory:'), autoRestoreDelayMs = 0): SyncEngine {
     return new SyncEngine(
-        new Store(':memory:'),
+        store,
         {} as never,
         new RpcRegistry(),
         { broadcast() {} } as never,
-        { autoRestoreSessions: true, autoRestoreDelayMs: 0 },
+        { autoRestoreSessions: true, autoRestoreDelayMs },
     )
 }
 
@@ -86,6 +89,62 @@ async function waitForCalls(calls: string[], expected: number): Promise<void> {
 }
 
 describe('cold session auto-restore', () => {
+    it('backs off missing Codex history across starts, but retries transient errors and updated sessions', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'hapi-restore-test-'))
+        const path = join(dir, 'hub.db')
+        let store = new Store(path)
+        let engine = createEngine(store, 60_000)
+        const calls: string[] = []
+        const restore = async () => {
+            engine.handleMachineAlive({ machineId: 'machine-1', time: Date.now() })
+            return (engine as unknown as {
+                restoreColdSessions(id: string, generation: string, recheck: boolean): Promise<void>
+            }).restoreColdSessions('machine-1', '123:1000', false)
+        }
+        try {
+            addMachine(engine)
+            const intent = { lifecycleState: 'running', startedBy: 'runner', restoreOnRestart: true }
+            const missing = addInactiveSession(engine, 'lost', intent)
+            const unknown = addInactiveSession(engine, 'unknown', { ...intent, codexSessionId: undefined })
+            const offline = addInactiveSession(engine, 'offline', intent)
+            store.messages.addMessage(unknown, { role: 'user', content: { type: 'text', text: 'past' } })
+            const resume = engine.resumeSession.bind(engine)
+            engine.resumeSession = async (id, ns) => {
+                if (id === unknown) return resume(id, ns)
+                return { type: 'error', code: 'resume_failed', message: id === missing
+                    ? 'Error: no archived rollout found for thread id lost-thread' : 'Socket timed out' }
+            }
+            await restore()
+            expect(store.sessions.autoRestoreDeferred(missing, Date.now())).toBe(true)
+            expect(store.sessions.autoRestoreDeferred(unknown, Date.now())).toBe(true)
+            expect(store.sessions.autoRestoreDeferred(offline, Date.now())).toBe(false)
+            expect(store.sessions.autoRestoreDeferred(missing, Date.now() + 6 * 60 * 60_000)).toBe(false)
+            expect(await resume(unknown, NAMESPACE)).toMatchObject({
+                type: 'error', code: 'resume_unavailable', message: expect.stringContaining('Resume session ID unavailable')
+            })
+            engine.stop()
+            store.close()
+            store = new Store(path)
+            engine = createEngine(store, 60_000)
+            addMachine(engine)
+            engine.resumeSession = async id => { calls.push(id); return { type: 'success', sessionId: id } }
+            await restore()
+            expect(calls).toEqual([offline])
+            expect(engine.getSession(missing)?.metadata?.restoreOnRestart).toBe(true)
+            store.messages.addMessage(unknown, { role: 'user', content: { type: 'text', text: 'next' } })
+            expect(store.sessions.autoRestoreDeferred(unknown, Date.now())).toBe(false)
+            const row = store.sessions.getSession(missing)!
+            store.sessions.updateSessionMetadata(missing, {
+                ...row.metadata as object, codexSessionId: 'new-thread'
+            }, row.metadataVersion, NAMESPACE)
+            expect(store.sessions.autoRestoreDeferred(missing, Date.now())).toBe(false)
+        } finally {
+            engine.stop()
+            store.close()
+            rmSync(dir, { recursive: true, force: true })
+        }
+    })
+
     it('skips sessions that have no native resume identity while restoring other sessions', async () => {
         const engine = createEngine()
         try {

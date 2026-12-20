@@ -124,7 +124,17 @@ export class MessageStore {
     /** Whether the session tail still holds unsettled tool work (see
      *  getLiveToolWork in messages.ts for the liveness contract). */
     getLiveToolWork(sessionId: string): boolean {
-        return getLiveToolWork(this.db, sessionId)
+        // TEMP triggers cover this connection. A commit from another
+        // connection changes data_version and forces a fresh scan.
+        const { data_version } = prepareCached(this.db, 'PRAGMA data_version').get() as { data_version: number }
+        const cached = prepareCached(this.db,
+            'SELECT pending FROM live_tool_work WHERE session_id = ? AND data_version = ?'
+        ).get(sessionId, data_version) as { pending: number } | null
+        if (cached) return cached.pending === 1
+        const pending = getLiveToolWork(this.db, sessionId)
+        prepareCached(this.db, 'INSERT OR REPLACE INTO live_tool_work VALUES (?, ?, ?)')
+            .run(sessionId, Number(pending), data_version)
+        return pending
     }
 
     syncNativeQueuedMessage(sessionId: string, localId: string, text: string): StoredMessage {

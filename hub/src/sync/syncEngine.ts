@@ -161,6 +161,8 @@ type LifecycleStopMode = SessionStopMode | 'verify-upgrade'
 const SESSION_ACTIVE_WAIT_TIMEOUT_MS = 60_000
 const AUTO_RESTORE_DELAY_MS = 5_000
 const AUTO_RESTORE_STALE_RECHECK_MS = 31_000
+const MISSING_HISTORY_RETRY_MS = 6 * 60 * 60_000
+const MISSING_RESUME_ID = 'Resume session ID unavailable. Start a new session in this directory, or retry after the agent has initialized.'
 
 type SyncEngineOptions = {
     autoRestoreSessions?: boolean
@@ -1294,6 +1296,10 @@ export class SyncEngine {
         this.eventPublisher.emit({ type: 'groups-updated', namespace })
     }
 
+    publishGithubPrAwareness(enabled: boolean): void {
+        this.io.of('/cli').emit('github-pr-awareness', enabled)
+    }
+
     publishMachineOrderChanged(namespace: string): void {
         this.eventPublisher.emit({ type: 'machine-order-updated', namespace })
     }
@@ -1666,6 +1672,9 @@ export class SyncEngine {
         // flag is the one the session sent: the cache keeps its own true for 15 s after a message is queued, for
         // the spinner, and a turn end read from that would come 15 s after every ping.
         const reported = this.sessionCache.getSession(payload.sid)
+        if (!wasActive && reported?.active && reported.metadata?.flavor === 'codex') {
+            this.store.sessions.clearAutoRestoreBackoff(reported.id)
+        }
         this.receiptService?.observe(payload.sid, {
             thinking: payload.thinking === true,
             active: reported?.active === true,
@@ -2935,6 +2944,9 @@ export class SyncEngine {
             if (!current || !this.isColdRestoreCandidate(current, currentMachine)) continue
             if (outage && outage.sessions.get(current.id) !== current.activeAt) continue
             try {
+                // Manual resume and explicit reopen always bypass the automatic cooldown.
+                const codex = this.resolveFlavor(current) === 'codex'
+                if (codex && this.store.sessions.autoRestoreDeferred(current.id, Date.now())) continue
                 // Existing Antigravity history cannot be resumed without its
                 // native id. Empty sessions can still start fresh, and an
                 // interrupted PTY attempt must first run its cleanup path.
@@ -2946,6 +2958,19 @@ export class SyncEngine {
                     ? await this.reopenSession(candidate.id, machine.namespace)
                     : await this.resumeSession(candidate.id, machine.namespace, { freshGeneration: true })
                 if (result.type !== 'success') {
+                    if (codex && result.type === 'error' && (
+                        (result.code === 'resume_unavailable' && result.message === MISSING_RESUME_ID)
+                        || (result.code === 'resume_failed' && /no archived rollout found for thread id /i.test(result.message))
+                    )) {
+                        // Spawn may have written a new pending marker. Never
+                        // bind an old failure to a different thread or machine.
+                        const latest = this.sessionCache.getCachedSession(current.id)
+                        if (latest && !latest.active && latest.metadata?.flavor === 'codex'
+                            && latest.metadata.codexSessionId === current.metadata?.codexSessionId
+                            && latest.metadata.machineId === machineId && latest.metadata.path === current.metadata?.path) {
+                            this.store.sessions.deferAutoRestore(current.id, latest.metadataVersion, Date.now() + MISSING_HISTORY_RETRY_MS)
+                        }
+                    }
                     console.warn('[auto-restore] Failed to restore session', {
                         sessionId: candidate.id,
                         machineId,
@@ -3045,9 +3070,9 @@ export class SyncEngine {
         this.sessionCache.reconcileKeepaliveIdle()
         // Piggybacked on the inactivity tick; not a logical part of expireInactive
         // but shares its 5s cadence (avoids a second timer).
-        const held = new Set(this.historyActionsInFlight)
-        for (const session of this.sessionCache.getSessions()) if (this.openCodeRewindPending(session.id)) held.add(session.id)
-        this.messageService.releaseMatureScheduledMessages(Date.now(), held)
+        this.messageService.releaseMatureScheduledMessages(now, id =>
+            this.historyActionsInFlight.has(id) || this.openCodeRewindPending(id)
+        )
         void this.reconcileOpenCodeClears()
         this.reconcileDerivedToolWork()
     }
@@ -4851,6 +4876,10 @@ export class SyncEngine {
     }
 
     private openCodeRewindPending(sessionId: string): boolean {
+        // Avoid hydrating deferred history. Pending reservations themselves
+        // must still be read from storage, even before a cache refresh.
+        const flavor = this.sessionCache.getCachedSession(sessionId)?.metadata?.flavor
+        if (flavor && flavor !== 'opencode') return false
         const phase = (this.store.sessions.getSession(sessionId)?.metadata as Session['metadata'])?.opencodeRewind?.phase
         return phase === 'reserved' || phase === 'prepared' || phase === 'unknown'
     }
@@ -6492,7 +6521,7 @@ export class SyncEngine {
         if (!agentSessionId) {
             return {
                 type: 'error',
-                message: 'Resume session ID unavailable. Start a new session in this directory, or retry after the agent has initialized.',
+                message: MISSING_RESUME_ID,
                 code: 'resume_unavailable'
             }
         }
@@ -8196,9 +8225,9 @@ export class SyncEngine {
         return await this.rpcGateway.listMachineDirectory(machineId, path, includeHidden)
     }
 
-    async getGitStatus(sessionId: string, cwd?: string): Promise<RpcGitStatusResponse> {
+    async getGitStatus(sessionId: string, cwd?: string, branchOnly = false): Promise<RpcGitStatusResponse> {
         try {
-            return await this.rpcGateway.getGitStatus(sessionId, cwd)
+            return await this.rpcGateway.getGitStatus(sessionId, cwd, branchOnly)
         } catch (error) {
             return await this.withInactiveWorkspaceFallback(sessionId, error, ({ machineId, cwd }) =>
                 this.rpcGateway.getWorkspaceGitStatus(machineId, { cwd })
@@ -8206,8 +8235,8 @@ export class SyncEngine {
         }
     }
 
-    async getMachineGitStatus(machineId: string, cwd: string): Promise<RpcGitStatusResponse> {
-        return await this.rpcGateway.getMachineGitStatus(machineId, cwd)
+    async getMachineGitStatus(machineId: string, cwd: string, branchOnly = false): Promise<RpcGitStatusResponse> {
+        return await this.rpcGateway.getMachineGitStatus(machineId, cwd, branchOnly)
     }
 
     async getGitComparison(sessionId: string, options: { cwd?: string; scope: GitComparisonScope }): Promise<GitComparisonResponse> {

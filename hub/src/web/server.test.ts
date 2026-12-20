@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test'
+import { afterAll, afterEach, beforeAll, describe, expect, it, spyOn } from 'bun:test'
 import { randomBytes } from 'node:crypto'
 import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -103,6 +103,21 @@ function buildApp(mode: 'embeddedAssetMap' | 'distDir') {
         distDir: mode === 'distDir' ? distDir : undefined
     })
 }
+
+it('omits query values from access logs even for rejected requests', async () => {
+    const app = buildApp('distDir')
+    const log = spyOn(console, 'log').mockImplementation(() => {})
+    try {
+        await app.request('/api/events?token=private-jwt&visibility=visible')
+        await app.request('/api/messages/search?q=private-search')
+        const output = log.mock.calls.flat().join(' ')
+        expect(output).toContain('GET /api/events 401')
+        expect(output).toContain('GET /api/messages/search 401')
+        expect(output).not.toContain('private-')
+    } finally {
+        log.mockRestore()
+    }
+})
 
 describe.each(['embeddedAssetMap', 'distDir'] as const)('web static asset serving (%s)', (mode) => {
     it('gzips HTML, JS, CSS, manifest, sw.js, and SPA fallback when client accepts gzip', async () => {

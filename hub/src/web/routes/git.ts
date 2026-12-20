@@ -242,10 +242,11 @@ export function createGitRoutes(
         }
 
         const machineId = sessionResult.session.metadata?.machineId
+        const branchOnly = c.req.query('view') === 'branch'
         const result = await runRpc(() => (
             !sessionResult.session.active && machineId
-                ? engine.getMachineGitStatus(machineId, sessionPath)
-                : engine.getGitStatus(sessionResult.sessionId, sessionPath)
+                ? engine.getMachineGitStatus(machineId, sessionPath, branchOnly)
+                : engine.getGitStatus(sessionResult.sessionId, sessionPath, branchOnly)
         ))
 
         // Use the current runner's Git data when the session CLI lacks MR discovery.
@@ -255,7 +256,7 @@ export function createGitRoutes(
             && result.success
             && !('mergeRequestUrl' in result)
         ) {
-            const machineResult = await runRpc(() => engine.getMachineGitStatus(machineId, sessionPath))
+            const machineResult = await runRpc(() => engine.getMachineGitStatus(machineId, sessionPath, branchOnly))
             if (machineResult.success && 'mergeRequestUrl' in machineResult) {
                 return c.json(machineResult)
             }

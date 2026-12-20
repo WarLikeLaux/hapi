@@ -1688,6 +1688,24 @@ describe('MessageService.releaseMatureScheduledMessages', () => {
         return { io, cliEmitted }
     }
 
+    it('checks history holds once per due session and resumes delivery on the next sweep', () => {
+        const store = makeStore()
+        const session = makeSession(store, 'held')
+        const { io, cliEmitted } = makeTrackingIo()
+        const service = new MessageService(store, io, makePublisher() as any)
+        const now = Date.now()
+        for (const id of ['one', 'two']) {
+            store.messages.addMessage(session.id, { role: 'user', content: { type: 'text', text: id } }, id, now)
+        }
+        const checked: string[] = []
+        service.releaseMatureScheduledMessages(now, id => { checked.push(id); return true })
+        expect(checked).toEqual([session.id])
+        expect(cliEmitted).toHaveLength(0)
+        service.releaseMatureScheduledMessages(now, () => false)
+        expect(cliEmitted).toHaveLength(2)
+        store.close()
+    })
+
     it('emits mature messages to /cli', async () => {
         const store = makeStore()
         const session = makeSession(store, 'release-emit')

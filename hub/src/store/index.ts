@@ -174,6 +174,17 @@ export class Store {
         `)
         // This derived cache can be recreated without migrating stored history.
         this.createSessionConversationActivity()
+        // Disposable retry state survives hub restarts without changing the
+        // session's user-controlled restoreOnRestart preference.
+        this.db.exec(`
+            CREATE TABLE IF NOT EXISTS session_restore_backoff (
+                session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+                metadata_version INTEGER NOT NULL,
+                last_seq INTEGER NOT NULL,
+                epoch INTEGER NOT NULL,
+                retry_at INTEGER NOT NULL
+            )
+        `)
         reportStartup?.('SQLite schema and migrations', performance.now() - schemaStartedAt)
         // Only in-flight usage scans need to distinguish display-order changes
         // from transcript rewrites. Valid persisted cursors move with append epochs.
@@ -186,6 +197,33 @@ export class Store {
             CREATE TEMP TRIGGER clear_usage_append_epochs AFTER DELETE ON main.sessions
             BEGIN
                 DELETE FROM usage_append_epochs WHERE session_id = OLD.id;
+            END;
+        `)
+
+        // The liveness sweep reads the same 200-message tails every five
+        // seconds. Cache only the answer, transactionally invalidating even
+        // in-place content edits, rewinds and moves between sessions.
+        this.db.exec(`
+            CREATE TEMP TABLE live_tool_work (
+                session_id TEXT PRIMARY KEY,
+                pending INTEGER NOT NULL,
+                data_version INTEGER NOT NULL
+            ) WITHOUT ROWID;
+            CREATE TEMP TRIGGER invalidate_tool_insert AFTER INSERT ON main.messages
+            BEGIN
+                DELETE FROM live_tool_work WHERE session_id = NEW.session_id;
+            END;
+            CREATE TEMP TRIGGER invalidate_tool_delete AFTER DELETE ON main.messages
+            BEGIN
+                DELETE FROM live_tool_work WHERE session_id = OLD.session_id;
+            END;
+            CREATE TEMP TRIGGER invalidate_tool_update AFTER UPDATE OF content, session_id, seq ON main.messages
+            BEGIN
+                DELETE FROM live_tool_work WHERE session_id IN (OLD.session_id, NEW.session_id);
+            END;
+            CREATE TEMP TRIGGER forget_tool_work AFTER DELETE ON main.sessions
+            BEGIN
+                DELETE FROM live_tool_work WHERE session_id = OLD.id;
             END;
         `)
 

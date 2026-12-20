@@ -130,6 +130,10 @@ export function createSocketServer(deps: SocketServerDeps): {
         socket.data.namespace = parsedToken.namespace
         next()
     })
+    // Hub-global flag, also sent on reconnect to cover missed changes.
+    cliNs.on('connection', socket => {
+        socket.emit('github-pr-awareness', configuration.githubPrAwareness)
+    })
     cliNs.on('connection', (socket) => registerCliHandlers(socket as CliSocketWithData, {
         io,
         store: deps.store,

@@ -1202,8 +1202,8 @@ export class ApiClient {
         })
     }
 
-    async getGitStatus(sessionId: string): Promise<GitStatusResponse> {
-        return await this.request<GitStatusResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/git-status`)
+    async getGitStatus(sessionId: string, branchOnly = false): Promise<GitStatusResponse> {
+        return await this.request<GitStatusResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/git-status${branchOnly ? '?view=branch' : ''}`)
     }
 
     async getGitComparison(sessionId: string, scope: GitComparisonScope): Promise<GitComparisonResponse> {

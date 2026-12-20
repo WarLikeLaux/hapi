@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SignJWT } from 'jose'
-import { createConfiguration, resetConfigurationForTests } from '../../configuration'
+import { createConfiguration, getConfiguration, resetConfigurationForTests } from '../../configuration'
 import { Store } from '../../store'
 import { createSocketServer } from '../server'
 import { clearAgentTerminalBuffer } from '../agentTerminalBuffer'
@@ -157,6 +157,28 @@ describe('Socket.IO /terminal direct-WebSocket interop (native iOS framing)', ()
         if (homeDir) {
             resetConfigurationForTests(homeDir)
             rmSync(homeDir, { recursive: true, force: true })
+        }
+    })
+
+    it('sends the latest PR awareness flag on each authenticated CLI connection', async () => {
+        const configuration = getConfiguration()
+        const previous = configuration.githubPrAwareness
+        try {
+            for (const enabled of [true, false]) {
+                configuration.githubPrAwareness = enabled
+                const cli = new RawSocketIOClient(baseWsUrl)
+                try {
+                    await cli.waitForOpen()
+                    await cli.waitForFrame(f => f.startsWith('0{'))
+                    cli.send(`40/cli,${JSON.stringify({ token: 'cli-interop-token', sessionId })}`)
+                    const event = await cli.waitForFrame(f => f.startsWith('42/cli,["github-pr-awareness",'))
+                    expect(event).toBe(`42/cli,["github-pr-awareness",${enabled}]`)
+                } finally {
+                    cli.close()
+                }
+            }
+        } finally {
+            configuration.githubPrAwareness = previous
         }
     })
 

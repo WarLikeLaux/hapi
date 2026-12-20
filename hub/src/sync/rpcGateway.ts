@@ -559,12 +559,12 @@ export class RpcGateway {
         await this.machineRpc(machineId, RPC_METHODS.StopRunner, {})
     }
 
-    async getGitStatus(sessionId: string, cwd?: string): Promise<RpcGitStatusResponse> {
-        return await this.sessionRpc(sessionId, RPC_METHODS.GitStatus, { cwd }) as RpcGitStatusResponse
+    async getGitStatus(sessionId: string, cwd?: string, branchOnly = false): Promise<RpcGitStatusResponse> {
+        return await this.sessionRpc(sessionId, RPC_METHODS.GitStatus, { cwd, branchOnly }) as RpcGitStatusResponse
     }
 
-    async getMachineGitStatus(machineId: string, cwd: string): Promise<RpcGitStatusResponse> {
-        return await this.machineRpc(machineId, RPC_METHODS.GitStatus, { cwd }) as RpcGitStatusResponse
+    async getMachineGitStatus(machineId: string, cwd: string, branchOnly = false): Promise<RpcGitStatusResponse> {
+        return await this.machineRpc(machineId, RPC_METHODS.GitStatus, { cwd, branchOnly }) as RpcGitStatusResponse
     }
 
     async getGitComparison(sessionId: string, options: { cwd?: string; scope: GitComparisonScope }): Promise<GitComparisonResponse> {

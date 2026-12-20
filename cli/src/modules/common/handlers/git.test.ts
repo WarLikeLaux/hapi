@@ -97,6 +97,19 @@ describe('GitLab merge request links', () => {
         expect(buildGitLabCreateMergeRequestUrl('/tmp/project.git', 'feature')).toBeNull()
     })
 
+    it('reads HEAD without file entries and preserves unborn and detached branches', async () => {
+        const directory = await createRepository('feature/demo')
+        const status = gitHandlers(directory).get(RPC_METHODS.GitStatus)!
+        await writeFile(join(directory, 'untracked.txt'), 'content')
+        expect((await status({ branchOnly: true })).stdout).toBe('# branch.head feature/demo\n')
+        expect((await status({})).stdout).toContain('untracked.txt')
+        git(directory, 'commit', '--allow-empty', '-m', 'initial')
+        git(directory, 'checkout', '--quiet', '--detach')
+        expect((await status({ branchOnly: true })).stdout).toBe(
+            `# branch.oid ${git(directory, 'rev-parse', 'HEAD')}\n# branch.head (detached)\n`
+        )
+    })
+
     it('adds the current branch create link to Git status', async () => {
         const directory = await createRepository('feature/review')
         await installGitLabFixture(directory)

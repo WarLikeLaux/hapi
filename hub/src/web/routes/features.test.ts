@@ -6,7 +6,8 @@ import { createFeaturesRoutes, type FeaturesRouteDeps } from './features'
 
 function createApp(
     deps: Partial<FeaturesRouteDeps> & Pick<FeaturesRouteDeps, 'getGithubPrAwareness' | 'setGithubPrAwareness'>,
-    namespace = 'default'
+    namespace = 'default',
+    onChange?: (enabled: boolean) => void
 ) {
     const app = new Hono<WebAppEnv>()
     app.use('*', async (c, next) => {
@@ -16,7 +17,7 @@ function createApp(
     app.route('/api', createFeaturesRoutes({
         getPrChipDisplay: () => DEFAULT_PR_CHIP_DISPLAY,
         ...deps
-    }))
+    }, onChange))
     return app
 }
 
@@ -39,6 +40,7 @@ describe('features routes', () => {
     })
 
     it('patches githubPrAwareness when not env-pinned', async () => {
+        const changes: boolean[] = []
         let enabled = false
         let source: 'default' | 'file' | 'env' = 'default'
         const app = createApp({
@@ -47,7 +49,7 @@ describe('features routes', () => {
                 enabled = next
                 source = 'file'
             }
-        })
+        }, 'default', value => changes.push(value))
 
         const response = await app.request('/api/features', {
             method: 'PATCH',
@@ -62,6 +64,7 @@ describe('features routes', () => {
             inputTranslation: { available: false }
         })
         expect(enabled).toBe(true)
+        expect(changes).toEqual([true])
     })
 
     it('reports input translation availability from deps', async () => {

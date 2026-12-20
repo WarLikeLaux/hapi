@@ -235,6 +235,7 @@ export type MachineUpdateStateAck = {
 }
 
 export interface ServerToClientEvents {
+    'github-pr-awareness': (enabled: boolean) => void
     update: (data: Update, ack?: (response: CancelQueuedMessageAck & { accepted?: boolean }) => void) => void
     'rpc-request': (data: { method: string; params: string; requestId?: string }, callback: (response: string) => void) => void
     'rpc-cancel': (data: { requestId: string }) => void
