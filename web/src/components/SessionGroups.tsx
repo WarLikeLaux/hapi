@@ -25,7 +25,7 @@ import type { SessionSummary } from '@/types/api'
 import { getSessionTitle } from '@/lib/sessionTitle'
 import { formatSessionHeaderTimestamp } from '@/lib/sessionHeaderTimestamp'
 import { getSessionLastSeenAt, getSessionManualUnreadAt, useSessionLastSeenVersion } from '@/lib/sessionLastSeen'
-import { classifySessionAttention, getSessionAttentionLabelKey } from '@/lib/sessionAttention'
+import { classifySessionAttention, getSessionAttentionLabelKey, hasApprovalNotification } from '@/lib/sessionAttention'
 import { useTranslation } from '@/lib/use-translation'
 import { cn } from '@/lib/utils'
 
@@ -47,15 +47,12 @@ function ChatStatus({ session, selected = false }: { session: SessionSummary; se
     useSessionLastSeenVersion()
     const { t } = useTranslation()
     const isParking = useIsSessionParking(session.id)
-    let attention = classifySessionAttention(session, { selected, lastSeenAt: getSessionLastSeenAt(session.id), manualUnreadAt: getSessionManualUnreadAt(session.id, session.readState) })
-    const permission = session.pendingRequestKinds?.includes('permission')
-    if (permission && !attention && !session.thinking) attention = { kind: 'permission' }
-    const question = attention?.kind === 'input' || attention?.kind === 'async-input'
-    const working = session.active && session.thinking && (question || attention?.kind !== 'unread')
+    const attention = classifySessionAttention(session, { selected, lastSeenAt: getSessionLastSeenAt(session.id), manualUnreadAt: getSessionManualUnreadAt(session.id, session.readState) })
+    const working = session.active && session.thinking && !hasApprovalNotification(session) && attention?.kind !== 'unread'
     return <span className="flex shrink-0 items-center gap-1 text-xs text-[var(--app-hint)]">
         {isParking ? <span role="status">{t('dialog.park.confirming')}</span> : null}
         {working ? <span aria-label={t('groups.working')} title={t('groups.working')}><SessionWorkingIcon /></span> : null}
-        {attention && (!working || question) ? <SessionAttentionGlyph attention={attention}
+        {attention ? <SessionAttentionGlyph attention={attention}
             label={t(getSessionAttentionLabelKey(attention))} title={t(getSessionAttentionLabelKey(attention))} /> : null}
     </span>
 }
@@ -309,7 +306,7 @@ export function SessionGroupWorkspace(props: {
         title={`${getSessionTitle(member.session)} · ${member.session.metadata?.flavor ?? ''}`}
         className={cn('flex min-h-11 min-w-0 w-full shrink-0 items-center gap-1.5 border-b-2 px-2 text-sm sm:w-auto sm:max-w-56 sm:gap-2 sm:px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--app-link)]', props.selectedSessionId === member.sessionId ? 'border-[var(--app-link)] bg-[var(--app-secondary-bg)] text-[var(--app-fg)]' : 'border-transparent text-[var(--app-hint)] hover:bg-[var(--app-subtle-bg)]')}>
         {member.pinned ? <GroupIcon pin /> : null}
-        <span className="min-w-0 truncate text-left">{getSessionTitle(member.session)}</span>
+        <span className={cn('min-w-0 truncate text-left', hasApprovalNotification(member.session) && 'text-[var(--app-badge-warning-text)]')}>{getSessionTitle(member.session)}</span>
         <ChatStatus session={member.session} selected={props.selectedSessionId === member.sessionId} />
     </button>}
     </SessionItemActions>

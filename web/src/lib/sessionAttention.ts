@@ -38,6 +38,10 @@ export function sessionIsUnread(
         || (summary.contentRevision ?? 0) > Math.max(options.lastSeenAt, summary.readState?.readRevision ?? 0))
 }
 
+export function hasApprovalNotification(session: SessionSummary): boolean {
+    return session.active && !session.metadata?.muted && session.pendingRequestKinds?.includes('permission') === true
+}
+
 export function classifySessionAttention(
     summary: SessionSummary,
     options: { selected: boolean; lastSeenAt: number; manualUnreadAt?: number | null }
@@ -51,6 +55,10 @@ export function classifySessionAttention(
             ? { kind: 'async-input' }
             : { kind: 'input' }
     }
+    // A turn can stay marked as thinking until the operator answers the prompt.
+    if (hasApprovalNotification(summary)) {
+        return { kind: 'permission' }
+    }
 
     const manualUnread = options.manualUnreadAt === undefined
         ? summary.readState?.manualUnread === true
@@ -58,10 +66,6 @@ export function classifySessionAttention(
     if (options.selected) return manualUnread ? { kind: 'unread' } : null
     if (summary.active && summary.thinking && !manualUnread) {
         return null
-    }
-
-    if (pendingRequestKinds.includes('permission')) {
-        return { kind: 'permission' }
     }
 
     if (summary.active && (summary.backgroundTaskCount ?? 0) > 0) {
@@ -88,8 +92,7 @@ export function classifyVisibleSessionAttention(
     }
 ): SessionAttention | null {
     const attention = classifySessionAttention(summary, options)
-    return options.detailed || attention?.kind === 'unread' || attention?.kind === 'input' || attention?.kind === 'async-input'
-        ? attention : null
+    return !options.detailed && attention?.kind === 'background' ? null : attention
 }
 
 export function getSessionAttentionLabelKey(attention: SessionAttention): string {

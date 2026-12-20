@@ -35,12 +35,16 @@ function makeSummary(overrides: Partial<SessionSummary> & { id: string }): Sessi
 }
 
 describe('classifySessionAttention', () => {
-    it('returns null for the selected session', () => {
+    it.each([
+        { selected: true, thinking: false, manualUnreadAt: null },
+        { selected: false, thinking: true, manualUnreadAt: null },
+        { selected: true, thinking: true, manualUnreadAt: 1000 },
+    ])('prioritizes live permission over selection, thinking and unread (%o)', ({ selected, thinking, manualUnreadAt }) => {
         const attention = classifySessionAttention(
-            makeSummary({ id: 'a', pendingRequestKinds: ['permission'] }),
-            { selected: true, lastSeenAt: 0 }
+            makeSummary({ id: 'a', thinking, pendingRequestKinds: ['permission'] }),
+            { selected, manualUnreadAt, lastSeenAt: 0 }
         )
-        expect(attention).toBeNull()
+        expect(attention).toEqual({ kind: 'permission' })
     })
 
     it('shows an explicitly marked unread dot for the selected session', () => {
@@ -174,7 +178,7 @@ describe('classifySessionAttention', () => {
 })
 
 describe('classifyVisibleSessionAttention', () => {
-    it('keeps unread visible in standard mode but hides detailed-only states', () => {
+    it('keeps unread and permission visible in standard mode but hides background details', () => {
         expect(classifyVisibleSessionAttention(
             makeSummary({ id: 'unread', updatedAt: 5000 }),
             { selected: false, lastSeenAt: 1000, detailed: false }
@@ -182,6 +186,11 @@ describe('classifyVisibleSessionAttention', () => {
 
         expect(classifyVisibleSessionAttention(
             makeSummary({ id: 'permission', pendingRequestKinds: ['permission'] }),
+            { selected: false, lastSeenAt: 1000, detailed: false }
+        )).toEqual({ kind: 'permission' })
+
+        expect(classifyVisibleSessionAttention(
+            makeSummary({ id: 'background', backgroundTaskCount: 1 }),
             { selected: false, lastSeenAt: 1000, detailed: false }
         )).toBeNull()
     })

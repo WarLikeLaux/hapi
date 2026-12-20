@@ -40,7 +40,8 @@ describe('navigationBadges', () => {
     it('counts active foreground and background agent work separately from idle sessions', () => {
         expect(countWorkingSessions([
             createSession({ id: 'thinking', active: true, thinking: true }),
-            createSession({ id: 'background', active: true, backgroundTaskCount: 2 }),
+            createSession({ id: 'background', active: true, backgroundTaskCount: 2, pendingRequestKinds: ['permission'] }),
+            createSession({ id: 'waiting', active: true, thinking: true, pendingRequestKinds: ['permission'] }),
             createSession({ id: 'idle', active: true }),
             createSession({ id: 'inactive', active: false, thinking: true }),
         ])).toBe(2)

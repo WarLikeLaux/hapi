@@ -7,7 +7,7 @@ import { QuestionIcon } from '@/components/ToolCard/icons'
 import { SessionWorkingIcon } from '@/components/SessionRowLayout'
 
 const ATTENTION_DOT_CLASS: Record<Exclude<SessionAttention['kind'], 'background'>, string> = {
-    permission: 'bg-amber-500 animate-pulse',
+    permission: 'bg-[var(--app-badge-warning-text)] animate-pulse',
     input: 'bg-blue-500',
     'async-input': 'bg-blue-500',
     unread: 'bg-[var(--app-link)]'

@@ -7,8 +7,8 @@ import { AgentFlavorIcon } from '@/components/AgentFlavorIcon'
 import { MachineDeviceIcon } from '@/components/MachineDeviceIcon'
 import { ScheduleIcon } from '@/components/icons'
 import { HoverTooltip, SESSION_ROW_TOOLTIP_FOCUS_CLASS, useSessionRowTooltipIds } from '@/components/HoverTooltip'
-import { getAttentionLabel, SessionAttentionIndicator, SessionQuestionIcon } from '@/components/SessionAttentionIndicator'
-import { classifyVisibleSessionAttention } from '@/lib/sessionAttention'
+import { getAttentionLabel, SessionAttentionGlyph, SessionAttentionIndicator } from '@/components/SessionAttentionIndicator'
+import { classifyVisibleSessionAttention, hasApprovalNotification } from '@/lib/sessionAttention'
 import { isWorkingSession } from '@/lib/navigationBadges'
 import { getSessionLastSeenAt, getSessionManualUnreadAt } from '@/lib/sessionLastSeen'
 import { formatRelativeTime } from '@/lib/relativeTime'
@@ -52,13 +52,6 @@ function BulbIcon(props: { className?: string }) {
         </svg>
     )
 }
-
-const ATTENTION_DOT_CLASS = {
-    permission: 'bg-amber-500 animate-pulse',
-    input: 'bg-blue-500',
-    'async-input': 'bg-blue-500',
-    unread: 'bg-[var(--app-link)]',
-} as const
 
 export const PROJECT_LABEL_HUES = [0, 30, 50, 90, 135, 170, 190, 210, 230, 260, 290, 325] as const
 
@@ -236,9 +229,8 @@ export function SessionRowSummary(props: {
     )
     const attentionLabel = attention ? getAttentionLabel(attention, t) : null
     const working = isWorkingSession(s)
-    const backgroundOnly = working && !s.thinking
-    const urgentAttention = attention !== null
-        && (attention.kind === 'permission' || attention.kind === 'input' || attention.kind === 'async-input')
+    const awaitingApproval = hasApprovalNotification(s)
+    const backgroundOnly = working && (!s.thinking || awaitingApproval)
     const questionAttention = attention?.kind === 'input' || attention?.kind === 'async-input'
     const scheduledLabel = s.futureScheduledMessageCount > 1
         ? t('session.item.scheduledMessages', { count: s.futureScheduledMessageCount })
@@ -264,6 +256,7 @@ export function SessionRowSummary(props: {
             className={className}
             active={s.active || props.isParking === true}
             title={sessionName}
+            awaitingApproval={awaitingApproval}
             avatar={projectIcon ? (
                 <span aria-hidden="true" className="relative block size-full"
                     style={{ color: projectIconColor(iconPath ?? '', props.project?.colorHue ?? undefined) }}>
@@ -286,36 +279,18 @@ export function SessionRowSummary(props: {
                 </span>
             ) : null}
             indicators={<>
-                {attention?.kind === 'unread' && nestedTooltips && attentionId ? (
+                {attention && attention.kind !== 'background' ? nestedTooltips && attentionId ? (
                     <SessionAttentionIndicator
                         attention={attention}
                         summary={s}
                         label={attentionLabel ?? ''}
                         tooltipId={attentionId}
                     />
-                ) : attention?.kind === 'unread' ? (
-                    <span
-                        className={`inline-flex h-2 w-2 shrink-0 rounded-full ${ATTENTION_DOT_CLASS.unread}`}
-                        title={attentionLabel ?? undefined}
-                        aria-label={attentionLabel ?? undefined}
-                    />
-                ) : urgentAttention && nestedTooltips && attentionId ? (
-                    <SessionAttentionIndicator
+                ) : (
+                    <SessionAttentionGlyph
                         attention={attention}
-                        summary={s}
-                        label={attentionLabel ?? ''}
-                        tooltipId={attentionId}
-                    />
-                ) : questionAttention ? (
-                    <SessionQuestionIcon
-                        label={(s.pendingAsyncQuestionsCount ?? 0) > 1 ? t('session.question.count', { count: s.pendingAsyncQuestionsCount! }) : attentionLabel ?? ''}
+                        label={questionAttention && (s.pendingAsyncQuestionsCount ?? 0) > 1 ? t('session.question.count', { count: s.pendingAsyncQuestionsCount! }) : attentionLabel ?? ''}
                         title={attentionLabel ?? undefined}
-                    />
-                ) : urgentAttention ? (
-                    <span
-                        className={`inline-flex h-2 w-2 shrink-0 rounded-full ${ATTENTION_DOT_CLASS[attention.kind]}`}
-                        title={attentionLabel ?? undefined}
-                        aria-label={attentionLabel ?? undefined}
                     />
                 ) : backgroundOnly && !attention && !inRunningSection ? (
                     <span className="shrink-0 text-[11px] font-medium leading-none text-[var(--app-badge-success-text)]">

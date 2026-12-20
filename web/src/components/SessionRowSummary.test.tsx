@@ -5,7 +5,7 @@ import { I18nProvider } from '@/lib/i18n-context'
 import { getProjectLabelHue, getSessionActivityTime, SessionRowSummary } from './SessionRowSummary'
 import { defaultProjectPreference } from '@/lib/sessionProjectLabel'
 import { markCodexSessionsImported } from '@/lib/codexImportedSessions'
-import { configureSessionReadState, markSessionSeen, markSessionUnread } from '@/lib/sessionLastSeen'
+import { configureSessionReadState, getUnreadSessionCount, markSessionSeen, markSessionUnread } from '@/lib/sessionLastSeen'
 
 afterEach(() => cleanup())
 
@@ -67,6 +67,32 @@ describe('SessionRowSummary background status', () => {
     beforeEach(() => {
         localStorage.clear()
         configureSessionReadState('row-summary-test', async () => { throw new Error('offline') })()
+    })
+
+    it.each([false, true])('keeps approval yellow until resolved without consuming unread (detailed: %s)', (showDetailedStatus) => {
+        const session = makeSummary({ thinking: true, backgroundTaskCount: 0, pendingRequestKinds: ['permission'], pendingRequestsCount: 1 })
+        markSessionUnread(session.id)
+        const row = (summary: SessionSummary) => <I18nProvider>
+            <SessionRowSummary session={summary} selected blocked showDetailedStatus={showDetailedStatus} />
+        </I18nProvider>
+        const view = render(row(session))
+        expect(screen.getByTitle('Background demo')).toHaveClass('text-[var(--app-badge-warning-text)]')
+        expect(screen.getByLabelText('Permission required')).toHaveClass('bg-[var(--app-badge-warning-text)]')
+        expect(screen.queryByLabelText('Running')).toBeNull()
+        expect(screen.queryByLabelText('New activity')).toBeNull()
+        expect(getUnreadSessionCount([session])).toBe(1)
+
+        view.rerender(row({ ...session, pendingRequestKinds: [], pendingRequestsCount: 0 }))
+        expect(screen.getByLabelText('Running')).toBeVisible()
+        expect(screen.getByLabelText('New activity')).toBeVisible()
+        expect(screen.getByTitle('Background demo')).not.toHaveClass('text-[var(--app-badge-warning-text)]')
+        expect(screen.queryByLabelText('Permission required')).toBeNull()
+    })
+
+    it.each([{ thinking: true }, { thinking: false }, { contentRevision: 10 }])('keeps ordinary rows neutral (%o)', (state) => {
+        render(<I18nProvider><SessionRowSummary session={makeSummary({ backgroundTaskCount: 0, ...state })} /></I18nProvider>)
+        expect(screen.getByTitle('Background demo')).not.toHaveClass('text-[var(--app-badge-warning-text)]')
+        expect(screen.queryByLabelText('Permission required')).toBeNull()
     })
 
     it.each([false, true])('shows questions in a selected Working session (detailed: %s)', (showDetailedStatus) => {
