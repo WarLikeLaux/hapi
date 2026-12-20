@@ -587,8 +587,10 @@ export class RpcGateway {
         return await this.sessionRpc(sessionId, RPC_METHODS.WorkspaceTurnDiff, options) as WorkspaceTurnDiffResponse
     }
 
-    async readSessionFile(sessionId: string, path: string, options?: { maxBytes?: number }): Promise<RpcReadFileResponse> {
-        return await this.sessionRpc(sessionId, RPC_METHODS.ReadFile, { path, ...options }) as RpcReadFileResponse
+    async readSessionFile(sessionId: string, path: string, options?: { maxBytes?: number; offset?: number }): Promise<RpcReadFileResponse> {
+        return await this.sessionRpc(sessionId, RPC_METHODS.ReadFile, {
+            path, ...options, ...(options?.offset !== undefined ? { uploadSessionId: sessionId } : {})
+        }) as RpcReadFileResponse
     }
 
     async readGeneratedImage(sessionId: string, imageId: string): Promise<RpcGeneratedImageResponse> {

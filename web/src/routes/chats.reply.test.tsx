@@ -56,6 +56,36 @@ function swipe(element: Element, points: Array<{ x: number; y: number }>) {
 }
 
 describe('messenger reply gestures', () => {
+    it('mounts video and audio document players without opening the thumbnail', async () => {
+        vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} })
+        renderChat({ getExternalMessages: async () => ({ messages: [{ ...message, text: 'https://example.org/song.wav', media: [
+            { kind: 'video', fileName: 'clip.mp4', thumbnailDataUrl: 'data:image/png;base64,aA==' },
+            { kind: 'file', fileName: 'song.mp3', mimeType: 'application/octet-stream' },
+        ] }], participants: [] }) })
+        expect(await screen.findByLabelText('clip.mp4')).toHaveAttribute('controls')
+        expect(screen.getByLabelText('song.mp3')).toHaveAttribute('controls')
+        expect(screen.getByLabelText('song.wav')).toHaveAttribute('preload', 'none')
+    })
+
+    it('offers the original through the document name without a second download caption', async () => {
+        vi.stubGlobal('IntersectionObserver', undefined)
+        vi.stubGlobal('URL', class extends URL {
+            static createObjectURL() { return 'blob:audio' }
+            static revokeObjectURL() {}
+        })
+        renderChat({
+            getExternalMediaBlob: async () => new Blob(['audio'], { type: 'audio/mpeg' }),
+            getExternalMessages: async () => ({ messages: [{ ...message, media: [
+                { kind: 'file', fileName: 'song.mp3', mimeType: 'application/octet-stream' },
+            ] }], participants: [] }),
+        })
+        const link = await screen.findByRole('link', { name: 'song.mp3' })
+        expect(link).toHaveAttribute('download', 'song.mp3')
+        expect(link).toHaveAttribute('href', 'blob:audio')
+        expect(screen.getAllByText(/song\.mp3/)).toHaveLength(1)
+        expect(screen.getByLabelText('song.mp3')).toHaveAttribute('src', 'blob:audio')
+    })
+
     it('limits media navigation to the opened external message', async () => {
         vi.stubGlobal('IntersectionObserver', undefined)
         vi.stubGlobal('URL', class extends URL {

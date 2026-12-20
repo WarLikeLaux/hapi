@@ -1163,11 +1163,12 @@ export class ApiClient {
         return await res.blob()
     }
 
-    async readSessionFile(sessionId: string, path: string, maxBytes?: number): Promise<FileReadResponse> {
+    async readSessionFile(sessionId: string, path: string, maxBytes?: number, offset?: number, signal?: AbortSignal): Promise<FileReadResponse> {
         const params = new URLSearchParams()
         params.set('path', path)
         if (maxBytes !== undefined) params.set('maxBytes', String(maxBytes))
-        return await this.request<FileReadResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/file?${params.toString()}`)
+        if (offset !== undefined) params.set('offset', String(offset))
+        return await this.request<FileReadResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/file?${params.toString()}`, { signal })
     }
 
     async openSessionFileInEditor(sessionId: string, payload: EditorOpenRequest): Promise<EditorOpenResponse> {

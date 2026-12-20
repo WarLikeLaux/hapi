@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { AssistantRuntimeProvider, ThreadPrimitive } from '@assistant-ui/react'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { normalizeDecryptedMessage } from '@/chat/normalize'
 import { reduceChatBlocks } from '@/chat/reducer'
 import { buildVisibleChatBlocks } from '@/chat/toolGroups'
@@ -14,7 +14,9 @@ import { HappyAssistantMessage } from './AssistantMessage'
 import { HappySystemMessage } from './SystemMessage'
 
 const session = { id: 'gallery-test', active: true, thinking: false } as Session
-const api = { getGeneratedImageBlob: vi.fn(async () => new Blob(['image'], { type: 'image/png' })) }
+const api = {
+    readSessionFile: vi.fn(async () => ({ success: true, content: 'eA==', size: 1 })),
+    getGeneratedImageBlob: vi.fn(async () => new Blob(['image'], { type: 'image/png' })) }
 const context = { api, sessionId: session.id, metadata: null, disabled: false,
     showSessionSummaryInChat: false, terminalToolDisplayMode: 'compact', onRefresh() {},
     hasMoreMessages: false, isSyncingTail: false, isLoadingMoreMessages: false,
@@ -43,6 +45,24 @@ function Transcript({ rows, historyVersion = 0 }: { rows: DecryptedMessage[]; hi
 }
 
 describe('rendered assistant message gallery', () => {
+    it('shows players for published, returned and referenced media outside the image carousel', async () => {
+        vi.stubGlobal('IntersectionObserver', undefined)
+        onTestFinished(() => { vi.unstubAllGlobals() })
+        const { container } = render(<Transcript rows={[
+            user('request'), image('before'),
+            row('audio', { type: 'generated-image', imageId: 'audio', fileName: 'one.mp3', mimeType: null,
+                source: { ingress: 'mcp', toolName: 'display_media' } }),
+            row('video', { type: 'generated-image', imageId: 'video', fileName: 'two.webm', mimeType: 'video/webm',
+                source: { ingress: 'tool_result', toolName: 'render' } }),
+            image('after'),
+            row('result', { type: 'message', message: 'one.mp3 [Listen](https://example.org/song.MP3?t=3) and `clips/test.mp4`' }),
+        ]} />)
+        await waitFor(() => expect(container.querySelectorAll('audio[controls][src]')).toHaveLength(2))
+        expect(container.querySelectorAll('video[controls][playsinline][src]')).toHaveLength(2)
+        expect(screen.getByLabelText('song.MP3')).toHaveAttribute('preload', 'none')
+        expect(screen.queryByRole('region', { name: 'Images (2)' })).toBeNull()
+    })
+
     it('keeps agent image inspection in work while showing published images once', async () => {
         const inspected = (id: string) => row(`inspection-${id}`, {
             type: 'generated-image', imageId: `inspected-${id}`, fileName: `${id}.png`, mimeType: 'image/png',

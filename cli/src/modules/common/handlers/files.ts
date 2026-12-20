@@ -6,12 +6,15 @@ import type { FileReadResponse, GeneratedImageResponse } from '@hapi/protocol/ap
 import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
 import type { RpcHandlerManager } from '@/api/rpc/RpcHandlerManager'
 import { validatePath } from '../pathSecurity'
-import { getGeneratedImage, readBoundedRegularFile } from '../generatedImages'
+import { isAuthorizedUploadFile, isPathWithinUploadDir } from './uploads'
+import { getGeneratedImage, readBoundedRegularFile, readRegularFileRange } from '../generatedImages'
 import { getErrorMessage, rpcError } from '../rpcResponses'
 
 interface ReadFileRequest {
     path: string
     maxBytes?: number
+    offset?: number
+    uploadSessionId?: string
 }
 
 type ReadFileResponse = FileReadResponse
@@ -51,15 +54,23 @@ export function registerFileHandlers(rpcHandlerManager: RpcHandlerManager, worki
         logger.debug('Read file request:', data.path)
 
         const validation = validatePath(data.path, workingDirectory)
-        if (!validation.valid) {
+        const upload = data.offset !== undefined && data.uploadSessionId && isAbsolute(data.path)
+            && isPathWithinUploadDir(data.path, data.uploadSessionId)
+        if (!validation.valid && !upload) {
             return rpcError(validation.error ?? 'Invalid file path')
         }
 
         try {
-            const resolvedPath = await resolveReadablePath(resolve(workingDirectory, data.path), workingDirectory)
+            const resolvedPath = upload ? data.path : await resolveReadablePath(resolve(workingDirectory, data.path), workingDirectory)
             const maxBytes = typeof data.maxBytes === 'number' && Number.isFinite(data.maxBytes) && data.maxBytes > 0
                 ? Math.min(Math.floor(data.maxBytes), 10 * 1024 * 1024)
                 : undefined
+            if (data.offset !== undefined) {
+                if (!maxBytes) return rpcError('Chunk size required')
+                const { bytes, info } = await readRegularFileRange(resolvedPath, maxBytes, data.offset,
+                    upload ? stats => isAuthorizedUploadFile(data.path, data.uploadSessionId, stats) : undefined)
+                return { success: true, content: bytes.toString('base64'), size: info.size, modified: info.mtimeMs }
+            }
             const stats = maxBytes === undefined ? await stat(resolvedPath) : undefined
             const buffer = maxBytes === undefined
                 ? await readFile(resolvedPath)

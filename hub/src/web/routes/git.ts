@@ -30,8 +30,9 @@ const fullDiffSchema = z.object({
 })
 
 const boundedFileReadSchema = filePathSchema.extend({
-    maxBytes: z.coerce.number().int().min(1).max(10 * 1024 * 1024).optional()
-})
+    maxBytes: z.coerce.number().int().min(1).max(10 * 1024 * 1024).optional(),
+    offset: z.coerce.number().int().nonnegative().optional()
+}).refine(value => value.offset === undefined || value.maxBytes !== undefined)
 
 const generatedImageSchema = z.object({
     imageId: z.string().min(1)
@@ -389,7 +390,7 @@ export function createGitRoutes(
         const result = await runRpc(() => engine.readSessionFile(
             sessionResult.sessionId,
             parsed.data.path,
-            parsed.data.maxBytes === undefined ? undefined : { maxBytes: parsed.data.maxBytes }
+            parsed.data.maxBytes === undefined ? undefined : { maxBytes: parsed.data.maxBytes, offset: parsed.data.offset }
         ))
         return c.json(result)
     })

@@ -1419,6 +1419,7 @@ export type WorkspaceReadFileRequest = {
     cwd: string
     path: string
     maxBytes?: number
+    offset?: number
 }
 
 export type WorkspaceListDirectoryRequest = {

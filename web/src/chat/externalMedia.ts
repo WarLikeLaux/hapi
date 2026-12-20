@@ -1,3 +1,4 @@
+import { playableMimeType } from '@/lib/generatedInlineMedia'
 import type { ExternalMedia } from '@hapi/protocol/messengers'
 
 /**
@@ -15,6 +16,12 @@ export function stickerRenderKind(mimeType: string | null): StickerRenderKind | 
     return null
 }
 
+export function externalPlayerType(media: ExternalMedia): string | undefined {
+    if (media.kind === 'video' && !media.isAnimated && !media.isRound) return media.mimeType ?? 'video/mp4'
+    if (media.kind === 'file') return playableMimeType(media.fileName ?? '', media.mimeType)
+    return undefined
+}
+
 export function shouldAutoLoadExternalMedia(media: ExternalMedia): boolean {
     if (media.kind === 'sticker') {
         // Only fetch sticker originals the browser can actually draw; unknown
@@ -24,6 +31,7 @@ export function shouldAutoLoadExternalMedia(media: ExternalMedia): boolean {
     // Voice notes and audio pre-buffer as they scroll into view so pressing
     // play starts instantly; the hub already keeps them warm in its cache.
     return media.kind === 'image'
+        || Boolean(externalPlayerType(media))
         || media.kind === 'voice'
         || media.kind === 'audio'
         || media.isAnimated === true

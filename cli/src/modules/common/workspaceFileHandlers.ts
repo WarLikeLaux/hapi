@@ -12,7 +12,7 @@ import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
 import type { RpcHandlerManager } from '@/api/rpc/RpcHandlerManager'
 import { runGitCommand } from './handlers/git'
 import { run as runRipgrep, runFileSearch, type FileSearchOptions } from '@/modules/ripgrep/index'
-import { MAX_GENERATED_IMAGE_BYTES, readBoundedRegularFile } from './generatedImages'
+import { MAX_GENERATED_IMAGE_BYTES, readBoundedRegularFile, readRegularFileRange } from './generatedImages'
 import { getErrorMessage, rpcError } from './rpcResponses'
 
 /**
@@ -29,6 +29,7 @@ type WorkspaceReadFileRequest = {
     cwd?: unknown
     path?: unknown
     maxBytes?: unknown
+    offset?: number
 }
 
 type WorkspaceListDirectoryRequest = {
@@ -186,6 +187,10 @@ export function registerWorkspaceFileHandlers(
                     ? Math.floor(data.maxBytes)
                     : MAX_WORKSPACE_FILE_BYTES
                 const maxBytes = Math.min(requestedMaxBytes, MAX_WORKSPACE_FILE_BYTES)
+                if (data.offset !== undefined) {
+                    const { bytes, info } = await readRegularFileRange(resolved.path, maxBytes, data.offset)
+                    return { success: true, content: bytes.toString('base64'), size: info.size, modified: info.mtimeMs }
+                }
                 const buffer = await readBoundedRegularFile(resolved.path, maxBytes)
                 return {
                     success: true,

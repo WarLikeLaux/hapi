@@ -26,3 +26,19 @@ export function inlineMediaLabelKey(mimeType: string | null | undefined): Inline
     if (isInlineImageMimeType(mimeType)) return 'media.displayed.image'
     return 'media.displayed.file'
 }
+
+export const playableMimeTypes = new Map(Object.entries({
+    mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4', aac: 'audio/aac',
+    oga: 'audio/ogg', ogg: 'audio/ogg', opus: 'audio/ogg', flac: 'audio/flac',
+    weba: 'audio/webm', mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime',
+    m4v: 'video/mp4', ogv: 'video/ogg', mkv: 'video/x-matroska', avi: 'video/x-msvideo',
+    mpeg: 'video/mpeg', mpg: 'video/mpeg', '3gp': 'video/3gpp',
+}))
+
+export function playableMimeType(fileName: string, mimeType?: string | null): string | undefined {
+    const mime = mimeType?.split(';')[0].trim().toLowerCase()
+    if (mime && (isInlineAudioMimeType(mime) || isInlineVideoMimeType(mime))) return mime
+    if (mime && mime !== 'application/octet-stream' && mime !== 'application/ogg') return
+    const extension = /\.([a-z0-9]+)$/i.exec(fileName)?.[1]
+    return extension ? playableMimeTypes.get(extension.toLowerCase()) : undefined
+}

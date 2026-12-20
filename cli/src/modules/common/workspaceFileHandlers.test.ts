@@ -73,6 +73,9 @@ describe('workspace file RPC handlers', () => {
             size: 25,
         })
         expect(read.modified).toEqual(expect.any(Number))
+        expect(await callWorkspaceHandler(rpc, RPC_METHODS.WorkspaceReadFile, {
+            cwd: rootDir, path: 'src/index.ts', maxBytes: 5, offset: 7,
+        })).toMatchObject({ success: true, size: 25, content: Buffer.from('const').toString('base64') })
 
         const stats = await callWorkspaceHandler(rpc, RPC_METHODS.WorkspaceStatFiles, {
             cwd: rootDir,
