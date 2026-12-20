@@ -1163,6 +1163,7 @@ export default {
   'media.displayed.audio': 'Displayed audio',
   'media.displayed.file': 'Displayed file',
   'media.displayed.header': '{label}: {fileName}',
+  'media.displayed.missing': 'File not found.',
   'media.displayed.unavailable': 'File unavailable.',
   'media.displayed.previewNamed': 'Preview {fileName}',
   'media.displayed.download': 'Download',

@@ -1105,6 +1105,7 @@ export default {
   'media.displayed.audio': '展示音频',
   'media.displayed.file': '展示文件',
   'media.displayed.header': '{label}：{fileName}',
+  'media.displayed.missing': '找不到文件。',
   'media.displayed.unavailable': '文件暂不可用。',
   'media.displayed.previewNamed': '预览 {fileName}',
   'media.displayed.download': '下载',

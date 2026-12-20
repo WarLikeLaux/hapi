@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, type CSSProperties } from 'react'
-import type { ToolCallMessagePartProps } from '@assistant-ui/react'
+import { useAuiState, type ToolCallMessagePartProps } from '@assistant-ui/react'
 import type { ChatBlock } from '@/chat/types'
 import type { GeneratedImageBlock, ToolCallBlock } from '@/chat/types'
 import type { ToolGroupBlock } from '@/chat/toolGroups'
@@ -21,7 +21,9 @@ import { FileIcon } from '@/components/FileIcon'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useTranslation } from '@/lib/use-translation'
 import { InlinePlayer, useMediaInView } from '@/components/InlinePlayer'
+import { confirmedDisplayPath } from '@/lib/messageMedia'
 import { playableMimeType, imageDisplayCaption, inlineMediaLabelKey, isInlineImageMimeType } from '@/lib/generatedInlineMedia'
+import { MediaSourceHint } from './ReferencedMedia'
 
 function isToolCallBlock(value: unknown): value is ToolCallBlock {
     if (!isObject(value)) return false
@@ -110,6 +112,15 @@ export function computeTinyImageScale(width: number, height: number): number {
         return 1
     }
     return Math.min(MIN_INLINE_IMAGE_DIMENSION / maxDim, 16)
+}
+
+function DisplayedMediaSource({ block }: { block: GeneratedImageBlock }) {
+    const path = useAuiState(({ message }) => {
+        if (message.role !== 'assistant') return
+        const index = message.content.findIndex(part => part.type === 'tool-call' && part.toolCallId === block.id)
+        return confirmedDisplayPath(block, message.content[index - 1])
+    })
+    return <MediaSourceHint path={path} />
 }
 
 /** Exported for generated-media fetch and renderer tests. */
@@ -298,7 +309,8 @@ export function GeneratedImageCard(props: { block: GeneratedImageBlock }) {
                 ) : null}
             </div>
             {hasError ? (
-                <div className="flex min-h-32 w-72 max-w-full flex-col items-center justify-center gap-1 rounded-xl border border-[var(--app-border)] bg-[var(--app-subtle-bg)] px-4 py-3 text-center text-sm text-[var(--app-hint)]">
+                <div className={`flex min-h-32 ${playable ? 'w-full' : 'w-72'} max-w-full flex-col items-center justify-center gap-1 rounded-xl border border-[var(--app-border)] bg-[var(--app-subtle-bg)] px-4 py-3 text-center text-sm text-[var(--app-hint)]`}>
+                    {playable && sourceMessageId && ctx.metadata && <DisplayedMediaSource block={props.block} />}
                     <span>{t('media.displayed.unavailable')}</span>
                     <button
                         type="button"

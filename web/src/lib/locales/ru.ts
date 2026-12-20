@@ -806,6 +806,7 @@ export default {
   'media.displayed.audio': 'Показано аудио',
   'media.displayed.file': 'Показан файл',
   'media.displayed.header': '{label}: {fileName}',
+  'media.displayed.missing': 'Файл не найден.',
   'media.displayed.unavailable': 'Файл недоступен.',
   'media.displayed.retry': 'Повторить',
 
