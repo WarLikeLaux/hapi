@@ -2118,7 +2118,7 @@ export function searchMessages(db: Database, query: string, options: MessageSear
     const hitLimit = options.hitLimit ?? MESSAGE_SEARCH_HIT_LIMIT
 
     const pattern = `%${escapeLikePattern(normalized)}%`
-    const conditions = [`search_text LIKE ? ESCAPE '\\'`]
+    const conditions = ['search_text IS NOT NULL', `search_text LIKE ? ESCAPE '\\'`]
     const baseParams: Array<string | number> = [pattern]
     if (options.sessionId !== undefined) {
         conditions.push('session_id = ?')
@@ -2131,17 +2131,17 @@ export function searchMessages(db: Database, query: string, options: MessageSear
     let total = 0
     let sessions: MessageSearchResult['sessions'] = []
     if (options.sessionId === undefined) {
-        // A substring match cannot use the session index to find candidates.
-        // Read the table in row order instead of looking up every row from the index.
+        // A leading wildcard still requires a scan. Keep it on the partial
+        // covering index, already ordered by session for GROUP BY.
         const aggregates = prepareCached(db,
-            `SELECT session_id, COUNT(*) AS count, MAX(created_at) AS newestAt FROM messages NOT INDEXED WHERE ${where} GROUP BY session_id ORDER BY newestAt DESC, count DESC, session_id ASC`
+            `SELECT session_id, COUNT(*) AS count, MAX(created_at) AS newestAt FROM messages INDEXED BY idx_messages_search WHERE ${where} GROUP BY session_id ORDER BY newestAt DESC, count DESC, session_id ASC`
         ).all(...baseParams) as Array<{ session_id: string; count: number }>
         sessions = aggregates.map((row) => ({ sessionId: row.session_id, count: row.count }))
         total = sessions.reduce((sum, session) => sum + session.count, 0)
         if (total === 0) return EMPTY_SEARCH_RESULT
     } else {
         const row = prepareCached(db,
-            `SELECT COUNT(*) AS count FROM messages WHERE ${where}`
+            `SELECT COUNT(*) AS count FROM messages INDEXED BY idx_messages_search WHERE ${where}`
         ).get(...baseParams) as { count: number }
         total = row.count
         if (total === 0) return EMPTY_SEARCH_RESULT
@@ -2154,13 +2154,19 @@ export function searchMessages(db: Database, query: string, options: MessageSear
     }
     const hitsWhere = conditions.join(' AND ')
 
-    // Fetch one extra row so hasMore reflects rows that survive decoding.
+    // Rank only index entries. Even for a common query, fetch message
+    // payloads by rowid only for this page and the extra hasMore row.
     const rows = prepareCached(db, `
-        SELECT id, session_id, seq, created_at, content
-        FROM messages
-        WHERE ${hitsWhere}
-        ORDER BY created_at DESC, seq DESC
-        LIMIT ?
+        WITH page AS (
+            SELECT rowid AS rid, created_at, seq
+            FROM messages INDEXED BY idx_messages_search
+            WHERE ${hitsWhere}
+            ORDER BY created_at DESC, seq DESC
+            LIMIT ?
+        )
+        SELECT m.id, m.session_id, m.seq, m.created_at, m.content
+        FROM page JOIN messages m ON m.rowid = page.rid
+        ORDER BY page.created_at DESC, page.seq DESC
     `).all(...cursorParams, hitLimit + 1) as Array<{
         id: string
         session_id: string
