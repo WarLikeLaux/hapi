@@ -1,7 +1,7 @@
 import type { SessionGroup } from '@hapi/protocol'
 import type { SessionSummary } from '@/types/api'
 import { isWorkingSession } from './navigationBadges'
-import { classifySessionAttention, getSessionUnreadActivityAt } from './sessionAttention'
+import { classifySessionAttention, getSessionUnreadActivityAt, hasApprovalNotification } from './sessionAttention'
 
 export type GroupSection = 'active' | 'working' | 'idle' | 'recent'
 
@@ -16,7 +16,7 @@ export function presentSessionGroup(
         return chat && (group.closed || chat.metadata?.lifecycleState !== 'archived') ? [chat] : []
     })
     const questions = chats.filter(chat => chat.pendingRequestKinds?.includes('input') || (chat.pendingAsyncQuestionsCount ?? 0) > 0).length
-    const permissions = chats.filter(chat => chat.pendingRequestKinds?.includes('permission')).length
+    const permissions = chats.filter(hasApprovalNotification).length
     const unread = chats.filter(chat => classifySessionAttention(chat, {
         selected: false, lastSeenAt: lastSeenAt(chat.id), manualUnreadAt: manualUnreadAt(chat.id, chat.readState),
     })?.kind === 'unread').length

@@ -51,7 +51,8 @@ import { VoiceMiniPlayer } from '@/components/VoiceMiniPlayer'
 import { PwaUpdateProvider } from '@/lib/pwa-update-context'
 import { ToastProvider, useAddToast } from '@/lib/toast-context'
 import { getNotificationClickHref, NOTIFICATION_CLICK_ACK_TYPE } from '@/lib/notificationClick'
-import type { SessionSummary, SyncEvent } from '@/types/api'
+import { hasApprovalNotification } from '@/lib/sessionAttention'
+import type { SyncEvent } from '@/types/api'
 
 type ToastEvent = Extract<SyncEvent, { type: 'toast' }>
 
@@ -77,10 +78,6 @@ export function App() {
 }
 
 const CONNECTION_STATUS_DELAY_MS = 2_000
-
-function hasApprovalNotification(session: SessionSummary): boolean {
-    return session.active && !session.metadata?.muted && session.pendingRequestKinds?.includes('permission') === true
-}
 
 function AppInner() {
     const { t } = useTranslation()

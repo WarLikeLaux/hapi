@@ -76,10 +76,15 @@ describe('group tab attention', () => {
     it.each([
         ['input', 0, 'Waiting for answer'], ['input', 1, 'Question'], ['permission', 0, 'Permission required'],
     ] as const)('keeps %s attention visible during work and in the selected tab', (kind, asyncCount, label) => {
-        render(<Workspace sessions={chats(kind !== 'permission', { pendingRequestKinds: [kind], pendingRequestsCount: 1, pendingAsyncQuestionsCount: asyncCount })} />)
+        render(<Workspace sessions={chats(true, { pendingRequestKinds: [kind], pendingRequestsCount: 1, pendingAsyncQuestionsCount: asyncCount })} />)
         expect(within(worker()).getByLabelText(label)).toBeVisible()
         fireEvent.click(worker())
         expect(within(worker()).getByLabelText(label)).toBeVisible()
+        if (kind === 'permission') {
+            expect(within(worker()).getByText('worker')).toHaveClass('text-[var(--app-badge-warning-text)]')
+            expect(within(worker()).queryByLabelText('Agent working')).toBeNull()
+            expect(within(worker()).queryByLabelText('New activity')).toBeNull()
+        }
     })
 })
 

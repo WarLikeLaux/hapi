@@ -6,6 +6,7 @@ export const SESSION_LIST_ITEM_CLASS = 'session-list-item group/session-row flex
 export function SessionRowLayout(props: {
     avatar: ReactNode
     title: string
+    awaitingApproval?: boolean
     active: boolean
     titleIndicator?: ReactNode
     indicators?: ReactNode
@@ -13,6 +14,8 @@ export function SessionRowLayout(props: {
     children?: ReactNode
     className?: string
 }) {
+    const titleColor = props.awaitingApproval ? 'text-[var(--app-badge-warning-text)]'
+        : props.active ? 'text-[var(--app-fg)]' : 'text-[var(--app-hint)]'
     return (
         <div className={`flex w-full min-w-0 items-center gap-2.5 ${props.className ?? ''}`}>
             <span className={`relative flex h-9 w-9 shrink-0 items-center justify-center text-[var(--app-fg)] ${!props.active ? 'opacity-50' : ''}`}>
@@ -22,7 +25,7 @@ export function SessionRowLayout(props: {
                 <div className={`grid grid-cols-[minmax(0,1fr)_minmax(0,max-content)] items-center gap-2 ${!props.active ? 'opacity-50' : ''}`}>
                     <div className="flex min-w-0 items-center gap-2">
                         <div className="flex min-w-0 flex-1 items-center gap-2">
-                            <div className={`min-w-0 truncate text-sm font-medium ${props.active ? 'text-[var(--app-fg)]' : 'text-[var(--app-hint)]'}`} title={props.title}>
+                            <div className={`min-w-0 truncate text-sm font-medium ${titleColor}`} title={props.title}>
                                 {props.title}
                             </div>
                             {props.titleIndicator}
