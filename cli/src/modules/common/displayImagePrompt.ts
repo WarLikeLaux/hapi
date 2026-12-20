@@ -1,7 +1,7 @@
 import { trimIdent } from '@/utils/trimIdent';
 
 export function buildDisplayMediaInstruction(toolPrefix: string): string {
-    return `Show files by absolute path: ${toolPrefix}display_image, ${toolPrefix}display_video, ${toolPrefix}display_media.`;
+    return `Files by absolute path: ${toolPrefix}display_image, ${toolPrefix}display_video, ${toolPrefix}display_media`;
 }
 
 export const DISPLAY_IMAGE_PROMPT_CURSOR = trimIdent(`
