@@ -1061,7 +1061,6 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
             const promptStartedAt = performance.now();
             let durationMs: number | undefined;
             try {
-                this.permissionHandler?.beginTurn();
                 const sent = await backend.prompt(acpSessionId, promptContent, (message: AgentMessage) => {
                     this.handleAgentMessage(message);
                 }, {
@@ -1125,7 +1124,7 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
                 this.roundUsageAbortController = null;
                 if (!this.shouldExit) await this.waitForAbortBarrier();
                 session.onThinkingChange(false);
-                await this.permissionHandler?.cancelAll('Prompt finished');
+                await this.permissionHandler?.cancelAll('Prompt finished', { preserveQuestions: true });
                 if (session.queue.size() === 0 && !this.shouldExit) {
                     sendReady();
                 }

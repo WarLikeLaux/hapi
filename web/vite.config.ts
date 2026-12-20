@@ -262,7 +262,8 @@ export default defineConfig({
                 // installations instead of surviving worker updates forever.
                 dontCacheBustURLsMatching: /^assets\/(?!fonts\/)/,
                 // Optional syntax grammars are cached after use, not during PWA installation.
-                globIgnores: ['**/shiki-*.js'],
+                // The worker reads grammar URLs from the manifest for migration.
+                // It filters them out before registering the installation precache.
                 // The multi-agent SPA entry is about 3.2 MB after minification.
                 // Keep it in the offline shell precache.
                 maximumFileSizeToCacheInBytes: 4 * 1024 * 1024

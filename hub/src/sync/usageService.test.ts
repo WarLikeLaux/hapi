@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test'
+import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@hapi/protocol'
 import { Store } from '../store'
 import { getUsageSummary } from './usageService'
 
@@ -16,8 +17,30 @@ function addAgentMessage(store: Store, sessionId: string, content: unknown, crea
     })
 }
 
+function addModelLessUsage(store: Store, sessionId: string, providerId: string): void {
+    addAgentMessage(store, sessionId, {
+        type: 'output',
+        data: { type: 'assistant', message: { id: providerId, usage: { input_tokens: 10, output_tokens: 2 } } }
+    })
+}
+
 describe('usage service', () => {
-    it('normalizes historical Claude input that excludes cached tokens', () => {
+    it('limits a session summary to that transcript and namespace', async () => {
+        const store = new Store(':memory:')
+        const metadata = { path: '/tmp', host: 'test', flavor: 'claude' as const }
+        const first = store.sessions.getOrCreateSession('first', metadata, null, 'default')
+        const second = store.sessions.getOrCreateSession('second', metadata, null, 'default')
+        addModelLessUsage(store, first.id, 'first')
+        addModelLessUsage(store, second.id, 'second')
+        store.sessions.getSessionsByNamespace = () => { throw new Error('unexpected global scan') }
+        const summary = await getUsageSummary(store, 'default', 'all', 'UTC', first.id)
+        expect(summary.totals.requests).toBe(1)
+        const foreign = await getUsageSummary(store, 'other', 'all', 'UTC', first.id)
+        expect(foreign.totals.requests).toBe(0)
+    })
+
+
+    it('normalizes historical Claude input that excludes cached tokens', async () => {
         const store = new Store(':memory:')
         const session = store.sessions.getOrCreateSession(
             'claude-usage-test',
@@ -50,7 +73,7 @@ describe('usage service', () => {
             }
         })
 
-        const result = getUsageSummary(store, 'default', 'all')
+        const result = await getUsageSummary(store, 'default', 'all')
         expect(result.totals.requests).toBe(1)
         expect(result.totals.inputTokens).toBe(102)
         expect(result.totals.outputTokens).toBe(3)
@@ -61,7 +84,7 @@ describe('usage service', () => {
         store.close()
     })
 
-    it('normalizes historical Codex cumulative usage with inclusive input', () => {
+    it('normalizes historical Codex cumulative usage with inclusive input', async () => {
         const store = new Store(':memory:')
         const session = store.sessions.getOrCreateSession(
             'codex-usage-test',
@@ -111,7 +134,7 @@ describe('usage service', () => {
             }
         })
 
-        const result = getUsageSummary(store, 'default', 'all')
+        const result = await getUsageSummary(store, 'default', 'all')
         expect(result.totals.requests).toBe(2)
         expect(result.totals.inputTokens).toBe(240)
         expect(result.totals.outputTokens).toBe(25)
@@ -121,7 +144,7 @@ describe('usage service', () => {
         store.close()
     })
 
-    it('normalizes historical Kimi usage totals as inclusive per-request deltas', () => {
+    it('normalizes historical Kimi usage totals as inclusive per-request deltas', async () => {
         const store = new Store(':memory:')
         const session = store.sessions.getOrCreateSession(
             'kimi-usage-test',
@@ -146,7 +169,7 @@ describe('usage service', () => {
             }
         })
 
-        const result = getUsageSummary(store, 'default', 'all')
+        const result = await getUsageSummary(store, 'default', 'all')
         expect(result.totals.requests).toBe(2)
         expect(result.totals.inputTokens).toBe(240)
         expect(result.totals.outputTokens).toBe(25)
@@ -156,7 +179,7 @@ describe('usage service', () => {
         store.close()
     })
 
-    it('recognizes the model-bearing historical generic ACP wire as inclusive', () => {
+    it('recognizes the model-bearing historical generic ACP wire as inclusive', async () => {
         const store = new Store(':memory:')
         const session = store.sessions.getOrCreateSession(
             'acp-cache-usage-test',
@@ -180,7 +203,7 @@ describe('usage service', () => {
             }
         })
 
-        const result = getUsageSummary(store, 'default', 'all')
+        const result = await getUsageSummary(store, 'default', 'all')
         expect(result.totals.inputTokens).toBe(13_879)
         expect(result.totals.cacheReadTokens).toBe(5_760)
         expect(result.totals.totalTokens).toBe(13_881)
@@ -188,7 +211,7 @@ describe('usage service', () => {
         store.close()
     })
 
-    it('falls back to legacy provenance when v1 usage semantics are malformed', () => {
+    it('falls back to legacy provenance when v1 usage semantics are malformed', async () => {
         const store = new Store(':memory:')
         const session = store.sessions.getOrCreateSession(
             'malformed-generic-usage-test',
@@ -214,7 +237,7 @@ describe('usage service', () => {
             }
         })
 
-        const result = getUsageSummary(store, 'default', 'all')
+        const result = await getUsageSummary(store, 'default', 'all')
         expect(result.totals).toEqual(expect.objectContaining({
             inputTokens: 150,
             cacheReadTokens: 40,
@@ -224,7 +247,7 @@ describe('usage service', () => {
         store.close()
     })
 
-    it('repairs unmarked legacy generic ACP input that excluded cache', () => {
+    it('repairs unmarked legacy generic ACP input that excluded cache', async () => {
         const store = new Store(':memory:')
         const session = store.sessions.getOrCreateSession(
             'legacy-generic-usage-test',
@@ -240,7 +263,7 @@ describe('usage service', () => {
             }
         })
 
-        const result = getUsageSummary(store, 'default', 'all')
+        const result = await getUsageSummary(store, 'default', 'all')
         expect(result.totals.inputTokens).toBe(200)
         expect(result.totals.cacheReadTokens).toBe(80)
         expect(result.totals.cacheCreationTokens).toBe(20)
@@ -248,7 +271,7 @@ describe('usage service', () => {
         store.close()
     })
 
-    it('normalizes mixed legacy and marked generic usage per message in one session', () => {
+    it('normalizes mixed legacy and marked generic usage per message in one session', async () => {
         const store = new Store(':memory:')
         const session = store.sessions.getOrCreateSession(
             'mixed-generic-usage-test',
@@ -263,7 +286,7 @@ describe('usage service', () => {
         ]
         for (const data of messages) addAgentMessage(store, session.id, { type: 'codex', data })
 
-        const result = getUsageSummary(store, 'default', 'all')
+        const result = await getUsageSummary(store, 'default', 'all')
         expect(result.totals.inputTokens).toBe(540)
         expect(result.totals.outputTokens).toBe(15)
         expect(result.totals.cacheReadTokens).toBe(240)
@@ -271,7 +294,7 @@ describe('usage service', () => {
         store.close()
     })
 
-    it('uses the explicit v1 generic usage input semantics without double-counting cache', () => {
+    it('uses the explicit v1 generic usage input semantics without double-counting cache', async () => {
         const store = new Store(':memory:')
         const session = store.sessions.getOrCreateSession(
             'generic-v1-usage-test',
@@ -298,7 +321,7 @@ describe('usage service', () => {
             }
         })
 
-        const result = getUsageSummary(store, 'default', 'all')
+        const result = await getUsageSummary(store, 'default', 'all')
         expect(result.totals).toEqual(expect.objectContaining({
             inputTokens: 150,
             outputTokens: 20,
@@ -311,7 +334,7 @@ describe('usage service', () => {
         store.close()
     })
 
-    it('normalizes cumulative total and last snapshots with the same declared semantics', () => {
+    it('normalizes cumulative total and last snapshots with the same declared semantics', async () => {
         const store = new Store(':memory:')
         const session = store.sessions.getOrCreateSession(
             'codex-exclusive-cumulative-test',
@@ -341,7 +364,7 @@ describe('usage service', () => {
             }
         }))
 
-        const result = getUsageSummary(store, 'default', 'all')
+        const result = await getUsageSummary(store, 'default', 'all')
         expect(result.totals).toEqual(expect.objectContaining({
             inputTokens: 80,
             outputTokens: 7,
@@ -351,7 +374,7 @@ describe('usage service', () => {
         store.close()
     })
 
-    it('treats a cumulative counter reset as a whole-snapshot reset', () => {
+    it('treats a cumulative counter reset as a whole-snapshot reset', async () => {
         const store = new Store(':memory:')
         const session = store.sessions.getOrCreateSession(
             'codex-whole-reset-test',
@@ -380,7 +403,7 @@ describe('usage service', () => {
             }
         }))
 
-        const result = getUsageSummary(store, 'default', 'all')
+        const result = await getUsageSummary(store, 'default', 'all')
         expect(result.totals).toEqual(expect.objectContaining({
             inputTokens: 150,
             outputTokens: 27,
@@ -390,7 +413,7 @@ describe('usage service', () => {
         store.close()
     })
 
-    it('preserves primary usage and requests when the cache partition is impossible', () => {
+    it('preserves primary usage and requests when the cache partition is impossible', async () => {
         const store = new Store(':memory:')
         const session = store.sessions.getOrCreateSession(
             'invalid-cache-partition-test',
@@ -411,7 +434,7 @@ describe('usage service', () => {
             }
         })
 
-        const result = getUsageSummary(store, 'default', 'all')
+        const result = await getUsageSummary(store, 'default', 'all')
         expect(result.totals).toEqual(expect.objectContaining({
             inputTokens: 100,
             outputTokens: 20,
@@ -425,7 +448,7 @@ describe('usage service', () => {
         store.close()
     })
 
-    it('falls back to the session model for Codex events without a model', () => {
+    it('falls back to the session model for Codex events without a model', async () => {
         const store = new Store(':memory:')
         const session = store.sessions.getOrCreateSession(
             'codex-last-usage-test',
@@ -447,7 +470,7 @@ describe('usage service', () => {
             }
         })
 
-        const result = getUsageSummary(store, 'default', 'all')
+        const result = await getUsageSummary(store, 'default', 'all')
         expect(result.totals.requests).toBe(1)
         expect(result.totals.totalTokens).toBe(110)
         expect(result.totals.uncachedTokens).toBe(30)
@@ -457,7 +480,7 @@ describe('usage service', () => {
         store.close()
     })
 
-    it('preserves an indexed fallback model across session model changes', () => {
+    it('preserves an indexed fallback model across session model changes', async () => {
         const store = new Store(':memory:')
         const session = store.sessions.getOrCreateSession(
             'codex-model-fallback-rebuild-test',
@@ -480,20 +503,20 @@ describe('usage service', () => {
             }
         })
 
-        expect(getUsageSummary(store, 'default', 'all').byModel).toEqual([
+        expect((await getUsageSummary(store, 'default', 'all')).byModel).toEqual([
             expect.objectContaining({ key: 'deepseek-v4-flash', totalTokens: 110 })
         ])
 
         store.sessions.setSessionModel(session.id, 'gpt-5.6-sol', 'default')
         store.messages.bumpMessageEpoch(session.id)
 
-        expect(getUsageSummary(store, 'default', 'all').byModel).toEqual([
+        expect((await getUsageSummary(store, 'default', 'all')).byModel).toEqual([
             expect.objectContaining({ key: 'deepseek-v4-flash', totalTokens: 110 })
         ])
         store.close()
     })
 
-    it('replaces a cumulative fallback model when a replay adds an explicit model', () => {
+    it('replaces a cumulative fallback model when a replay adds an explicit model', async () => {
         const store = new Store(':memory:')
         const session = store.sessions.getOrCreateSession(
             'codex-explicit-model-replay-test',
@@ -517,12 +540,12 @@ describe('usage service', () => {
         })
 
         addAgentMessage(store, session.id, tokenCount())
-        expect(getUsageSummary(store, 'default', 'all').byModel).toEqual([
+        expect((await getUsageSummary(store, 'default', 'all')).byModel).toEqual([
             expect.objectContaining({ key: 'deepseek-v4-flash', totalTokens: 110, requests: 1 })
         ])
 
         addAgentMessage(store, session.id, tokenCount('gpt-5.6-sol'))
-        const result = getUsageSummary(store, 'default', 'all')
+        const result = await getUsageSummary(store, 'default', 'all')
         expect(result.totals).toEqual(expect.objectContaining({ totalTokens: 110, requests: 1 }))
         expect(result.byModel).toEqual([
             expect.objectContaining({ key: 'gpt-5.6-sol', totalTokens: 110, requests: 1 })
@@ -530,7 +553,7 @@ describe('usage service', () => {
         store.close()
     })
 
-    it('preserves event-level models across model switches and epoch rebuilds', () => {
+    it('preserves event-level models across model switches and epoch rebuilds', async () => {
         const store = new Store(':memory:')
         const session = store.sessions.getOrCreateSession(
             'codex-model-switch-test',
@@ -572,14 +595,14 @@ describe('usage service', () => {
             expect.objectContaining({ key: 'old-model', totalTokens: 110 }),
             expect.objectContaining({ key: 'new-model', totalTokens: 45 })
         ]
-        expect(getUsageSummary(store, 'default', 'all').byModel).toEqual(expectedModels)
+        expect((await getUsageSummary(store, 'default', 'all')).byModel).toEqual(expectedModels)
 
         store.messages.bumpMessageEpoch(session.id)
-        expect(getUsageSummary(store, 'default', 'all').byModel).toEqual(expectedModels)
+        expect((await getUsageSummary(store, 'default', 'all')).byModel).toEqual(expectedModels)
         store.close()
     })
 
-    it('buckets historical usage with the event-specific DST offset', () => {
+    it('buckets historical usage with the event-specific DST offset', async () => {
         const store = new Store(':memory:')
         const session = store.sessions.getOrCreateSession(
             'timezone-usage-test',
@@ -597,14 +620,14 @@ describe('usage service', () => {
         addAgentMessage(store, session.id, usage('before-dst'), Date.parse('2026-03-07T04:30:00Z'))
         addAgentMessage(store, session.id, usage('after-dst'), Date.parse('2026-03-09T04:30:00Z'))
 
-        expect(getUsageSummary(store, 'default', 'all', 'America/New_York').daily.map((row) => row.key)).toEqual([
+        expect((await getUsageSummary(store, 'default', 'all', 'America/New_York')).daily.map((row) => row.key)).toEqual([
             '2026-03-06',
             '2026-03-09'
         ])
         store.close()
     })
 
-    it('resumes scanning after the last checked message and resets after an epoch change', () => {
+    it('resumes scanning after the last checked message and resets after an epoch change', async () => {
         const store = new Store(':memory:')
         const session = store.sessions.getOrCreateSession(
             'incremental-usage-test',
@@ -616,13 +639,13 @@ describe('usage service', () => {
         store.messages.addMessage(session.id, { role: 'user', content: { type: 'text', text: 'hello' } })
 
         const afterSeqs: number[] = []
-        const getMessagesAfterSeq = store.messages.getMessagesAfterSeq.bind(store.messages)
-        store.messages.getMessagesAfterSeq = (sessionId, afterSeq) => {
+        const getMessagesPage = store.messages.getMessagesPage.bind(store.messages)
+        store.messages.getMessagesPage = (sessionId, afterSeq, limit) => {
             afterSeqs.push(afterSeq)
-            return getMessagesAfterSeq(sessionId, afterSeq)
+            return getMessagesPage(sessionId, afterSeq, limit)
         }
 
-        expect(getUsageSummary(store, 'default', 'all').totals.requests).toBe(0)
+        expect((await getUsageSummary(store, 'default', 'all')).totals.requests).toBe(0)
         addAgentMessage(store, session.id, {
             type: 'output',
             data: {
@@ -633,15 +656,319 @@ describe('usage service', () => {
                 }
             }
         })
-        expect(getUsageSummary(store, 'default', 'all').totals.requests).toBe(1)
+        expect((await getUsageSummary(store, 'default', 'all')).totals.requests).toBe(1)
 
         store.messages.bumpMessageEpoch(session.id)
-        expect(getUsageSummary(store, 'default', 'all').totals.requests).toBe(1)
-        expect(afterSeqs).toEqual([1, 2, 0])
+        expect((await getUsageSummary(store, 'default', 'all')).totals.requests).toBe(1)
+        // Live inserts are already indexed. Only an epoch change needs a read.
+        expect(afterSeqs).toEqual([0])
         store.close()
     })
 
-    it('removes usage from transcript history discarded by a rewind', () => {
+    // Simulate a legacy database: the fork indexes live inserts synchronously.
+    function clearUsageIndex(store: Store) {
+        const db = (store as unknown as { db: import('bun:sqlite').Database }).db
+        db.exec('DELETE FROM usage_scan_state; DELETE FROM usage_events')
+    }
+
+    it('shares a paged transcript scan across concurrent ranges while yielding to other requests', async () => {
+        const store = new Store(':memory:')
+        try {
+            const session = store.sessions.getOrCreateSession(
+                'paged-usage-test', { path: '/tmp', host: 'test', flavor: 'claude' }, null, 'default'
+            )
+            for (let index = 0; index < 150; index += 1) {
+                addAgentMessage(store, session.id, {
+                    type: 'output',
+                    data: {
+                        type: 'assistant',
+                        message: { id: `reply-${index}`, usage: { input_tokens: 10, output_tokens: 2 } }
+                    }
+                })
+            }
+            store.messages.getMessagesAfterSeq = () => { throw new Error('Unexpected unbounded transcript scan') }
+            store.usage.getEvents = () => { throw new Error('Unexpected unbounded usage event read') }
+            clearUsageIndex(store)
+            const pageStarts: number[] = []
+            const readPage = store.messages.getMessagesPage.bind(store.messages)
+            store.messages.getMessagesPage = (sessionId, afterSeq, limit) => {
+                pageStarts.push(afterSeq)
+                return readPage(sessionId, afterSeq, limit)
+            }
+
+            let otherRequestRan = false
+            const otherRequest = new Promise<void>(resolve => setImmediate(() => {
+                otherRequestRan = true
+                resolve()
+            }))
+            const [week, all] = await Promise.all([
+                getUsageSummary(store, 'default', '7d'),
+                getUsageSummary(store, 'default', 'all')
+            ])
+            expect(otherRequestRan).toBe(true)
+            await otherRequest
+            expect(pageStarts).toEqual([0, 64, 128])
+            expect(week.totals.requests).toBe(150)
+            expect(all.totals.totalTokens).toBe(1800)
+        } finally {
+            store.close()
+        }
+    })
+
+    it('retains completed pages and the original cutoff while backdated messages arrive', async () => {
+        const store = new Store(':memory:')
+        try {
+            const session = store.sessions.getOrCreateSession(
+                'backdated-usage', { path: '/tmp', flavor: 'claude' }, null, 'default'
+            )
+            for (let index = 0; index < 140; index += 1) {
+                addModelLessUsage(store, session.id, `initial-${index}`)
+            }
+
+            const readPage = store.messages.getMessagesPage.bind(store.messages)
+            clearUsageIndex(store)
+            const pageStarts: number[] = []
+            store.messages.getMessagesPage = (id, afterSeq, limit) => {
+                pageStarts.push(afterSeq)
+                return readPage(id, afterSeq, limit)
+            }
+            const epoch = store.messages.getMessageEpoch(session.id)
+            const pendingSummary = getUsageSummary(store, 'default', 'all')
+            await new Promise<void>(resolve => setImmediate(() => {
+                for (let index = 0; index < 2; index += 1) {
+                    store.messages.addMessage(session.id, {
+                        role: 'agent',
+                        content: { type: 'output', data: {
+                            type: 'assistant',
+                            message: { id: `backdated-${index}`, usage: { input_tokens: 1 } }
+                        } }
+                    }, undefined, undefined, Date.now() - 60_000 - index)
+                }
+                resolve()
+            }))
+
+            expect(store.messages.getMessageEpoch(session.id)).toBe(epoch + 2)
+            expect((await pendingSummary).totals.requests).toBe(140)
+            expect(pageStarts).toEqual([0, 64, 128])
+            expect((await getUsageSummary(store, 'default', 'all')).totals.requests).toBe(142)
+            expect(pageStarts).toEqual([0, 64, 128, 140])
+            store.messages.addMessage(session.id, { role: 'user', content: 'backdated prompt' },
+                undefined, undefined, Date.now() - 60_000)
+            expect((await getUsageSummary(store, 'default', 'all')).totals.requests).toBe(142)
+            // A live append already advanced the fork's usage index.
+            expect(pageStarts).toEqual([0, 64, 128, 140])
+        } finally {
+            store.close()
+        }
+    })
+
+    it('finishes when replay of a stored stream row removes the captured transcript head', async () => {
+        const store = new Store(':memory:')
+        try {
+            const session = store.sessions.getOrCreateSession(
+                'usage-swept-head', { path: '/tmp', flavor: 'claude' }, null, 'default'
+            )
+            const text = (message: string, live?: true) => ({
+                role: 'agent',
+                content: {
+                    type: AGENT_MESSAGE_PAYLOAD_TYPE,
+                    data: { type: 'message', message, id: 'replayed-stream', streamSnapshot: true, live }
+                }
+            })
+            const settled = text('stored final message')
+            store.messages.addMessageSweepingLiveSnapshots(session.id, settled, 'stored-local-id')
+            for (let index = 0; index < 140; index += 1) {
+                addModelLessUsage(store, session.id, `retained-${index}`)
+            }
+            const latest = store.messages.addMessageSweepingLiveSnapshots(session.id, text('live', true))
+            const getSessions = store.sessions.getSessionsByNamespace.bind(store.sessions)
+            let scans = 0
+            store.sessions.getSessionsByNamespace = namespace => {
+                expect(++scans).toBeLessThan(8)
+                return getSessions(namespace)
+            }
+
+            clearUsageIndex(store)
+            const pendingSummary = getUsageSummary(store, 'default', 'all')
+            const swept = await new Promise<number>(resolve => setImmediate(() => {
+                resolve(store.messages.addMessageSweepingLiveSnapshots(
+                    session.id, settled, 'stored-local-id'
+                ).sweptSnapshots)
+            }))
+
+            const summary = await pendingSummary
+            expect(swept).toBe(1)
+            expect(store.messages.getMaxSeq(session.id)).toBe(latest.message.seq - 1)
+            expect(summary.totals.requests).toBe(140)
+            addModelLessUsage(store, session.id, 'new-at-reused-sequence')
+            expect(store.messages.getMaxSeq(session.id)).toBe(latest.message.seq)
+            expect((await getUsageSummary(store, 'default', 'all')).totals.requests).toBe(141)
+        } finally {
+            store.close()
+        }
+    })
+
+    it('restarts a paged scan if a rewind changes the transcript epoch', async () => {
+        const store = new Store(':memory:')
+        try {
+            const session = store.sessions.getOrCreateSession(
+                'usage-rewind-during-scan', { path: '/tmp', host: 'test', flavor: 'claude' }, null, 'default'
+            )
+            const message = (id: string) => ({
+                role: 'agent',
+                content: { type: 'output', data: { type: 'assistant', message: { id, usage: { input_tokens: 10 } } } }
+            })
+            store.messages.addMessage(session.id, message('kept'))
+            store.messages.addMessage(session.id, message('removed'), 'rewind-point')
+            for (let index = 0; index < 70; index += 1) {
+                store.messages.addMessage(session.id, { role: 'user', content: { type: 'text', text: 'prompt' } })
+            }
+            clearUsageIndex(store)
+            const rewind = new Promise<void>(resolve => setImmediate(() => {
+                store.messages.truncateMessagesFromLocalId(session.id, 'rewind-point')
+                resolve()
+            }))
+            const [summary] = await Promise.all([getUsageSummary(store, 'default', 'all'), rewind])
+            expect(summary.totals.requests).toBe(1)
+            expect(store.usage.getEvents([session.id]).map(event => event.sourceKey)).toEqual(['claude|kept'])
+        } finally {
+            store.close()
+        }
+    })
+
+    it.each([false, true])('indexes history moved during a paged scan (merge already deleted source: %s)', async (deleteSource) => {
+        const store = new Store(':memory:')
+        try {
+            const metadata = { path: '/tmp', host: 'test', flavor: 'claude' }
+            const source = store.sessions.getOrCreateSession('usage-resume-source', metadata, null, 'default')
+            for (let index = 0; index < 140; index += 1) {
+                addModelLessUsage(store, source.id, `moved-${index}`)
+            }
+
+            clearUsageIndex(store)
+            const pendingSummary = getUsageSummary(store, 'default', 'all')
+            const replacement = await new Promise<string>(resolve => setImmediate(() => {
+                const target = store.sessions.getOrCreateSession('usage-resume-target', metadata, null, 'default')
+                addModelLessUsage(store, target.id, 'existing')
+                store.messages.mergeSessionMessages(source.id, target.id)
+                store.usage.transferSession(source.id, target.id)
+                if (deleteSource) {
+                    store.sessionRedirects.record(source.id, target.id, 'default')
+                    store.sessions.deleteSession(source.id, 'default')
+                }
+                resolve(target.id)
+            }))
+
+            const summary = await pendingSummary
+            expect(summary.totals.requests).toBe(141)
+            expect(summary.totals.sessions).toBe(1)
+            expect(store.usage.getEvents([replacement])).toHaveLength(141)
+        } finally {
+            store.close()
+        }
+    })
+
+    it('revalidates a previously indexed session if it rewinds during a later scan', async () => {
+        const store = new Store(':memory:')
+        try {
+            const first = store.sessions.getOrCreateSession(
+                'first-rewound-session', { path: '/tmp', host: 'test', flavor: 'claude' }, null, 'default'
+            )
+            const later = store.sessions.getOrCreateSession(
+                'later-scanned-session', { path: '/tmp', host: 'test', flavor: 'claude' }, null, 'default'
+            )
+            addModelLessUsage(store, first.id, 'retained')
+            store.messages.addMessage(first.id, { role: 'user', content: 'rewind from here' }, 'rewind-point')
+            addModelLessUsage(store, first.id, 'discarded')
+            addModelLessUsage(store, later.id, 'later')
+            store.sessions.touchSessionUpdatedAt(first.id, Date.now() + 1000, 'default')
+
+            clearUsageIndex(store)
+            const readPage = store.messages.getMessagesPage.bind(store.messages)
+            let rewound = false
+            store.messages.getMessagesPage = (id, afterSeq, limit) => {
+                if (id === later.id && !rewound) {
+                    expect(store.usage.getEvents([first.id])).toHaveLength(2)
+                    rewound = true
+                    store.messages.truncateMessagesFromLocalId(first.id, 'rewind-point')
+                }
+                return readPage(id, afterSeq, limit)
+            }
+
+            const summary = await getUsageSummary(store, 'default', 'all')
+            expect(rewound).toBe(true)
+            expect(summary.totals.requests).toBe(2)
+            expect(summary.totals.sessions).toBe(2)
+            expect(store.usage.getEvents([first.id]).map(event => event.sourceKey)).toEqual(['claude|retained'])
+        } finally {
+            store.close()
+        }
+    })
+
+    it('catches up past the shared scan cutoff for a later summary request', async () => {
+        const store = new Store(':memory:')
+        try {
+            const session = store.sessions.getOrCreateSession(
+                'joined-usage-scan', { path: '/tmp', host: 'test', flavor: 'claude' }, null, 'default'
+            )
+            addModelLessUsage(store, session.id, 'original')
+            for (let index = 0; index < 70; index += 1) {
+                store.messages.addMessage(session.id, { role: 'user', content: 'prompt' })
+            }
+            clearUsageIndex(store)
+            const pageStarts: number[] = []
+            const readPage = store.messages.getMessagesPage.bind(store.messages)
+            store.messages.getMessagesPage = (id, afterSeq, limit) => {
+                pageStarts.push(afterSeq)
+                return readPage(id, afterSeq, limit)
+            }
+
+            const initial = getUsageSummary(store, 'default', '7d')
+            expect(pageStarts).toEqual([0])
+            addModelLessUsage(store, session.id, 'new')
+            const [initialSummary, laterSummary, anotherRange] = await Promise.all([
+                initial,
+                getUsageSummary(store, 'default', '30d'),
+                getUsageSummary(store, 'default', 'all')
+            ])
+            expect(initialSummary.totals.requests).toBe(1)
+            expect(laterSummary.totals.requests).toBe(2)
+            expect(anotherRange.totals.requests).toBe(2)
+            expect(pageStarts).toEqual([0, 64, 71])
+        } finally {
+            store.close()
+        }
+    })
+
+    it('uses the current fallback model when an earlier session yields before a model switch', async () => {
+        const store = new Store(':memory:')
+        try {
+            const first = store.sessions.getOrCreateSession(
+                'first-long-session', { path: '/tmp', host: 'test', flavor: 'claude' }, null, 'default'
+            )
+            const later = store.sessions.getOrCreateSession(
+                'later-model-switch', { path: '/tmp', host: 'test', flavor: 'claude' }, null, 'default', 'old-model'
+            )
+            for (let index = 0; index < 70; index += 1) {
+                store.messages.addMessage(first.id, { role: 'user', content: 'prompt' })
+            }
+            store.sessions.touchSessionUpdatedAt(first.id, Date.now() + 1000, 'default')
+            clearUsageIndex(store)
+            const modelSwitch = new Promise<void>(resolve => setImmediate(() => {
+                store.sessions.setSessionModel(later.id, 'new-model', 'default')
+                addModelLessUsage(store, later.id, 'new-model-usage')
+                resolve()
+            }))
+
+            const [summary] = await Promise.all([getUsageSummary(store, 'default', 'all'), modelSwitch])
+            expect(summary.byModel).toEqual([expect.objectContaining({ key: 'new-model', requests: 1 })])
+            expect(store.usage.getEvents([later.id])[0]?.model).toBe('new-model')
+        } finally {
+            store.close()
+        }
+    })
+
+    it('removes usage from transcript history discarded by a rewind', async () => {
         const store = new Store(':memory:')
         const session = store.sessions.getOrCreateSession(
             'rewound-usage-test',
@@ -668,16 +995,16 @@ describe('usage service', () => {
             'rewind-point'
         )
         store.messages.addMessage(session.id, claudeUsage('discarded-message'))
-        expect(getUsageSummary(store, 'default', 'all').totals.requests).toBe(2)
+        expect((await getUsageSummary(store, 'default', 'all')).totals.requests).toBe(2)
 
         const result = store.messages.truncateMessagesFromLocalId(session.id, 'rewind-point')
         expect(result.deleted).toBe(2)
-        expect(getUsageSummary(store, 'default', 'all').totals.requests).toBe(1)
+        expect((await getUsageSummary(store, 'default', 'all')).totals.requests).toBe(1)
         expect(store.usage.getEvents([session.id])).toHaveLength(1)
         store.close()
     })
 
-    it('does not deduplicate matching Codex turns from different sessions', () => {
+    it('does not deduplicate matching Codex turns from different sessions', async () => {
         const store = new Store(':memory:')
         for (const [sessionId, threadId] of [['codex-session-1', 'thread-1'], ['codex-session-2', 'thread-2']] as const) {
             const session = store.sessions.getOrCreateSession(
@@ -702,13 +1029,13 @@ describe('usage service', () => {
             })
         }
 
-        const result = getUsageSummary(store, 'default', 'all')
+        const result = await getUsageSummary(store, 'default', 'all')
         expect(result.totals.requests).toBe(2)
         expect(result.totals.totalTokens).toBe(220)
         store.close()
     })
 
-    it('deduplicates repeated cumulative snapshots without thread metadata', () => {
+    it('deduplicates repeated cumulative snapshots without thread metadata', async () => {
         const store = new Store(':memory:')
         const session = store.sessions.getOrCreateSession(
             'imported-codex-usage-test',
@@ -734,7 +1061,7 @@ describe('usage service', () => {
             })
         }
 
-        const result = getUsageSummary(store, 'default', 'all')
+        const result = await getUsageSummary(store, 'default', 'all')
         expect(result.totals.requests).toBe(2)
         expect(result.totals.inputTokens).toBe(140)
         expect(result.totals.outputTokens).toBe(15)
@@ -742,7 +1069,7 @@ describe('usage service', () => {
         store.close()
     })
 
-    it('excludes pre-HAPI Codex transcript usage from imported sessions', () => {
+    it('excludes pre-HAPI Codex transcript usage from imported sessions', async () => {
         const store = new Store(':memory:')
         const session = store.sessions.getOrCreateSession(
             'resumed-codex-usage-test',
@@ -781,14 +1108,14 @@ describe('usage service', () => {
             }
         })
 
-        const result = getUsageSummary(store, 'default', 'all')
+        const result = await getUsageSummary(store, 'default', 'all')
         expect(result.totals.requests).toBe(1)
         expect(result.totals.totalTokens).toBe(101_000)
         expect(result.totals.uncachedTokens).toBe(11_000)
         store.close()
     })
 
-    it('excludes transcript replay events explicitly marked by the CLI', () => {
+    it('excludes transcript replay events explicitly marked by the CLI', async () => {
         const store = new Store(':memory:')
         const session = store.sessions.getOrCreateSession(
             'marked-codex-history-test',
@@ -822,13 +1149,13 @@ describe('usage service', () => {
             }
         })
 
-        const result = getUsageSummary(store, 'default', 'all')
+        const result = await getUsageSummary(store, 'default', 'all')
         expect(result.totals.requests).toBe(1)
         expect(result.totals.totalTokens).toBe(101_000)
         store.close()
     })
 
-    it('keeps usage counted once when session history is merged', () => {
+    it('keeps usage counted once when session history is merged', async () => {
         const store = new Store(':memory:')
         const source = store.sessions.getOrCreateSession(
             'usage-merge-source',
@@ -854,20 +1181,20 @@ describe('usage service', () => {
                 }
             }
         })
-        expect(getUsageSummary(store, 'default', 'all').totals.requests).toBe(1)
+        expect((await getUsageSummary(store, 'default', 'all')).totals.requests).toBe(1)
 
         const moved = store.messages.mergeSessionMessages(source.id, target.id)
         expect(moved.moved).toBe(1)
         store.usage.transferSession(source.id, target.id)
 
-        const result = getUsageSummary(store, 'default', 'all')
+        const result = await getUsageSummary(store, 'default', 'all')
         expect(result.totals.requests).toBe(1)
         expect(store.usage.getEvents([source.id])).toEqual([])
         expect(store.usage.getEvents([target.id])).toHaveLength(1)
         store.close()
     })
 
-    it('skips zero-token Antigravity context token_count events and counts only round-summary usage', () => {
+    it('skips zero-token Antigravity context token_count events and counts only round-summary usage', async () => {
         const store = new Store(':memory:')
         const session = store.sessions.getOrCreateSession(
             'agy-context-only-test',
@@ -905,7 +1232,7 @@ describe('usage service', () => {
             }
         })
 
-        const result = getUsageSummary(store, 'default', 'all')
+        const result = await getUsageSummary(store, 'default', 'all')
         expect(result.totals.requests).toBe(1)
         expect(result.totals.inputTokens).toBe(10664)
         expect(result.totals.outputTokens).toBe(40)

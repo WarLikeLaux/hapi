@@ -385,6 +385,12 @@ export default function FilesPage() {
     )
     const [directorySort, setDirectorySort] = useState<DirectorySort>(readDirectorySort)
     const [fileMenu, setFileMenu] = useState<{ path: string; point: AnchoredMenuPoint } | null>(null)
+    // The tree uses an empty path for the root. Keep it for absolute resolution only.
+    const menuPath = fileMenu?.path ?? ''
+    const menuRelativePath = menuPath || '.'
+    const menuAbsolutePath = session?.metadata?.path
+        ? resolveAbsoluteFilePath(session.metadata.path, menuPath)
+        : null
     const searchQuery = search.query ?? ''
     const changesView: ChangesView = search.comparison ?? 'working'
     const comparisonScope = changesView === 'working' ? null : changesView
@@ -962,11 +968,11 @@ export default function FilesPage() {
             <FileActionMenu
                 isOpen={fileMenu !== null}
                 onClose={closeFileMenu}
-                relativePath={fileMenu?.path ?? ''}
-                absolutePath={resolveAbsoluteFilePath(session.metadata?.path, fileMenu?.path ?? '')}
+                relativePath={menuRelativePath}
+                absolutePath={menuAbsolutePath}
                 anchorPoint={fileMenu?.point ?? { x: 0, y: 0 }}
                 onAddToComposer={() => {
-                    if (fileMenu) handleAddFileToComposer(fileMenu.path)
+                    if (fileMenu) handleAddFileToComposer(menuRelativePath)
                 }}
             />
         </div>

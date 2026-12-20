@@ -175,6 +175,19 @@ export class Store {
         // This derived cache can be recreated without migrating stored history.
         this.createSessionConversationActivity()
         reportStartup?.('SQLite schema and migrations', performance.now() - schemaStartedAt)
+        // Only in-flight usage scans need to distinguish display-order changes
+        // from transcript rewrites. Valid persisted cursors move with append epochs.
+        this.db.exec(`
+            CREATE TEMP TABLE usage_append_epochs (
+                session_id TEXT PRIMARY KEY,
+                first_epoch INTEGER NOT NULL,
+                last_epoch INTEGER NOT NULL
+            );
+            CREATE TEMP TRIGGER clear_usage_append_epochs AFTER DELETE ON main.sessions
+            BEGIN
+                DELETE FROM usage_append_epochs WHERE session_id = OLD.id;
+            END;
+        `)
 
         if (dbPath !== ':memory:' && !dbPath.startsWith('file::memory:')) {
             for (const path of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
@@ -224,7 +237,7 @@ export class Store {
         localIds: string[],
         invokedAt: number,
         namespace: string,
-        options?: { agentDelivered?: boolean }
+        options?: { agentDelivered?: boolean; activityAt?: number }
     ): { sessionUserActivityAt: number; newlyConsumed: boolean; consumed: number } {
         return this.db.transaction(() => {
             const pending = this.messages.getUninvokedLocalMessagesByIds(sessionId, localIds)
@@ -232,6 +245,9 @@ export class Store {
                 .filter((message) => shouldRecordSessionActivity(message.content))
                 .reduce((latest, message) => Math.max(latest, message.createdAt), 0)
             const changes = this.messages.markMessagesInvoked(sessionId, localIds, invokedAt, options)
+            if (changes > 0 && options?.activityAt !== undefined) {
+                this.sessions.touchSessionUpdatedAt(sessionId, options.activityAt, namespace)
+            }
             if (changes > 0 && acknowledgedUserMessageAt > 0) {
                 this.sessions.recordSessionUserActivity(sessionId, acknowledgedUserMessageAt, namespace)
             }

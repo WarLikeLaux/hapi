@@ -34,6 +34,15 @@ export type NativeIdRecoverySource = typeof NativeIdRecovery[keyof typeof Native
 
 type NativeIdDedupPolicy = 'native-id' | 'confirmed-dsh' | null
 
+/** Hub rewind protocol used when a session advertises `rewindToMessage`; `opencode-reconciled` uses durable reservation and CLI reports, `native-rpc` dispatches the rewind RPC directly. */
+type RewindProtocol = 'native-rpc' | 'opencode-reconciled'
+
+/** How a persisted pending rewind intent restores hub history without diverging; null marks history diverged. */
+type RewindHistoryRestore = 'pending-intent' | null
+
+/** Rewind-safe shutdown preparation required before stopping a running session; null when stopping needs no preparation. */
+type RewindStopPreparation = 'prepare-lease' | null
+
 export const Capabilities = {
     ModelChange: 'model-change',
     Effort: 'effort',
@@ -108,6 +117,12 @@ type FlavorTraits = LaunchPermissionTraits & {
     readonly machineScopedNativeId: boolean
     /** Stored messages that recover this flavor's native id; null when none. */
     readonly nativeIdRecoveryFromMessages: NativeIdRecoverySource | null
+    /** Hub rewind protocol used when a session advertises `rewindToMessage`. */
+    readonly rewindProtocol: RewindProtocol
+    /** How a persisted pending rewind intent restores hub history without diverging; null marks history diverged. */
+    readonly rewindHistoryRestore: RewindHistoryRestore
+    /** Rewind-safe shutdown preparation required before stopping a running session; null when none is required. */
+    readonly rewindStopPreparation: RewindStopPreparation
 }
 
 type LaunchModeOf<
@@ -143,6 +158,9 @@ type FlavorSpec<
     nativeChatStore: NativeChatStore
     machineScopedNativeId: boolean
     nativeIdRecoveryFromMessages: NativeIdRecoverySource | null
+    rewindProtocol: RewindProtocol
+    rewindHistoryRestore: RewindHistoryRestore
+    rewindStopPreparation: RewindStopPreparation
 }
 
 const AUTO_APPROVE_MODES: readonly PermissionMode[] = ['yolo', 'bypassPermissions', 'always-proceed']
@@ -215,6 +233,9 @@ function defineFlavor<
         nativeChatStore: spec.nativeChatStore,
         machineScopedNativeId: spec.machineScopedNativeId,
         nativeIdRecoveryFromMessages: spec.nativeIdRecoveryFromMessages,
+        rewindProtocol: spec.rewindProtocol,
+        rewindHistoryRestore: spec.rewindHistoryRestore,
+        rewindStopPreparation: spec.rewindStopPreparation,
     }
 }
 
@@ -238,6 +259,9 @@ const agy = defineFlavor({
     nativeChatStore: null,
     machineScopedNativeId: true,
     nativeIdRecoveryFromMessages: null,
+    rewindProtocol: 'native-rpc',
+    rewindHistoryRestore: null,
+    rewindStopPreparation: null,
     modelField: { kind: 'select', optionSource: 'machine' },
     settingsFields: [],
     effort: { wireField: 'effort', valueSource: 'runtime-first', field: { kind: 'select', optionSource: 'model' }, displayWireField: 'effort', defaultWhenUnset: false, withModelChange: true, launchGatedBySelectedModel: true },
@@ -261,6 +285,9 @@ const claude = defineFlavor({
     nativeChatStore: null,
     machineScopedNativeId: true,
     nativeIdRecoveryFromMessages: NativeIdRecovery.Claude,
+    rewindProtocol: 'native-rpc',
+    rewindHistoryRestore: 'pending-intent',
+    rewindStopPreparation: null,
     modelField: { kind: 'select', optionSource: 'static' },
     settingsFields: [],
     effort: { wireField: 'effort', valueSource: 'runtime-first', field: { kind: 'select', optionSource: 'static' }, displayWireField: 'effort', defaultWhenUnset: true, withModelChange: true, launchGatedBySelectedModel: false },
@@ -284,6 +311,9 @@ const codex = defineFlavor({
     nativeChatStore: null,
     machineScopedNativeId: true,
     nativeIdRecoveryFromMessages: NativeIdRecovery.Codex,
+    rewindProtocol: 'native-rpc',
+    rewindHistoryRestore: null,
+    rewindStopPreparation: null,
     modelField: { kind: 'select', optionSource: 'machine' },
     settingsFields: [
         { id: 'serviceTier', kind: 'select', optionSource: 'model' },
@@ -310,6 +340,9 @@ const dsh = defineFlavor({
     nativeChatStore: null,
     machineScopedNativeId: true,
     nativeIdRecoveryFromMessages: null,
+    rewindProtocol: 'native-rpc',
+    rewindHistoryRestore: null,
+    rewindStopPreparation: null,
     modelField: null,
     settingsFields: [],
     effort: { wireField: 'modelReasoningEffort', valueSource: 'fixed-presets', field: null, displayWireField: null, defaultWhenUnset: false, withModelChange: false, launchGatedBySelectedModel: false },
@@ -335,6 +368,9 @@ const copilot = defineFlavor({
     nativeChatStore: null,
     machineScopedNativeId: true,
     nativeIdRecoveryFromMessages: null,
+    rewindProtocol: 'native-rpc',
+    rewindHistoryRestore: null,
+    rewindStopPreparation: null,
     modelField: { kind: 'select', optionSource: 'directory' },
     settingsFields: [],
     effort: { wireField: 'effort', valueSource: 'runtime', field: null, displayWireField: 'effort', defaultWhenUnset: false, withModelChange: false, launchGatedBySelectedModel: false },
@@ -357,6 +393,9 @@ const cursor = defineFlavor({
     nativeChatStore: 'cursor',
     machineScopedNativeId: true,
     nativeIdRecoveryFromMessages: null,
+    rewindProtocol: 'native-rpc',
+    rewindHistoryRestore: null,
+    rewindStopPreparation: null,
     modelField: { kind: 'dependent-select', optionSource: 'machine' },
     settingsFields: [],
     effort: null,
@@ -380,6 +419,9 @@ const gemini = defineFlavor({
     nativeChatStore: null,
     machineScopedNativeId: false,
     nativeIdRecoveryFromMessages: null,
+    rewindProtocol: 'native-rpc',
+    rewindHistoryRestore: null,
+    rewindStopPreparation: null,
     modelField: { kind: 'select', optionSource: 'static' },
     settingsFields: [],
     effort: null,
@@ -403,6 +445,9 @@ const grok = defineFlavor({
     nativeChatStore: null,
     machineScopedNativeId: true,
     nativeIdRecoveryFromMessages: null,
+    rewindProtocol: 'native-rpc',
+    rewindHistoryRestore: null,
+    rewindStopPreparation: null,
     modelField: { kind: 'select', optionSource: 'directory' },
     settingsFields: [],
     effort: { wireField: 'effort', valueSource: 'runtime-first', field: { kind: 'select', optionSource: 'model' }, displayWireField: 'effort', defaultWhenUnset: true, withModelChange: false, launchGatedBySelectedModel: false },
@@ -414,7 +459,8 @@ const grok = defineFlavor({
     ownPermissionFormState: true,
     migratesYoloToggle: false,
     creatable: true,
-    steering: null,
+    // `_x.ai/interject` folds text into the in-flight `session/prompt`. An idle call starts a new turn, so the launcher only sends one while that prompt is outstanding.
+    steering: { activeTurnState: 'steeringActive' },
 })
 
 const kimi = defineFlavor({
@@ -427,6 +473,9 @@ const kimi = defineFlavor({
     nativeChatStore: null,
     machineScopedNativeId: true,
     nativeIdRecoveryFromMessages: null,
+    rewindProtocol: 'native-rpc',
+    rewindHistoryRestore: null,
+    rewindStopPreparation: null,
     modelField: { kind: 'select', optionSource: 'directory' },
     settingsFields: [],
     effort: { wireField: 'effort', valueSource: 'runtime', field: null, displayWireField: 'effort', defaultWhenUnset: false, withModelChange: false, launchGatedBySelectedModel: false },
@@ -441,6 +490,9 @@ const kimi = defineFlavor({
 })
 
 const minimax = defineFlavor({
+    rewindProtocol: 'native-rpc',
+    rewindHistoryRestore: null,
+    rewindStopPreparation: null,
     nativeIdDedupPolicy: null,
     nativeSessionIdField: 'minimaxSessionId',
     nativeTranscriptImport: null,
@@ -471,6 +523,9 @@ const opencode = defineFlavor({
     nativeChatStore: null,
     machineScopedNativeId: true,
     nativeIdRecoveryFromMessages: null,
+    rewindProtocol: 'opencode-reconciled',
+    rewindHistoryRestore: null,
+    rewindStopPreparation: 'prepare-lease',
     modelField: { kind: 'select', optionSource: 'directory' },
     settingsFields: [],
     effort: { wireField: 'modelReasoningEffort', valueSource: 'runtime', field: { kind: 'select', optionSource: 'model' }, displayWireField: 'modelReasoningEffort', defaultWhenUnset: true, withModelChange: false, launchGatedBySelectedModel: false },
@@ -494,6 +549,9 @@ const pi = defineFlavor({
     nativeChatStore: null,
     machineScopedNativeId: true,
     nativeIdRecoveryFromMessages: null,
+    rewindProtocol: 'native-rpc',
+    rewindHistoryRestore: null,
+    rewindStopPreparation: null,
     modelField: { kind: 'grouped-select', optionSource: 'machine' },
     settingsFields: [],
     effort: { wireField: 'effort', valueSource: 'runtime-first', field: { kind: 'select', optionSource: 'static' }, displayWireField: 'effort', defaultWhenUnset: false, withModelChange: false, launchGatedBySelectedModel: false },
@@ -559,6 +617,9 @@ const UNKNOWN_FLAVOR_TRAITS: FlavorTraits = {
     nativeChatStore: null,
     machineScopedNativeId: false,
     nativeIdRecoveryFromMessages: null,
+    rewindProtocol: 'native-rpc',
+    rewindHistoryRestore: null,
+    rewindStopPreparation: null,
 }
 
 function traitsOf(flavor: string | null | undefined): FlavorTraits {
@@ -805,6 +866,19 @@ export function withNativeSessionId<T extends NativeIdFlavor>(
 ): Metadata & Record<NativeIdFieldOf<T>, string> {
     const field: NativeIdFieldOf<T> = Flavors[flavor].nativeSessionIdField
     return { ...metadata, [field]: id } as Metadata & Record<NativeIdFieldOf<T>, string>
+}
+
+export function getRewindProtocol(flavor: string | null | undefined): RewindProtocol {
+    return traitsOf(flavor).rewindProtocol
+}
+
+/** How a persisted pending rewind intent restores hub history without diverging; an absent (undefined) flavor uses Claude, a null flavor is unregistered. */
+export function getRewindHistoryRestore(flavor: string | null | undefined): RewindHistoryRestore {
+    return traitsOf(flavor === undefined ? 'claude' : flavor).rewindHistoryRestore
+}
+
+export function getRewindStopPreparation(flavor: string | null | undefined): RewindStopPreparation {
+    return traitsOf(flavor).rewindStopPreparation
 }
 
 // --- Convenience functions ---

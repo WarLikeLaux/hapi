@@ -5,6 +5,19 @@ import { open } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { asString, isObject } from '@hapi/protocol'
 
+export type BoundedFileReadFailureReason = 'too-large' | 'not-regular-file' | 'file-changed'
+
+export class BoundedFileReadError extends Error {
+    constructor(
+        readonly reason: BoundedFileReadFailureReason,
+        message: string,
+        readonly size?: number,
+    ) {
+        super(message)
+        this.name = 'BoundedFileReadError'
+    }
+}
+
 /**
  * Read a regular file through one open descriptor: size is taken from the fd
  * (not a separate pathname `lstat`), then the buffer is allocated to that size
@@ -33,10 +46,10 @@ export async function readRegularFileRange(
         const info = await handle.stat()
         if (authorize && !authorize(info)) throw new Error('Invalid upload path')
         if (!info.isFile()) {
-            throw new Error('Path is not a regular file')
+            throw new BoundedFileReadError('not-regular-file', 'Path is not a regular file')
         }
         if (start === undefined && info.size > maxBytes) {
-            throw new Error('File is too large to display inline')
+            throw new BoundedFileReadError('too-large', 'File is too large to display inline', info.size)
         }
         const position = start ?? 0
         if (position > info.size) throw new Error('Offset beyond file')
@@ -44,13 +57,13 @@ export async function readRegularFileRange(
         for (let offset = 0; offset < bytes.length;) {
             const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, position + offset)
             if (bytesRead === 0) {
-                throw new Error('File changed while reading')
+                throw new BoundedFileReadError('file-changed', 'File changed while reading', info.size)
             }
             offset += bytesRead
         }
         const after = await handle.stat()
         if (after.size !== info.size || (authorize && !authorize(after))) {
-            throw new Error('File changed while reading')
+            throw new BoundedFileReadError('file-changed', 'File changed while reading', info.size)
         }
         return { bytes, info }
     } finally {

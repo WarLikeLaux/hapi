@@ -1,3 +1,4 @@
+import { isAskUserQuestionToolName } from '@/components/ToolCard/askUserQuestion'
 import { useChatsComposerAutoFocus } from '@/hooks/useChatsComposerAutoFocus'
 import { CLAUDE_GLM_MODEL_ID, CLAUDE_GLM_MODEL_LABEL } from '@/components/NewSession/hardcodedModels'
 import {
@@ -89,6 +90,31 @@ import { moveAttachmentId, orderItemsById, reconcileAttachmentOrder, type Attach
 export interface TextInputState {
     text: string
     selection: { start: number; end: number }
+}
+
+/**
+ * Enter key after IME / Shift+Enter / suggestions / Alt+Enter queue are handled.
+ *
+ * Expanded composer always uses newline semantics (long-form drafting) even when
+ * Settings → Chat → Enter behavior is `send`. Collapsed honors that setting.
+ * Ctrl/Cmd+Enter sends in newline (or expanded) mode; plain modifiers otherwise
+ * are ignored (and the caller still preventDefaults in send mode).
+ */
+export type ComposerEnterKeyAction = 'send' | 'newline' | 'ignore'
+
+export function resolveComposerEnterKeyAction(input: {
+    composerEnterBehavior: 'send' | 'newline'
+    isExpanded: boolean
+    ctrlOrMeta: boolean
+    altKey: boolean
+}): ComposerEnterKeyAction {
+    const insertNewline = input.isExpanded || input.composerEnterBehavior === 'newline'
+    if (insertNewline) {
+        if (input.ctrlOrMeta && !input.altKey) return 'send'
+        return 'newline'
+    }
+    if (!input.ctrlOrMeta && !input.altKey) return 'send'
+    return 'ignore'
 }
 
 /**
@@ -1170,7 +1196,11 @@ export function HappyComposer(props: {
         richInputRef.current?.insertSessionMention(mention, [])
     }, [handleUserEdit, sessionId])
 
-    const abortDisabled = controlsDisabled || isAborting || !threadIsRunning
+    const canAbortRun = threadIsRunning || (
+        active && agentFlavor === 'opencode'
+        && Object.values(agentState?.requests ?? {}).some(request => isAskUserQuestionToolName(request.tool))
+    )
+    const abortDisabled = controlsDisabled || isAborting || !canAbortRun
     const switchDisabled = controlsDisabled || isSwitching || !controlledByUser
     const showSwitchButton = Boolean(controlledByUser && onSwitchToRemote)
     const showTerminalButton = Boolean(onTerminal || terminalUnsupported)
@@ -1590,16 +1620,24 @@ export function HappyComposer(props: {
 
         // Only plain Enter (no modifiers) sends; other modifier combos are ignored
         if (key === 'Enter') {
-            if (effectiveComposerEnterBehavior === 'newline') {
-                if ((e.ctrlKey || e.metaKey) && !e.altKey && canSend) {
-                    e.preventDefault()
-                    flushAndSend()
-                    setShowContinueHint(false)
-                }
+            const action = resolveComposerEnterKeyAction({
+                composerEnterBehavior: effectiveComposerEnterBehavior,
+                isExpanded,
+                ctrlOrMeta: e.ctrlKey || e.metaKey,
+                altKey: e.altKey,
+            })
+            if (action === 'newline') {
+                return
+            }
+            // Newline/expanded Ctrl/Cmd+Enter with canSend=false must not
+            // preventDefault — RichComposerInput inserts a <br> when the
+            // parent leaves Enter unhandled (pre-#1403 newline-mode behavior).
+            const newlineSemantics = isExpanded || effectiveComposerEnterBehavior === 'newline'
+            if (action === 'send' && !canSend && newlineSemantics) {
                 return
             }
             e.preventDefault()
-            if (!e.ctrlKey && !e.altKey && !e.metaKey && canSend) {
+            if (action === 'send' && canSend) {
                 flushAndSend()
                 setShowContinueHint(false)
             }

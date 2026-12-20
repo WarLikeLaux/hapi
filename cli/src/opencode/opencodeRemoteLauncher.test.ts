@@ -228,10 +228,10 @@ vi.mock('./utils/permissionHandler', async (importOriginal) => {
     const { OpencodePermissionHandler } = await importOriginal<typeof import('./utils/permissionHandler')>();
     return {
         OpencodePermissionHandler: class extends OpencodePermissionHandler {
-            override async cancelAll(reason: string): Promise<void> {
+            override async cancelAll(reason: string, options?: { preserveQuestions?: boolean }): Promise<void> {
                 harness.cleanupEvents.push('cleanup:permission');
                 if (harness.permissionCancelError) throw harness.permissionCancelError;
-                await super.cancelAll(reason);
+                await super.cancelAll(reason, options);
             }
         }
     };
@@ -593,6 +593,35 @@ describe('opencodeRemoteLauncher inline model switch', () => {
         const backendModuleFns = backendModule as unknown as Record<string, ReturnType<typeof vi.fn>>;
         for (const name of ['createOpencodeBackend', 'detectOpencodeFlavorVersion', 'discoverOpencodeV2RestPort', 'listLoopbackListeners']) {
             backendModuleFns[name]?.mockClear();
+        }
+    });
+
+    it('keeps an autonomous question after the prompt finishes until Stop', async () => {
+        harness.detectedVersion = 'v2';
+        const { session, rpcHandlers, getAgentState } = createSessionStub([
+            { message: 'start background work', mode: createMode() }
+        ], { keepOpen: true });
+        let answer: Promise<FormElicitationResponse> | undefined;
+        harness.promptImpl = async () => {
+            answer = harness.askQuestion!({
+                requestId: 'background', toolCallId: 'tool-bg', sessionId: 'acp-session-1',
+                message: 'Which runtime?',
+                requestedSchema: {
+                    type: 'object',
+                    properties: { q0: { type: 'string', title: 'Runtime', description: 'Which runtime?' } }
+                }
+            });
+        };
+        const launch = opencodeRemoteLauncher(session as never);
+        try {
+            await vi.waitFor(() => expect(harness.cleanupEvents).toContain('cleanup:permission'));
+            expect(getAgentState().requests?.background).toBeDefined();
+            await rpcHandlers.get('abort')!({});
+            expect(await answer).toEqual({ action: 'cancel' });
+            expect(getAgentState().completedRequests?.background?.reason).toBe('User aborted');
+        } finally {
+            session.queue.close();
+            await launch;
         }
     });
 

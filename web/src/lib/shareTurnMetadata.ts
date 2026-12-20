@@ -6,10 +6,11 @@ export type ShareTurnMetadataKey = Exclude<keyof SessionHeaderMetadataPreference
 export type ShareTurnMetadataItem = {
     key: ShareTurnMetadataKey
     text: string
-    title?: string
     flavor?: string | null
     showIcon?: boolean
     showText?: boolean
+    /** Absolute datetime for relative `lastActive` (and similar) hover labels. */
+    title?: string | null
 }
 
 export function getShareTurnReasoningLabel(

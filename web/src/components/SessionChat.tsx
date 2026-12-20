@@ -70,6 +70,7 @@ import { formatRelativeTime } from '@/lib/relativeTime'
 import { ScratchlistMigrationBanner } from '@/components/AssistantChat/ScratchlistMigrationBanner'
 import { assignThreadMessageIds, findLatestCompletedBoundaryId, useHappyRuntime } from '@/lib/assistant-runtime'
 import { resolveAssistantForkPointsForCanonicalBlocks } from '@/lib/assistant-fork-points'
+import { useStableForkPoints } from '@/lib/stable-entries'
 import {
     getRestoredComposerSendIntent,
     resolveMessageDeliveryMode,
@@ -1912,7 +1913,7 @@ function SessionChatInner(props: SessionChatProps) {
             isRunning: props.session.thinking }
     )
 
-    const assistantForkPoints = useMemo(
+    const computedForkPoints = useMemo(
         // Resolve against the canonical thread: concise filtering hides
         // compact-summary/system/CLI boundaries and would bridge an
         // assistant fork point across them.
@@ -1926,6 +1927,10 @@ function SessionChatInner(props: SessionChatProps) {
         [reconciled.blocks, props.hasMoreMessages, toolGroupingMode, codexExplorationCollapsed,
             props.session.metadata?.conversationHistoryPoints]
     )
+    const assistantForkPoints = useStableForkPoints(computedForkPoints)
+    const handleContinuePlan = useCallback(() => {
+        focusComposerRef.current?.()
+    }, [])
     const isLatestCompletedBoundary = useCallback((messageId: string) => {
         return latestCompletedBoundaryId === messageId
     }, [latestCompletedBoundaryId])
@@ -2495,7 +2500,7 @@ function SessionChatInner(props: SessionChatProps) {
                             && Boolean(props.session.metadata?.codexSessionId && props.session.metadata?.machineId)}
                         onRefresh={props.onRefresh}
                         onRetryMessage={props.onRetryMessage}
-                        onContinuePlan={() => focusComposerRef.current?.()}
+                        onContinuePlan={handleContinuePlan}
                         onCommentOnSelection={props.isSending || isParking || isScratchlistParking || outlineOpen
                             ? undefined
                             : excerpt => appendResponseQuoteRef.current?.(excerpt)}

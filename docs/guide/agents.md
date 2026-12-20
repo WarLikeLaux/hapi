@@ -40,7 +40,7 @@ Steer, effort and history controls apply to sessions under remote control. The w
 | Claude Code | ✓ | ✓ | Fork current point | ✓ |
 | Codex | ✓ | ✓ (reasoning effort) | Fork (no rewind) | ✓ |
 | Cursor Agent | ✓ (ACP sessions) | — | — | — |
-| Grok Build | — | ✓ | Probed | — |
+| Grok Build | ✓ | ✓ | Probed | — |
 | GitHub Copilot | — | ✓ | — | — |
 | Kimi | — | ✓ | — | — |
 | OpenCode | ✓ | ✓ (reasoning effort) | — | ✓ |
@@ -125,7 +125,7 @@ Local images are read through the authenticated session file API. The referenced
 
 Reachable HTTP(S) images load directly in the browser. The 10 MiB session-file limit applies to local images, not remote image URLs.
 
-In Web/PWA, successfully loaded Markdown images can be clicked, tapped, or opened from the keyboard to launch the same zoomable fullscreen viewer used by `display_image`. Images keep their inline presentation and `no-referrer` behavior. Loading and failed-image fallbacks do not open a viewer.
+In Web/PWA, successfully loaded Markdown images can be clicked, tapped, or opened from the keyboard to launch the same zoomable fullscreen viewer used by `display_image`. Images keep their inline presentation and `no-referrer` behavior. Loading and failed-image fallbacks do not open a viewer. Failed images explain whether the file is missing, too large, unsupported, inaccessible, or temporarily unavailable. Recoverable failures offer a Retry action; unsafe or out-of-workspace paths do not.
 
 #### Using display_image
 
@@ -352,6 +352,8 @@ For a new local session, HAPI supplies a UUID with `grok --session-id`, so the s
 
 When the Grok CLI build advertises them, HAPI uses Grok's ACP extension methods to fork the conversation (current point or from an earlier message, via `_x.ai/session/fork`) and to rewind the conversation to an earlier prompt (via `_x.ai/rewind/*`). Capabilities are probed per session, so older builds simply hide these controls.
 
+Remote **Steer** sends the queued text with `_x.ai/interject` while a normal prompt is still running, and Grok folds it into that turn. Slash commands, a waiting approval, and a message whose mode differs from the turn stay queued. A CLI build that does not implement the method leaves the message queued for the next turn.
+
 ### Model and effort controls
 
 The Create page discovers Grok's ACP model catalog and the reasoning-effort choices advertised for each model. Remote sessions can switch both model and effort between turns; HAPI applies them through ACP `session/set_model` and `session/set_mode`. From the terminal, pick them at launch with `--model <model>` and `--effort <level>`.
@@ -450,6 +452,9 @@ the prompt is loaded by DSH through its own `skill` tool and catalog.
   stream-json integration (no approval prompts in
   HAPI: tools without an allow-rule in agy's `settings.json` are auto-denied).
 
+  Peer tools require an ACP server reporting agy 1.5.27 or newer. Older or
+  unknown versions keep tools that operate on the current session.
+
   Permission handling uses agy's `settings.json` allow/deny rules
   (`request-review`) or `--dangerously-skip-permissions` (`always-proceed`),
   without a hook-based approval bridge. Tools without an allow-rule are
@@ -477,7 +482,7 @@ the prompt is loaded by DSH through its own `skill` tool and catalog.
 
   Pi sessions include a `hapi_display_image` tool for showing local PNG, JPEG, GIF, or WebP images up to 25 MiB in the chat. Images returned by Pi tools render inline even when the selected model has no vision support. The display tool also returns image bytes to Pi's model context.
 
-  On Pi versions with built-in MCP support (0.99+), HAPI also exposes its peer-session tools through Pi: `list_peers`, `inspect_peer`, `ping_peer`, and `spawn_peer`. Calls that read another session, send to it, or spawn a session require confirmation in the HAPI UI. `HAPI_DISABLE_PEER_TOOLS=1` hides the tools and keeps the disabled citation guidance in the system prompt.
+  On Pi versions with built-in MCP support (0.99+), HAPI also exposes its peer-session tools through Pi: `list_peers`, `search_peers`, `inspect_peer`, `ping_peer`, and `spawn_peer`. Calls that read another session, send to it, or spawn a session require confirmation in the HAPI UI. `HAPI_DISABLE_PEER_TOOLS=1` hides the tools and keeps the disabled citation guidance in the system prompt.
 
 ## Related
 

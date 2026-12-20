@@ -1,4 +1,5 @@
 import type { Database } from 'bun:sqlite'
+import { prepareCached } from './statementCache'
 
 export type UsageEventKind = 'delta' | 'cumulative'
 
@@ -202,6 +203,35 @@ export function getUsageEvents(db: Database, sessionIds: string[]): UsageEvent[]
     `).all(...sessionIds) as UsageEventRow[]
 
     return rows.map(toUsageEvent)
+}
+
+export function getUsageEventModel(db: Database, sessionId: string, sourceKey: string): string | null {
+    const row = prepareCached(db,
+        'SELECT model FROM usage_events WHERE session_id = ? AND source_key = ?'
+    ).get(sessionId, sourceKey) as { model: string | null } | undefined
+    return row?.model ?? null
+}
+
+export function* iterateCurrentUsageEvents(db: Database, namespace: string, sessionId?: string): IterableIterator<UsageEvent> {
+    const statement = db.prepare(`
+        SELECT usage_events.*
+        FROM usage_events
+        JOIN sessions ON sessions.id = usage_events.session_id
+        JOIN usage_scan_state ON usage_scan_state.session_id = sessions.id
+        LEFT JOIN message_epochs ON message_epochs.session_id = sessions.id
+        WHERE sessions.namespace = ?
+            ${sessionId === undefined ? '' : 'AND usage_events.session_id = ?'}
+            AND usage_scan_state.message_epoch = COALESCE(message_epochs.epoch, 0)
+        ORDER BY usage_events.created_at ASC, usage_events.source_seq ASC
+    `)
+    try {
+        const args = sessionId === undefined ? [namespace] : [namespace, sessionId]
+        for (const row of statement.iterate(...args) as Iterable<UsageEventRow>) {
+            yield toUsageEvent(row)
+        }
+    } finally {
+        statement.finalize()
+    }
 }
 
 export function getUsageScanStates(db: Database, sessionIds: string[]): Map<string, UsageScanState> {

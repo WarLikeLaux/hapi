@@ -9,6 +9,7 @@ const AUTH_REQUEST_TIMEOUT_MS = 15_000
 export type AuthSource =
     | { type: 'telegram'; initData: string }
     | { type: 'accessToken'; token: string }
+    | { type: 'cloudflareAccess' }
 
 function decodeJwtExpMs(token: string): number | null {
     const parts = token.split('.')
@@ -32,9 +33,12 @@ function decodeJwtExpMs(token: string): number | null {
 
 function getAuthPayload(
     source: AuthSource
-): { initData: string } | { accessToken: string } {
+): { initData: string } | { accessToken: string } | { cloudflareAccess: true } {
     if (source.type === 'telegram') {
         return { initData: source.initData }
+    }
+    if (source.type === 'cloudflareAccess') {
+        return { cloudflareAccess: true }
     }
     return { accessToken: source.token }
 }
@@ -181,7 +185,9 @@ export function useAuth(authSource: AuthSource | null, baseUrl: string): {
                 }
                 if (controller.signal.aborted && !timedOut) return tokenRef.current
                 setConnectionFailure(null)
-                const kind = controller.signal.aborted ? 'transient' : classifyAuthError(error)
+                let kind = controller.signal.aborted ? 'transient' : classifyAuthError(error)
+                // The silent Access attempt must never block users who do not use Access.
+                if (currentSource.type === 'cloudflareAccess' && !hadToken && kind === 'transient') kind = 'rejected'
                 lastErrorKindRef.current = kind
 
                 if (currentSource.type === 'telegram' && kind === 'not_bound') {

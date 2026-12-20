@@ -5,6 +5,7 @@ import { NotificationHub } from './notifications/notificationHub'
 import type { NotificationChannel } from './notifications/notificationTypes'
 import { HappyBot } from './telegram/bot'
 import { startWebServer } from './web/server'
+import { startGithubCredentialRecheckTimer } from './config/githubCredential'
 import { getOrCreateHubId } from './config/hubId'
 import { getOrCreateJwtSecret } from './config/jwtSecret'
 import { getOrCreateOwnerId } from './config/ownerId'
@@ -120,6 +121,7 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
     let notificationHub: NotificationHub | null = null
     let tunnelManager: TunnelManager | null = null
     let messengerManager: MessengerManager | null = null
+    let stopGithubCredentialRecheck: (() => void) | null = null
 
     // Load configuration (async - loads from env/file with persistence)
     const relayApiDomain = process.env.HAPI_RELAY_API || 'relay.hapi.run'
@@ -185,6 +187,7 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
     }
     const store = new Store(config.dbPath, logStartupPhase)
     const hubId = await getOrCreateHubId(config.dataDir)
+    stopGithubCredentialRecheck = startGithubCredentialRecheckTimer(config.dataDir)
     const jwtSecret = await getOrCreateJwtSecret()
     const vapidKeys = await getOrCreateVapidKeys(config.dataDir)
     const vapidSubject = process.env.VAPID_SUBJECT ?? 'mailto:admin@hapi.run'
@@ -424,6 +427,7 @@ export async function startHub(options: StartHubOptions = {}): Promise<HubInstan
 
     return {
         stop: async () => {
+            stopGithubCredentialRecheck?.()
             await tunnelManager?.stop()
             await happyBot?.stop()
             await messengerManager?.stop()
