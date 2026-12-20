@@ -55,6 +55,42 @@ function createSession(overrides?: Partial<Session>): Session {
     }
 }
 
+it('returns only badge totals for the authenticated namespace without loading full lists', async () => {
+    const readState = { readRevision: 3, manualUnread: false, version: 1 }
+    const agentState = { requests: { q: { tool: 'AskUserQuestion', arguments: {} } } }
+    const sessions = [
+        createSession({ agentState, contentRevision: 1 }),
+        createSession({ thinking: true, agentState }),
+        createSession({ active: false, contentRevision: 4, readState }),
+        createSession({ readState: { ...readState, manualUnread: true } }),
+        createSession({ active: false, agentState }),
+        createSession({ contentRevision: 3, readState }),
+        createSession({ thinking: true, contentRevision: 4 }),
+        createSession({ backgroundTaskCount: 1, contentRevision: 4 }),
+        createSession({ metadata: { path: '/', host: 'local', muted: true }, agentState })
+    ]
+    const engine = { getSessionsByNamespace: (namespace: string) => {
+        expect(namespace).toBe('mine')
+        return sessions
+    } } as unknown as SyncEngine
+    const app = new Hono<WebAppEnv>()
+    app.use('*', async (c, next) => {
+        c.set('namespace', 'mine')
+        await next()
+    })
+    app.route('/api', createSessionsRoutes(() => engine, {
+        countUnreadConversations: async namespace => {
+            expect(namespace).toBe('mine')
+            return 2
+        }
+    }))
+    const result = await app.request('/api/attention-badge')
+    expect(result.headers.get('Cache-Control')).toBe('no-store')
+    expect(await result.json()).toEqual({ count: 6, waiting: true })
+    sessions.splice(0, 4)
+    expect(await (await app.request('/api/attention-badge')).json()).toEqual({ count: 2, waiting: false })
+})
+
 type ReopenResultMock =
     | { type: 'success'; sessionId: string; resumed: boolean; cursorSessionProtocol?: 'acp' | 'stream-json' }
     | { type: 'error'; message: string; code: string }

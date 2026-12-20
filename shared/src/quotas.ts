@@ -6,7 +6,6 @@ import { z } from 'zod'
  * `source` is a stable string ID parsed by clients as
  * `<provider>[:<account>]:<window>`:
  *
- *   - `zai:5h`              — Z.AI Coding Plan 5-hour token window (GLM)
  *   - `codex:5h`            — Codex 5-hour window (same snapshot as weekly)
  *   - `codex:weekly`        — Codex weekly window
  *   - `cursor:monthly`      — Cursor monthly billing-cycle window

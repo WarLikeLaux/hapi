@@ -30,6 +30,18 @@ describe('ApiClient error mapping', () => {
         globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch
     })
 
+    it('passes history cancellation to fetch without changing the pagination query', async () => {
+        const controller = new AbortController()
+        fetchMock.mockImplementationOnce((_url: string, init: RequestInit) => new Promise((_, reject) => {
+            init.signal!.addEventListener('abort', () => reject(init.signal!.reason))
+        }))
+        const pending = new ApiClient('token').getMessages('one', { limit: 50, signal: controller.signal })
+        await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
+        expect(fetchMock.mock.calls[0][0]).toMatch(/messages[?]imageRefs=1&limit=50$/)
+        controller.abort()
+        await expect(pending).rejects.toHaveProperty('name', 'AbortError')
+    })
+
     it.each([400, 401, 403])('propagates an aborted HTTP %s body instead of treating it as rejected credentials', async status => {
         const controller = new AbortController()
         const body = new ReadableStream({ start(stream) {

@@ -55,8 +55,8 @@ function createScriptedApi(responses: MessagesResponse[]): ScriptedApi {
         queue: [...responses],
         api: undefined as unknown as ApiClient
     }
-    const getMessages: ApiClient['getMessages'] = async (_sessionId, options) => {
-        scripted.requests.push(JSON.parse(toCanonicalJson(options ?? {})) as PageRequest)
+    const getMessages: ApiClient['getMessages'] = async (_sessionId, { signal: _signal, ...options }) => {
+        scripted.requests.push(JSON.parse(toCanonicalJson(options)) as PageRequest)
         const next = scripted.queue.shift()
         if (!next) {
             throw new Error('scripted ApiClient exhausted: unexpected getMessages request')

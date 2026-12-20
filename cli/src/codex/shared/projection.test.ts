@@ -13,6 +13,32 @@ import { extractNotifySummary } from '@hapi/protocol/messages';
 type SessionClient = ApiSessionClient & { updateAgentState: Mock };
 
 describe('shared history projection', () => {
+    it('saves one history map per replay and only marks the first user message in each turn', async () => {
+        const updateMetadata = vi.fn();
+        const session = {
+            getMetadata: () => ({ conversationHistoryTurns: { old: 't0' } }),
+            sendUserMessage: vi.fn(), sendAgentMessage: vi.fn(), updateMetadata, updateAgentState: vi.fn()
+        } as unknown as ApiSessionClient;
+        const projection = new SharedCodexProjection(session, 'thread', async () => {});
+        const turns = Array.from({ length: 100 }, (_, i) => ({
+            id: 't' + i, status: 'completed',
+            items: ['first', 'second'].map(part => ({
+                id: part + i, clientId: part + i, type: 'userMessage', content: [{ type: 'text', text: part }]
+            }))
+        }));
+        await projection.history({ turns }, false);
+        expect(updateMetadata).not.toHaveBeenCalled();
+        await projection.history({ turns });
+        expect(updateMetadata).toHaveBeenCalledOnce();
+        const metadata = updateMetadata.mock.calls[0][0]({ conversationHistoryPoints: { old: true } });
+        expect(Object.keys(metadata.conversationHistoryPoints)).toHaveLength(100);
+        expect(metadata.conversationHistoryPoints).toMatchObject({ old: true, first1: true, first99: true });
+        expect(metadata.conversationHistoryPoints.first0).toBeUndefined();
+        expect(metadata.conversationHistoryTurns).toMatchObject({ old: 't0', first0: 't0', second99: 't99' });
+        await projection.notification('item/started', { turnId: 'live', item: { ...turns[0].items[0], clientId: 'live' } });
+        expect(updateMetadata).toHaveBeenCalledTimes(2);
+    });
+
     it('projects viewed images as inline media tied to the view_image call', async () => {
         const dir = await mkdtemp(join(tmpdir(), 'hapi-view-image-'));
         try {

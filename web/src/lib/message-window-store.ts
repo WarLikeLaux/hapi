@@ -1130,6 +1130,27 @@ function applyLatestResponse(
     return next
 }
 
+// Tail sync supersedes older pagination, and older pagination is blocked
+// while syncing. One controller covers all pages of the current operation.
+const windowRequests = new Map<string, AbortController>()
+
+function abortWindowRequest(sessionId: string): void {
+    const current = windowRequests.get(sessionId)
+    windowRequests.delete(sessionId)
+    current?.abort()
+}
+
+function startWindowRequest(sessionId: string): AbortSignal {
+    abortWindowRequest(sessionId)
+    const controller = new AbortController()
+    windowRequests.set(sessionId, controller)
+    return controller.signal
+}
+
+function finishWindowRequest(sessionId: string, signal: AbortSignal): void {
+    if (windowRequests.get(sessionId)?.signal === signal) windowRequests.delete(sessionId)
+}
+
 function beginTailSync(sessionId: string): number {
     let generation = 0
     updateState(sessionId, (previous) => {
@@ -1162,6 +1183,7 @@ function finishTailSync(sessionId: string, generation: number, warning: string |
 }
 
 async function runTailSync(api: ApiClient, sessionId: string): Promise<void> {
+    const signal = startWindowRequest(sessionId)
     const generation = beginTailSync(sessionId)
     try {
         const initial = getState(sessionId)
@@ -1172,7 +1194,7 @@ async function runTailSync(api: ApiClient, sessionId: string): Promise<void> {
 
         if (!canIncrement) {
             const requestBaseline = new Map(getState(sessionId).messages.map((message) => [message.id, message]))
-            const response = await api.getMessages(sessionId, { limit: INITIAL_PAGE_SIZE })
+            const response = await api.getMessages(sessionId, { limit: INITIAL_PAGE_SIZE, signal })
             if (!isCurrentTailSync(sessionId, generation)) return
             updateState(sessionId, (previous) => {
                 if (previous.syncGeneration !== generation) return previous
@@ -1183,7 +1205,7 @@ async function runTailSync(api: ApiClient, sessionId: string): Promise<void> {
                     requestBaseline
                 })
             })
-            await loadInitialConversation(api, sessionId, generation)
+            await loadInitialConversation(api, sessionId, generation, signal)
             finishTailSync(sessionId, generation, null)
             return
         }
@@ -1193,6 +1215,7 @@ async function runTailSync(api: ApiClient, sessionId: string): Promise<void> {
         while (true) {
             const requestBaseline = new Map(getState(sessionId).messages.map((message) => [message.id, message]))
             const response = await api.getMessages(sessionId, {
+                signal,
                 afterAt: after.at,
                 afterSeq: after.seq,
                 untilAt: until?.at ?? null,
@@ -1258,8 +1281,8 @@ async function runTailSync(api: ApiClient, sessionId: string): Promise<void> {
             after = nextAfter
         }
 
-        await restoreLatestAfterTailSync(api, sessionId, generation)
-        await loadInitialConversation(api, sessionId, generation)
+        await restoreLatestAfterTailSync(api, sessionId, generation, signal)
+        await loadInitialConversation(api, sessionId, generation, signal)
         finishTailSync(sessionId, generation, null)
     } catch (error) {
         if (!isCurrentTailSync(sessionId, generation)) return
@@ -1274,10 +1297,12 @@ async function runTailSync(api: ApiClient, sessionId: string): Promise<void> {
                 }
             }, 5_000)
         }
+    } finally {
+        finishWindowRequest(sessionId, signal)
     }
 }
 
-async function loadInitialConversation(api: ApiClient, sessionId: string, generation: number): Promise<void> {
+async function loadInitialConversation(api: ApiClient, sessionId: string, generation: number, signal: AbortSignal): Promise<void> {
     if (getState(sessionId).viewMode !== 'tail') return
     // The latest records can all belong to one collapsed tool run. Fill in
     // conversational context so the user has a transcript to scroll through.
@@ -1290,6 +1315,7 @@ async function loadInitialConversation(api: ApiClient, sessionId: string, genera
         }
 
         const response = await api.getMessages(sessionId, {
+            signal,
             beforeAt: before.at,
             beforeSeq: before.seq,
             limit: PAGE_SIZE
@@ -1322,13 +1348,13 @@ async function loadInitialConversation(api: ApiClient, sessionId: string, genera
     }
 }
 
-async function restoreLatestAfterTailSync(api: ApiClient, sessionId: string, generation: number): Promise<void> {
+async function restoreLatestAfterTailSync(api: ApiClient, sessionId: string, generation: number, signal: AbortSignal): Promise<void> {
     const state = getState(sessionId)
     if (!isCurrentTailSync(sessionId, generation) || !state.requiresLatestReset) return
     // A replacement while the reader is in history would yank the scroll position.
     if (state.viewMode !== 'tail') return
     const requestBaseline = new Map(state.messages.map((message) => [message.id, message]))
-    const response = await api.getMessages(sessionId, { limit: INITIAL_PAGE_SIZE })
+    const response = await api.getMessages(sessionId, { limit: INITIAL_PAGE_SIZE, signal })
     if (!isCurrentTailSync(sessionId, generation)) return
     updateState(sessionId, (previous) => {
         if (previous.syncGeneration !== generation) return previous
@@ -1343,12 +1369,13 @@ async function restoreLatestAfterTailSync(api: ApiClient, sessionId: string, gen
 async function refillLatestAfterUserHistoryLoad(
     api: ApiClient,
     sessionId: string,
-    olderGeneration: number
+    olderGeneration: number,
+    signal: AbortSignal
 ): Promise<void> {
     const state = getState(sessionId)
     if (state.olderGeneration !== olderGeneration || !state.requiresLatestReset) return
     const requestBaseline = new Map(state.messages.map((message) => [message.id, message]))
-    const response = await api.getMessages(sessionId, { limit: INITIAL_PAGE_SIZE })
+    const response = await api.getMessages(sessionId, { limit: INITIAL_PAGE_SIZE, signal })
     if (getState(sessionId).olderGeneration !== olderGeneration) return
     updateState(sessionId, (previous) => {
         if (previous.olderGeneration !== olderGeneration) return previous
@@ -1485,6 +1512,7 @@ export async function fetchOlderMessages(
     if (!before) {
         return { kind: 'stopped', reason: 'unavailable' }
     }
+    const signal = startWindowRequest(sessionId)
     const generation = initial.olderGeneration + 1
     updateState(sessionId, (previous) => buildState(previous, {
         olderGeneration: generation,
@@ -1503,6 +1531,7 @@ export async function fetchOlderMessages(
         // the same card, so do not publish intermediate versions of it.
         for (let page = 0; page < MAX_OLDER_PAGES_PER_LOAD; page++) {
             const response = await api.getMessages(sessionId, {
+                signal,
                 beforeAt: cursor.at,
                 beforeSeq: cursor.seq,
                 limit: PAGE_SIZE
@@ -1590,7 +1619,7 @@ export async function fetchOlderMessages(
             && finalState.requiresLatestReset
             && !finalState.resourceBudgetReached
         ) {
-            await refillLatestAfterUserHistoryLoad(api, sessionId, generation)
+            await refillLatestAfterUserHistoryLoad(api, sessionId, generation, signal)
         }
 
         updateState(sessionId, (previous) => {
@@ -1618,10 +1647,13 @@ export async function fetchOlderMessages(
             })
         })
         return { kind: 'failed', error: loadError }
+    } finally {
+        finishWindowRequest(sessionId, signal)
     }
 }
 
 export function cancelOlderMessageLoad(sessionId: string): void {
+    if (states.get(sessionId)?.isLoadingMore) abortWindowRequest(sessionId)
     updateState(sessionId, (previous) => {
         if (!previous.isLoadingMore) {
             return previous
@@ -1702,6 +1734,18 @@ export function subscribeMessageWindow(sessionId: string, listener: () => void):
         current.delete(listener)
         if (current.size === 0) {
             listeners.delete(sessionId)
+            // React can immediately subscribe again during a StrictMode remount.
+            queueMicrotask(() => {
+                if (listeners.has(sessionId) || !windowRequests.has(sessionId)) return
+                tailSyncControllers.delete(sessionId)
+                abortWindowRequest(sessionId)
+                updateState(sessionId, previous => buildState(previous, {
+                    syncGeneration: previous.syncGeneration + 1,
+                    olderGeneration: previous.olderGeneration + 1,
+                    isSyncingTail: false,
+                    isLoadingMore: false
+                }))
+            })
             schedulePersist(sessionId)
         }
     }
@@ -1723,6 +1767,7 @@ export function resumeMessageWindowCache(sessionId: string): void {
 export function clearMessageWindow(sessionId: string): void {
     stoppedCacheSessionIds.delete(sessionId)
     appliedRewindLocalIds.delete(sessionId)
+    abortWindowRequest(sessionId)
     tailSyncControllers.delete(sessionId)
     clearPersistedState(sessionId)
     const previous = states.get(sessionId)
@@ -1738,6 +1783,7 @@ function markMessageWindowForLatestReset(sessionId: string, messages: DecryptedM
     const previous = states.get(sessionId)
     if (!previous) return
 
+    abortWindowRequest(sessionId)
     tailSyncControllers.delete(sessionId)
     clearPersistedState(sessionId)
     setState(sessionId, buildState(previous, {
@@ -1812,6 +1858,7 @@ export function seedMessageWindowFromSession(fromSessionId: string, toSessionId:
         syncGeneration: target.syncGeneration + 1,
         olderGeneration: target.olderGeneration + 1
     })
+    abortWindowRequest(toSessionId)
     tailSyncControllers.delete(toSessionId)
     setState(toSessionId, seeded, true)
 }

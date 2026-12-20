@@ -27,8 +27,8 @@ export function quotaLight(usedPercent: number): 'green' | 'yellow' | 'red' {
     return usedPercent < 50 ? 'green' : usedPercent < 85 ? 'yellow' : 'red'
 }
 
-/** Display order across providers: codex → GLM (z.ai) → Antigravity → OpenCode → Cursor → MiniMax. */
-const PROVIDER_ORDER: Record<string, number> = { codex: 0, zai: 1, agy: 2, opencode: 3, cursor: 4, minimax: 100 }
+/** Display order across providers: codex → Antigravity → OpenCode → Cursor → MiniMax. */
+const PROVIDER_ORDER: Record<string, number> = { codex: 0, agy: 2, opencode: 3, cursor: 4, minimax: 100 }
 
 export function sortQuotaWindows<T extends { source: string }>(windows: T[]): T[] {
     return [...windows].sort((a, b) => {
@@ -41,7 +41,6 @@ export function sortQuotaWindows<T extends { source: string }>(windows: T[]): T[
 const LIGHT_BAR = { green: 'bg-green-500', yellow: 'bg-amber-500', red: 'bg-red-500' } as const
 
 const PROVIDER_LABEL_KEYS: Record<string, string> = {
-    zai: 'settings.limits.source.zai',
     codex: 'settings.limits.source.codex',
     claude: 'settings.limits.source.claude',
     cursor: 'settings.limits.source.cursor',

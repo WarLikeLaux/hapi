@@ -510,7 +510,9 @@ export function createWebApp(options: {
     }))
     app.route('/api', createEventsRoutes(options.getSseManager, options.getSyncEngine, options.getVisibilityTracker))
     app.route('/api', createGroupsRoutes(options.getSyncEngine))
-    app.route('/api', createSessionsRoutes(options.getSyncEngine))
+    app.route('/api', createSessionsRoutes(options.getSyncEngine, {
+        countUnreadConversations: namespace => options.messengerManager.countUnreadConversations(namespace)
+    }))
     app.route('/api', createEditorRoutes(options.getSyncEngine))
     app.route('/api', createSessionReceiptRoutes(options.getSyncEngine))
     app.route('/api', createMessagesRoutes(options.getSyncEngine))

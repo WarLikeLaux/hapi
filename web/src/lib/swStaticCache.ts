@@ -132,6 +132,11 @@ export function isOutdatedStaticCacheName(
     return false
 }
 
+export function isOptionalVendorScript(url: string, scope: string): boolean {
+    const directory = new URL('assets/', scope).href
+    return url.startsWith(directory) && /^vendor-(terminal|voice)-[\w-]+\.js$/.test(url.slice(directory.length))
+}
+
 export function isScopedGrammarUrl(url: string, scope: string): boolean {
     const directory = new URL('assets/', scope).href
     return url.startsWith(directory) && /^shiki-[^/?#]+\.js$/.test(url.slice(directory.length))

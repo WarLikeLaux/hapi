@@ -12,6 +12,7 @@ import {
     getSafeLocalStorage,
     getSyntaxGrammarsCacheName,
     isOutdatedStaticCacheName,
+    isOptionalVendorScript,
     recordHubWebBuildId,
     shouldCheckSwUpdateForHubHealth,
 } from './swStaticCache'
@@ -481,4 +482,14 @@ describe('fetchPublicHubHealth', () => {
         })).resolves.toBeNull()
         expect(fetchMock).toHaveBeenCalledWith('https://hapi.example/health', { cache: 'no-store' })
     })
+})
+
+it('defers only hashed terminal and voice scripts in the app scope', () => {
+    const scope = 'https://example.com/hapi/'
+    const deferred = (path: string) => isOptionalVendorScript(new URL(path, scope).href, scope)
+    expect(deferred('assets/vendor-terminal-Ab_c-1.js')).toBe(true)
+    expect(deferred('assets/vendor-voice-234.js')).toBe(true)
+    expect(deferred('assets/vendor-assistant-234.js')).toBe(false)
+    expect(deferred('/assets/vendor-terminal-234.js')).toBe(false)
+    expect(deferred('assets/vendor-terminal-234.css')).toBe(false)
 })

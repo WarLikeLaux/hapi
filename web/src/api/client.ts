@@ -1105,6 +1105,7 @@ export class ApiClient {
             afterAt?: number | null
             untilSeq?: number | null
             untilAt?: number | null
+            signal?: AbortSignal
             epoch?: number | null
             limit?: number
         }
@@ -1150,7 +1151,9 @@ export class ApiClient {
             // Bound the entire read, including body decoding and authentication refresh.
             // Racing also releases the caller if a suspended fetch ignores abort.
             return await Promise.race([
-                this.request<MessagesResponse>(url, { signal: controller.signal }),
+                this.request<MessagesResponse>(url, {
+                    signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal
+                }),
                 deadline
             ])
         } finally {

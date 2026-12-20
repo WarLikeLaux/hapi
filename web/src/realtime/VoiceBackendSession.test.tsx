@@ -75,11 +75,10 @@ describe('VoiceBackendSession', () => {
         fetchVoiceBackendMock.mockResolvedValue({ backend: 'elevenlabs', backends: ['elevenlabs'] })
         const onStatusChange = vi.fn()
 
-        render(<VoiceBackendSession api={api} micMuted={false} onStatusChange={onStatusChange} />)
+        const view = render(<VoiceBackendSession api={api} micMuted={false} onStatusChange={onStatusChange} />)
 
-        await waitFor(() => {
-            expect(fetchVoiceBackendMock).toHaveBeenCalledWith(api)
-        })
+        expect(await view.findByTestId('elevenlabs-session')).toBeInTheDocument()
+        expect(fetchVoiceBackendMock).toHaveBeenCalledWith(api)
         expect(onStatusChange).not.toHaveBeenCalled()
     })
 

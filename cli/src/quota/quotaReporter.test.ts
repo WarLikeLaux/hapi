@@ -6,7 +6,6 @@ import { QuotaReporter } from './quotaReporter'
 const sources = vi.hoisted(() => ({ cursor: vi.fn(), codex: vi.fn() }))
 vi.mock('./sources/cursor', () => ({ collectCursorQuota: sources.cursor }))
 vi.mock('./sources/codex', () => ({ collectCodexQuotas: sources.codex }))
-vi.mock('./sources/zai', () => ({ collectZaiQuota: async () => ({ kind: 'skipped' }) }))
 vi.mock('./sources/agy', () => ({ collectAgyQuotas: async () => ({ kind: 'skipped' }) }))
 vi.mock('./sources/minimax', () => ({ collectMinimaxQuotas: async () => ({ kind: 'skipped' }) }))
 vi.mock('./sources/opencode', () => ({ collectOpencodeQuota: async () => ({ kind: 'skipped' }) }))

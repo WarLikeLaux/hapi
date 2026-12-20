@@ -174,6 +174,13 @@ export class MessengerManager {
         return this.cachedCandidates(namespace, provider)
     }
 
+    async countUnreadConversations(namespace: string): Promise<number> {
+        // Keep delivery alive after a restart even if only the badge is polling.
+        await this.getConnections(namespace)
+        return this.options.store.messengers.countUnreadByProvider(namespace)
+            .reduce((total, row) => total + (isMessengerProviderEnabled(row.provider) ? row.count : 0), 0)
+    }
+
     listConversations(namespace: string): ExternalConversation[] {
         const conversations = this.options.store.messengers.listConversations(namespace, true)
             .filter((conversation) => isMessengerProviderEnabled(conversation.provider))

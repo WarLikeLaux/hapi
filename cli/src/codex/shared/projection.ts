@@ -227,7 +227,7 @@ export class SharedCodexProjection {
             this.roundDuration.start(turnId, receivedAt);
             this.generation.startTurn(turnId, receivedAt);
         }
-        await this.project(method, params, modelAtReceipt, true, false, tierAtReceipt, liveRoot ? receivedAt : undefined);
+        await this.project(method, params, modelAtReceipt, true, undefined, tierAtReceipt, liveRoot ? receivedAt : undefined);
         if (liveRoot && method === 'turn/completed') {
             const completed = turn.status === 'completed';
             const duration = this.roundDuration.finish(turnId, receivedAt, completed);
@@ -246,7 +246,29 @@ export class SharedCodexProjection {
         }
     }
 
-    private async project(method: string, params: unknown, modelAtReceipt?: string, publish = true, fromHistory = false, tierAtReceipt?: string, receivedAt?: number): Promise<void> {
+    // A snapshot projects both start and completion for every message. Derive
+    // rewind points in one pass, including turns already present before replay.
+    private saveHistory(ids: Set<string>): void {
+        if (!ids.size) return;
+        this.session.updateMetadata(metadata => {
+            const seen = new Set<string>();
+            const points = new Map<string, true>();
+            for (const [id, turn] of this.turns) {
+                if (!seen.has(turn) && ids.has(id)) points.set(id, true);
+                seen.add(turn);
+            }
+            return {
+                ...metadata,
+                conversationHistoryTurns: Object.fromEntries(this.turns),
+                ...(points.size ? { conversationHistoryPoints: {
+                    ...metadata.conversationHistoryPoints, ...Object.fromEntries(points)
+                } } : {})
+            };
+        });
+    }
+
+    private async project(method: string, params: unknown, modelAtReceipt?: string, publish = true, replayIds?: Set<string>, tierAtReceipt?: string, receivedAt?: number): Promise<void> {
+        const fromHistory = replayIds !== undefined;
         if (method.startsWith('codex/event/')) return;
         const p = record(params);
         const item = record(p.item);
@@ -269,7 +291,6 @@ export class SharedCodexProjection {
         if (!this.parentThreadId && (method === 'item/started' || method === 'item/completed') && item.type === 'userMessage') {
             const id = string(item.clientId ?? item.clientUserMessageId) ?? (itemId ? `codex:${this.threadId}:user:${itemId}` : undefined);
             if (id) {
-                const firstInTurn = turnId ? [...this.turns].find(([, value]) => value === turnId)?.[0] : undefined;
                 if (turnId) this.turns.set(id, turnId);
                 if (publish) await this.committed(id, typeof item.startedAtMs === 'number' ? item.startedAtMs : undefined);
                 const text = inputText(item.content);
@@ -279,9 +300,8 @@ export class SharedCodexProjection {
                 }
                 if (publish) {
                     if (text) this.session.sendUserMessage(answer ? asyncQuestionAnswerDisplay(text) : text, undefined, id);
-                    this.session.updateMetadata(metadata => ({ ...metadata, conversationHistoryTurns: Object.fromEntries(this.turns),
-                        ...(turnId && (!firstInTurn || firstInTurn === id) ? { conversationHistoryPoints: { ...metadata.conversationHistoryPoints, [id]: true } } : {})
-                    }));
+                    if (replayIds) replayIds.add(id);
+                    else this.saveHistory(new Set([id]));
                 }
             }
         }
@@ -498,34 +518,39 @@ export class SharedCodexProjection {
         // Until bind captures the legacy turns, any replay (e.g. a hub reconnect) would re-insert them (#2086).
         if (legacy && !legacy[this.parentThreadId ?? this.threadId]) return;
         const stored = legacy?.[this.threadId];
-        for (const value of turns) {
-            const turn = record(value);
-            if (!Array.isArray(turn.items)) continue;
-            // The legacy launcher already stored this turn without stable ids (#2086).
-            if (stored?.includes(string(turn.id) ?? '')) continue;
-            for (const item of turn.items) {
-                const params = { threadId: this.threadId, turnId: turn.id, item };
-                const titleKey = `${string(turn.id) ?? 'thread'}:${record(item).id}`;
-                const pendingTitle = requestedTitle(record(item));
-                if (!this.parentThreadId && string(record(item).id) && pendingTitle && !this.completedTitles.has(titleKey)) {
-                    this.pendingTitles.set(titleKey, pendingTitle);
-                }
-                await this.project('item/started', params, undefined, publish, true);
-                // Active snapshots can contain partial assistant text. Do not
-                // settle it under the final stable id and suppress completion.
-                if (turn.status !== 'inProgress' || record(item).status === 'completed' || record(item).type === 'userMessage'
-                    || asyncQuestionForItem(this.threadId, item)) {
-                    if (!this.parentThreadId) {
-                        const title = successfulTitle(record(item));
-                        if (title && string(record(item).id)) {
-                            if (!latestTitle?.pin) latestTitle = title;
-                            this.completedTitles.add(titleKey);
-                        }
-                        this.pendingTitles.delete(titleKey);
+        const replayIds = new Set<string>();
+        try {
+            for (const value of turns) {
+                const turn = record(value);
+                if (!Array.isArray(turn.items)) continue;
+                // The legacy launcher already stored this turn without stable ids (#2086).
+                if (stored?.includes(string(turn.id) ?? '')) continue;
+                for (const item of turn.items) {
+                    const params = { threadId: this.threadId, turnId: turn.id, item };
+                    const titleKey = `${string(turn.id) ?? 'thread'}:${record(item).id}`;
+                    const pendingTitle = requestedTitle(record(item));
+                    if (!this.parentThreadId && string(record(item).id) && pendingTitle && !this.completedTitles.has(titleKey)) {
+                        this.pendingTitles.set(titleKey, pendingTitle);
                     }
-                    await this.project('item/completed', params, undefined, publish, true);
+                    await this.project('item/started', params, undefined, publish, replayIds);
+                    // Active snapshots can contain partial assistant text. Do not
+                    // settle it under the final stable id and suppress completion.
+                    if (turn.status !== 'inProgress' || record(item).status === 'completed' || record(item).type === 'userMessage'
+                        || asyncQuestionForItem(this.threadId, item)) {
+                        if (!this.parentThreadId) {
+                            const title = successfulTitle(record(item));
+                            if (title && string(record(item).id)) {
+                                if (!latestTitle?.pin) latestTitle = title;
+                                this.completedTitles.add(titleKey);
+                            }
+                            this.pendingTitles.delete(titleKey);
+                        }
+                        await this.project('item/completed', params, undefined, publish, replayIds);
+                    }
                 }
             }
+        } finally {
+            this.saveHistory(replayIds);
         }
         // Trace replay creates an agent card even when its engine is unloaded.
         // Restore the latest active/terminal state without overriding newer live events.
@@ -542,7 +567,7 @@ export class SharedCodexProjection {
                     if (id) this.supersededChildTurns.add(id);
                 }
                 await this.project(last.status === 'inProgress' ? 'turn/started' : 'turn/completed',
-                    { threadId: this.threadId, turn: last }, undefined, true, true);
+                    { threadId: this.threadId, turn: last }, undefined, true, replayIds);
             }
         }
         // Repair sessions created while remote title projection was missing.

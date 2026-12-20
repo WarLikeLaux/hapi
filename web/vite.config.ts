@@ -79,7 +79,7 @@ function getVendorChunkName(id: string): string | undefined {
         return 'vendor-assistant'
     }
 
-    if (id.includes('/node_modules/@elevenlabs/react/')) {
+    if (id.includes('/node_modules/@elevenlabs/')) {
         return 'vendor-voice'
     }
 

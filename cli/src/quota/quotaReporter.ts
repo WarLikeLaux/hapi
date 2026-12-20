@@ -5,7 +5,6 @@ import { collectCodexQuotas } from './sources/codex'
 import { collectCursorQuota } from './sources/cursor'
 import { collectMinimaxQuotas } from './sources/minimax'
 import { collectOpencodeQuota } from './sources/opencode'
-import { collectZaiQuota } from './sources/zai'
 
 const QUOTA_POLL_INTERVAL_MS = 5 * 60_000
 
@@ -50,8 +49,7 @@ export class QuotaReporter {
         try {
             const nowSec = Math.floor(Date.now() / 1000)
             const previousAgy = (this.last?.quotas ?? []).filter((quotaWindow) => quotaWindow.source.startsWith('agy:'))
-            const [zai, codex, agy, cursor, minimax, opencode] = await Promise.all([
-                collectZaiQuota(nowSec),
+            const results = await Promise.all([
                 collectCodexQuotas(nowSec),
                 collectAgyQuotas(previousAgy, nowSec),
                 collectCursorQuota(nowSec),
@@ -61,8 +59,8 @@ export class QuotaReporter {
 
             const next: QuotaReport = {
                 capturedAt: nowSec,
-                quotas: [zai, codex, agy, cursor, minimax, opencode].flatMap((result) => (result.kind === 'ok' ? result.windows : [])),
-                unavailable: [zai, codex, agy, cursor, minimax, opencode].flatMap((result) => (
+                quotas: results.flatMap((result) => (result.kind === 'ok' ? result.windows : [])),
+                unavailable: results.flatMap((result) => (
                     result.kind === 'unavailable'
                         ? [{ source: result.source, reason: result.reason, ...(result.detail ? { detail: result.detail } : {}) }]
                         : []
