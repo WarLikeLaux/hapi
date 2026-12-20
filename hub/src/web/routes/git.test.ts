@@ -353,10 +353,10 @@ describe('generated images route', () => {
 describe('session file route', () => {
     it('forwards a bounded read size to the session RPC', async () => {
         const session = { id: 'session-1', namespace: 'default', active: true, metadata: { path: '/workspace' } } as unknown as Session
-        let readOptions: { maxBytes?: number } | undefined
+        let readOptions: { maxBytes?: number; offset?: number } | undefined
         const engine = {
             resolveSessionAccess: () => ({ ok: true as const, sessionId: 'session-1', session }),
-            readSessionFile: async (_sessionId: string, _path: string, options?: { maxBytes?: number }) => {
+            readSessionFile: async (_sessionId: string, _path: string, options?: { maxBytes?: number; offset?: number }) => {
                 readOptions = options
                 return { success: true, content: '' }
             }
@@ -366,6 +366,12 @@ describe('session file route', () => {
 
         expect(response.status).toBe(200)
         expect(readOptions).toEqual({ maxBytes: 1024 })
+        const app = buildApp(engine)
+        const url = '/api/sessions/session-1/file?path=clip.webm&offset='
+        expect((await app.request(url + '1024&maxBytes=512&uploadSessionId=other')).status).toBe(200)
+        expect(readOptions).toEqual({ maxBytes: 512, offset: 1024 })
+        expect((await app.request(url + '1')).status).toBe(400)
+        expect((await app.request(url + '-1&maxBytes=512')).status).toBe(400)
     })
 })
 

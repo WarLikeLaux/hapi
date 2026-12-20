@@ -44,9 +44,11 @@ describe('shouldAutoLoadExternalMedia', () => {
         expect(shouldAutoLoadExternalMedia(media({ kind: 'audio' }))).toBe(true)
     })
 
-    it('leaves large ordinary files and videos user-triggered', () => {
+    it('loads videos and playable documents but leaves ordinary files user-triggered', () => {
         expect(shouldAutoLoadExternalMedia(media({ kind: 'file' }))).toBe(false)
-        expect(shouldAutoLoadExternalMedia(media({ kind: 'video' }))).toBe(false)
+        expect(shouldAutoLoadExternalMedia(media({ kind: 'video' }))).toBe(true)
+        expect(shouldAutoLoadExternalMedia(media({ kind: 'file', fileName: 'track.mp3' }))).toBe(true)
+        expect(shouldAutoLoadExternalMedia(media({ kind: 'file', mimeType: 'video/mp4' }))).toBe(true)
     })
 
     it('does not auto-download stickers the browser cannot render', () => {

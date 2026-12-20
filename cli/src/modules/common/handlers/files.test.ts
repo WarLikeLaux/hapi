@@ -1,5 +1,7 @@
+import { cleanupUploadDir, registerUploadHandlers } from './uploads'
+import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { mkdir, rm, stat, symlink, truncate, writeFile } from 'fs/promises'
+import { mkdir, rename, rm, stat, symlink, truncate, writeFile } from 'fs/promises'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { RpcHandlerManager } from '../../../api/rpc/RpcHandlerManager'
@@ -23,6 +25,32 @@ describe('file RPC handlers', () => {
 
     afterEach(async () => {
         await rm(rootDir, { recursive: true, force: true })
+    })
+
+    it('reads chunks only from this session’s original upload', async () => {
+        registerUploadHandlers(rpc)
+        const sessionId = 'media-test'
+        const call = async (method: string, params: unknown) => JSON.parse(await rpc.handleRequest({
+            method: `session-test:${method}`, params: JSON.stringify(params)
+        }))
+        try {
+            const upload = await call(RPC_METHODS.UploadFile, {
+                sessionId, filename: 'song.mp3', mimeType: 'audio/mpeg', content: Buffer.from('abcdef').toString('base64')
+            })
+            expect(upload.success).toBe(true)
+            const read = { path: upload.path, offset: 2, maxBytes: 3, uploadSessionId: sessionId }
+            expect(await call(RPC_METHODS.ReadFile, read)).toMatchObject({
+                success: true, size: 6, content: Buffer.from('cde').toString('base64')
+            })
+            expect((await call(RPC_METHODS.ReadFile, { ...read, uploadSessionId: 'other' })).success).toBe(false)
+            expect((await call(RPC_METHODS.ReadFile, { path: upload.path })).success).toBe(false)
+            const replacement = upload.path + '.new'
+            await writeFile(replacement, 'secret')
+            await rename(replacement, upload.path)
+            expect((await call(RPC_METHODS.ReadFile, read)).success).toBe(false)
+        } finally {
+            await cleanupUploadDir(sessionId)
+        }
     })
 
     it('returns file metadata alongside content', async () => {

@@ -44,6 +44,7 @@ vi.mock('@/components/AssistantChat/context', () => ({
 vi.mock('./MessageAttachments', () => ({ MessageAttachments: () => null }))
 vi.mock('./MessageStatusIndicator', () => ({ MessageStatusIndicator: () => null }))
 vi.mock('./user-bubble', () => ({
+    sanitizeUserBubbleText: (text: string) => text,
     UserBubbleContent: ({ text }: { text: string }) => <span>{text}</span>,
     getUserBubbleClassName: () => '', shouldShowMessageStatus: () => false
 }))

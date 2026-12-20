@@ -1,10 +1,13 @@
+import { ReferencedMedia } from './ReferencedMedia'
+import { playableMimeType } from '@/lib/generatedInlineMedia'
+import { textMedia } from '@/lib/messageMedia'
 import { useState } from 'react'
 import { MessagePrimitive, useAuiState, type TextMessagePart } from '@assistant-ui/react'
 import { useHappyChatContext } from '@/components/AssistantChat/context'
 import type { HappyChatMessageMetadata } from '@/lib/assistant-runtime'
 import { MessageStatusIndicator } from '@/components/AssistantChat/messages/MessageStatusIndicator'
 import { MessageAttachments } from '@/components/AssistantChat/messages/MessageAttachments'
-import { UserBubbleContent, getUserBubbleClassName, shouldShowMessageStatus } from '@/components/AssistantChat/messages/user-bubble'
+import { sanitizeUserBubbleText, UserBubbleContent, getUserBubbleClassName, shouldShowMessageStatus } from '@/components/AssistantChat/messages/user-bubble'
 import { CliOutputBlock } from '@/components/CliOutputBlock'
 import { getConversationMessageAnchorId } from '@/chat/outline'
 import { MessageActions, isConversationHistoryBlocked } from '@/components/AssistantChat/messages/MessageActions'
@@ -148,6 +151,9 @@ export function HappyUserMessage() {
     const isTranslated = typeof translatedFrom === 'string'
     const visibleText = isTranslated && !showSentText ? translatedFrom : text
     const hasText = visibleText.length > 0
+    const media = textMedia(sanitizeUserBubbleText(visibleText), ctx.metadata?.path)
+        .filter(item => !attachments?.some(a => item.path === a.path || item.path === a.filename))
+    const hasPlayer = media.length > 0 || attachments?.some(a => playableMimeType(a.filename, a.mimeType))
     const hasAttachments = attachments && attachments.length > 0
 
     return (
@@ -158,12 +164,13 @@ export function HappyUserMessage() {
             className="happy-message flex flex-col items-end scroll-mt-4"
         >
             <div className={getUserBubbleClassName(status)}>
-                <div className="flex items-end gap-2">
+                <div className={hasPlayer ? 'flex flex-col' : 'flex items-end gap-2'}>
                     <div className="min-w-0 flex-1">
                         {hasText ? <UserBubbleContent text={visibleText} /> : null}
+                        {media.map(item => <ReferencedMedia key={item.path} media={item} />)}
                         {hasAttachments ? <MessageAttachments attachments={attachments} /> : null}
                     </div>
-                    <div className="flex shrink-0 items-center gap-1 pb-0.5">
+                    <div className="flex shrink-0 items-center self-end gap-1 pb-0.5">
                         <MessageTimestamp className="text-[10px] leading-none opacity-60" />
                         {showStatus ? <MessageStatusIndicator status={status} onRetry={onRetry} /> : null}
                     </div>

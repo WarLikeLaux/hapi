@@ -20,7 +20,9 @@ import { cn } from '@/lib/utils'
 import { useTranslation } from '@/lib/use-translation'
 import { hasRenderableResponsePart, isAgentImageInspection, partitionCompletedResponseParts, shouldCompactResponse } from './responseDisplay'
 import { ResponseChanges } from './ResponseChanges'
-import { imageDisplayCaption, isInlineImageMimeType } from '@/lib/generatedInlineMedia'
+import { assistantMedia } from '@/lib/messageMedia'
+import { ReferencedMedia } from './ReferencedMedia'
+import { playableMimeType, imageDisplayCaption, isInlineImageMimeType } from '@/lib/generatedInlineMedia'
 import type { GeneratedImageBlock } from '@/chat/types'
 import { ArrowLeftIcon, ArrowRightIcon } from '@/components/icons'
 import { formatTokenDelta } from './SystemMessage'
@@ -210,6 +212,7 @@ export function HappyAssistantMessage() {
             ? s.message.content
             : []
     ) as readonly ThreadAssistantMessagePart[])
+    const media = useMemo(() => assistantMedia(messageParts, ctx.metadata?.path), [messageParts, ctx.metadata?.path])
     const messageStatus = useAuiState((s) => s.message.status)
     const isLastMessage = useAuiState((s) => s.message.isLast)
     const threadIsRunning = useAuiState((s) => s.thread.isRunning)
@@ -228,6 +231,7 @@ export function HappyAssistantMessage() {
                 const artifact = part.type === 'tool-call' ? part.artifact as GeneratedImageBlock | undefined : undefined
                 const image = part.type === 'tool-call' && part.toolName === 'DisplayedAttachment'
                     && artifact?.kind === 'generated-image' && isInlineImageMimeType(artifact.mimeType)
+                    && !playableMimeType(artifact.fileName, artifact.mimeType)
                 const key = image ? 'image-sequence' : part.type === 'text' ? 'response-text' : part.type === 'reasoning' ? 'reasoning'
                     : part.type === 'data' && part.name === 'compaction' ? 'compaction' : undefined
                 const previous = groups.at(-1)
@@ -352,6 +356,7 @@ export function HappyAssistantMessage() {
                                 groupingFunction={visiblePartsGrouping}
                                 components={MESSAGE_PART_COMPONENTS}
                             />
+                            {media.map(item => <ReferencedMedia key={item.path} media={item} />)}
                         </>
                     )}
             {compactParts || workspaceChanges ? (

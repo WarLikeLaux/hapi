@@ -1,6 +1,6 @@
 import { ImagePreviewProvider } from '@/components/ImagePreview'
 import type { ReactElement } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { fireEvent, render as renderComponent, screen, waitFor } from '@testing-library/react'
 import { HappyChatProvider } from '@/components/AssistantChat/context'
 import {
@@ -89,22 +89,20 @@ describe('GeneratedImageCard video fetch', () => {
         expect(screen.queryByText(/Generated image/)).not.toBeInTheDocument()
     })
 
-    it('does not call the API for an untouched video card', async () => {
-        const { getGeneratedImageBlob } = renderCard({ mimeType: 'video/mp4' })
-
-        expect(screen.getByRole('button', { name: 'Load video' })).toBeInTheDocument()
-        await new Promise((resolve) => setTimeout(resolve, 20))
-        expect(getGeneratedImageBlob).not.toHaveBeenCalled()
-    })
-
-    it('fetches the blob after the user clicks Load video', async () => {
-        const { getGeneratedImageBlob } = renderCard({ mimeType: 'video/mp4' })
-
-        fireEvent.click(screen.getByRole('button', { name: 'Load video' }))
-
-        await waitFor(() => {
-            expect(getGeneratedImageBlob).toHaveBeenCalledWith('session-1', 'img-1')
-        })
+    it.each([
+        ['video/mp4', 'clip.mp4', 'video'],
+        ['audio/mpeg', 'demo.mp3', 'audio'],
+        ['application/octet-stream', 'demo.MP3', 'audio'],
+        [null, 'clip.webm', 'video'],
+    ])('mounts controls immediately for %s / %s', async (mimeType, fileName, tag) => {
+        vi.stubGlobal('IntersectionObserver', undefined)
+        onTestFinished(() => { vi.unstubAllGlobals() })
+        const { getGeneratedImageBlob } = renderCard({ mimeType, fileName })
+        const player = document.querySelector(`${tag}[controls]`)
+        expect(player).toBeInTheDocument()
+        expect(screen.queryByText(/Load (audio|video)/)).toBeNull()
+        await waitFor(() => expect(player).toHaveAttribute('src'))
+        expect(getGeneratedImageBlob).toHaveBeenCalledWith('session-1', 'img-1')
     })
 
     it('still fetches images on mount', async () => {
@@ -363,18 +361,8 @@ describe('GeneratedImageCard video fetch', () => {
         expect(screen.queryByText('HTTP 404')).not.toBeInTheDocument()
     })
 
-    it('loads audio on demand and renders controls', async () => {
-        renderCard({ mimeType: 'audio/wav' })
-
-        fireEvent.click(screen.getByRole('button', { name: 'Load audio' }))
-
-        await waitFor(() => {
-            expect(document.querySelector('audio[controls]')).toBeInTheDocument()
-        })
-    })
-
     it('loads unknown files on demand and renders a download link', async () => {
-        renderCard({ mimeType: 'application/octet-stream' })
+        renderCard({ mimeType: 'application/octet-stream', fileName: 'archive.zip' })
 
         const prepareButton = screen.getByRole('button', { name: 'Prepare download' })
         expect(prepareButton.closest('[data-hapi-generated-media-id]')).toHaveAttribute('data-hapi-generated-media-id', 'img-1')
@@ -382,10 +370,10 @@ describe('GeneratedImageCard video fetch', () => {
         fireEvent.click(prepareButton)
 
         await waitFor(() => {
-            expect(screen.getByRole('link', { name: /Download clip\.mp4/ })).toHaveAttribute('download', 'clip.mp4')
+            expect(screen.getByRole('link', { name: /Download archive\.zip/ })).toHaveAttribute('download', 'archive.zip')
         })
-        expect(screen.getByRole('link', { name: /Download clip\.mp4/ }).closest('[data-hapi-generated-media-id]')).toHaveAttribute('data-hapi-generated-media-loaded', 'true')
-        expect(screen.getByRole('link', { name: /Download clip\.mp4/ })).toHaveAttribute('data-hapi-generated-media-download', 'true')
+        expect(screen.getByRole('link', { name: /Download archive\.zip/ }).closest('[data-hapi-generated-media-id]')).toHaveAttribute('data-hapi-generated-media-loaded', 'true')
+        expect(screen.getByRole('link', { name: /Download archive\.zip/ })).toHaveAttribute('data-hapi-generated-media-download', 'true')
     })
 
     it('renders small Markdown inline on mount with a working copy button', async () => {

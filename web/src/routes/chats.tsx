@@ -1,3 +1,4 @@
+import { InlinePlayer } from '@/components/InlinePlayer'
 import { EmptyChat } from '@/components/EmptyChat'
 import { useCloseChatOnEscape } from '@/hooks/useCloseChatOnEscape'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -45,8 +46,9 @@ import { useTranslation } from '@/lib/use-translation'
 import { cn } from '@/lib/utils'
 import { formatMessageTimestamp } from '@/chat/presentation'
 import { areExternalMessagesGrouped } from '@/chat/messageGrouping'
-import { externalHttpUrl } from '@/chat/externalMessageLinks'
-import { shouldAutoLoadExternalMedia, stickerRenderKind } from '@/chat/externalMedia'
+import { resolveMedia } from '@/lib/messageMedia'
+import { externalHttpUrl, parseExternalMessageSegments } from '@/chat/externalMessageLinks'
+import { externalPlayerType, shouldAutoLoadExternalMedia, stickerRenderKind } from '@/chat/externalMedia'
 import { isOptimisticExternalMessage } from '@/chat/optimisticExternalMessages'
 import { isVoicePlaybackOwnedUrl, startVoiceQueue, type VoiceQueueItem } from '@/chat/voicePlayback'
 
@@ -381,6 +383,25 @@ function MediaAttachment(props: {
                 )}
                 caption={props.overlay}
             />
+        )
+    }
+    const playerType = externalPlayerType(media)
+    if (playerType && !props.previewOnly && !error) {
+        const name = media.fileName ?? label
+        return (
+            <div
+                ref={node => { previewRef.current = node }}
+                className={cn(
+                    'relative w-[min(88vw,30rem)] max-w-full',
+                    media.kind === 'file' && 'flex flex-col gap-2 rounded-2xl bg-[var(--app-secondary-bg)] px-2 py-2.5 in-[.messenger-bubble]:bg-transparent'
+                )}
+            >
+                {media.kind === 'file' && (
+                    <a href={fullUrl ?? undefined} download={name} className="truncate px-1 text-sm font-medium hover:underline">{name}</a>
+                )}
+                <InlinePlayer src={fullUrl} mimeType={playerType} fileName={name} poster={media.thumbnailDataUrl ?? undefined} />
+                {props.overlay}
+            </div>
         )
     }
     if (fullUrl && media.kind === 'video') {
@@ -1471,7 +1492,12 @@ function ChatConversationView(props: { conversationId: string; backTo: '/chats' 
                             .filter(({ media, mediaIndex }) => !media.isEmojiEffect && (!hasLinkPreview || mediaIndex !== item.linkPreview?.mediaIndex))
                         const emojiEffectIndex = item.media?.findIndex(media => media.isEmojiEffect)
                         const displayText = attachments.some(({ media }) => media.emoji) ? '' : item.text
+                        const linkedMedia = parseExternalMessageSegments(displayText, item.textLinks).flatMap(segment => {
+                            const ref = segment.type === 'link' ? resolveMedia(segment.url) : null
+                            return ref?.remote ? [ref] : []
+                        })
                         const hasMedia = attachments.length > 0
+                        const hasPlayer = linkedMedia.length > 0 || attachments.some(({ media }) => externalPlayerType(media))
                         const richMessage = Boolean(item.forward || hasLinkPreview)
                         const reactions = item.reactions ?? []
                         const chosenReactionCount = reactions.filter((reaction) => reaction.chosen).length
@@ -1549,6 +1575,11 @@ function ChatConversationView(props: { conversationId: string; backTo: '/chats' 
                                     compact={!hasMedia && !richMessage}
                                     footer={!hasLinkPreview ? timestamp : undefined}
                                 /> : null}
+                                {linkedMedia.map((ref, index) => (
+                                    <div key={index} className="my-1 w-[min(76vw,30rem)] max-w-full">
+                                        <InlinePlayer src={ref.path} mimeType={ref.mimeType} fileName={ref.fileName} remote />
+                                    </div>
+                                ))}
                                 {hasLinkPreview ? <ExternalLinkPreview message={item} /> : null}
                                 {hasLinkPreview || !displayText ? <div className="self-end">{timestamp}</div> : null}
                             </div>
@@ -1561,6 +1592,7 @@ function ChatConversationView(props: { conversationId: string; backTo: '/chats' 
                                     'flex w-full items-end gap-2 rounded-2xl transition-colors touch-pan-y',
                                     continuesPrevious && '-mt-1.5',
                                     incoming ? 'justify-start pr-[15%]' : 'justify-end pl-[15%]',
+                                    hasPlayer && (incoming ? 'max-sm:pr-3' : 'max-sm:pl-3'),
                                     highlightedReplyId === item.providerMessageId && 'bg-[#2AABEE]/10'
                                 )}
                                 onTouchStart={(event) => {
@@ -1670,7 +1702,10 @@ function ChatConversationView(props: { conversationId: string; backTo: '/chats' 
                                                     onStartVoicePlayback={startVoicePlayback}
                                                     previewOnly={optimistic && media.kind === 'sticker'}
                                                     overlay={overlaysTimestamp ? (
-                                                        <span className="pointer-events-none absolute bottom-2 right-1 z-10 flex items-center rounded-full bg-black/55 px-2 py-1 text-[10px] leading-none text-white shadow-sm backdrop-blur-sm tabular-nums">
+                                                        <span className={cn(
+                                                            'pointer-events-none absolute right-1 z-10 flex items-center rounded-full bg-black/55 px-2 py-1 text-[10px] leading-none text-white shadow-sm backdrop-blur-sm tabular-nums',
+                                                            externalPlayerType(media) ? 'top-2' : 'bottom-2'
+                                                        )}>
                                                             {formatTime(item.createdAt)}
                                                             {!incoming && item.deliveryStatus ? <ExternalDeliveryStatus status={item.deliveryStatus} className="ml-1" /> : null}
                                                         </span>

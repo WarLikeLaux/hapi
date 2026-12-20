@@ -3,6 +3,8 @@ import { parseMessageImageReference } from '@hapi/protocol'
 import { useHappyChatContext } from '@/components/AssistantChat/context'
 import { useTranslation } from '@/lib/use-translation'
 import type { AttachmentMetadata } from '@/types/api'
+import { playableMimeType } from '@/lib/generatedInlineMedia'
+import { ReferencedMedia } from './ReferencedMedia'
 import { FileIcon } from '@/components/FileIcon'
 import { isImageMimeType } from '@/lib/fileAttachments'
 import { ImagePreview } from '@/components/ImagePreview'
@@ -93,6 +95,10 @@ function DeferredImageAttachment(props: ImageAttachmentProps & { reference: stri
 
 function FileAttachment(props: { attachment: AttachmentMetadata }) {
     const { attachment } = props
+    const mimeType = playableMimeType(attachment.filename, attachment.mimeType)
+    if (mimeType) {
+        return <ReferencedMedia media={{ path: attachment.path, fileName: attachment.filename, mimeType }} />
+    }
     return (
         <div className="flex items-center gap-2 rounded-lg bg-[var(--app-bg)] px-3 py-2">
             <FileIcon fileName={attachment.filename} size={24} />

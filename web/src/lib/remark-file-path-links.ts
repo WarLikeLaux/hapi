@@ -1,3 +1,5 @@
+import { playableMimeTypes } from './generatedInlineMedia'
+
 const FILE_PATH_HREF_PREFIX = 'hapi-file:'
 // Encoded Windows abs handoff: raw `C:\…` is URI-normalized to `%5C` before <A>,
 // which breaks drive detection. Candidate scheme preserves the path through hast.
@@ -14,6 +16,7 @@ const TRAILING_PUNCTUATION = new Set(['.', ',', ';', ':', '!', '?'])
 // and common languages not already covered. TLD-lookalikes (org/com/io/dev/co)
 // are deliberately excluded so URLs like "example.org" don't autolink.
 export const COMMON_FILE_EXTENSIONS = new Set([
+    ...playableMimeTypes.keys(),
     'adoc', 'astro', 'avif', 'bat', 'bmp', 'c', 'cfg', 'cjs', 'conf', 'cpp', 'css', 'csv',
     'env', 'gif', 'go', 'gql', 'gradle', 'graphql', 'h', 'hpp', 'html', 'ico', 'ini', 'java',
     'jpeg', 'jpg', 'js', 'json', 'jsx', 'kt', 'lock', 'md', 'mdx', 'mjs', 'mmd', 'php', 'png',

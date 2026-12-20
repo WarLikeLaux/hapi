@@ -1,5 +1,5 @@
 import { basename, extname } from 'node:path'
-import { constants } from 'node:fs'
+import { constants, type Stats } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { open } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
@@ -13,24 +13,36 @@ import { asString, isObject } from '@hapi/protocol'
  * or other special file from hanging the caller before its type can be checked.
  */
 export async function readBoundedRegularFile(path: string, maxBytes: number): Promise<Buffer> {
+    return (await readRegularFileRange(path, maxBytes)).bytes
+}
+
+// Without an offset the entire file must fit. An explicit offset opts into
+// chunked reads for media too large for a single Socket.IO acknowledgement.
+export async function readRegularFileRange(
+    path: string, maxBytes: number, start?: number, authorize?: (stats: Stats) => boolean
+): Promise<{ bytes: Buffer; info: Stats }> {
+    if (start !== undefined && (!Number.isSafeInteger(start) || start < 0)) throw new Error('Invalid offset')
     // O_NONBLOCK prevents opening a POSIX FIFO without a writer from hanging
     // the session file RPC before the regular-file check can run. Windows does
     // not expose the same FIFO open semantics, so retain its normal read flag.
     const flags = process.platform === 'win32'
         ? 'r'
-        : constants.O_RDONLY | (constants.O_NONBLOCK ?? 0)
+        : constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (start === undefined ? 0 : constants.O_NOFOLLOW ?? 0)
     const handle = await open(path, flags)
     try {
         const info = await handle.stat()
+        if (authorize && !authorize(info)) throw new Error('Invalid upload path')
         if (!info.isFile()) {
             throw new Error('Path is not a regular file')
         }
-        if (info.size > maxBytes) {
+        if (start === undefined && info.size > maxBytes) {
             throw new Error('File is too large to display inline')
         }
-        const bytes = Buffer.alloc(info.size)
+        const position = start ?? 0
+        if (position > info.size) throw new Error('Offset beyond file')
+        const bytes = Buffer.alloc(Math.min(info.size - position, maxBytes))
         for (let offset = 0; offset < bytes.length;) {
-            const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset)
+            const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, position + offset)
             if (bytesRead === 0) {
                 throw new Error('File changed while reading')
             }
@@ -39,7 +51,7 @@ export async function readBoundedRegularFile(path: string, maxBytes: number): Pr
         if ((await handle.stat()).size !== info.size) {
             throw new Error('File changed while reading')
         }
-        return bytes
+        return { bytes, info }
     } finally {
         await handle.close()
     }

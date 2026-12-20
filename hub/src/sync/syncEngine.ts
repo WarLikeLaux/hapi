@@ -8225,7 +8225,7 @@ export class SyncEngine {
         return await this.rpcGateway.getWorkspaceTurnDiff(sessionId, options)
     }
 
-    async readSessionFile(sessionId: string, path: string, options?: { maxBytes?: number }): Promise<RpcReadFileResponse> {
+    async readSessionFile(sessionId: string, path: string, options?: { maxBytes?: number; offset?: number }): Promise<RpcReadFileResponse> {
         try {
             return options === undefined
                 ? await this.rpcGateway.readSessionFile(sessionId, path)

@@ -20,7 +20,8 @@ import { ImagePreview } from '@/components/ImagePreview'
 import { FileIcon } from '@/components/FileIcon'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useTranslation } from '@/lib/use-translation'
-import { imageDisplayCaption, inlineMediaLabelKey, isInlineAudioMimeType, isInlineImageMimeType, isInlineVideoMimeType } from '@/lib/generatedInlineMedia'
+import { InlinePlayer, useMediaInView } from '@/components/InlinePlayer'
+import { playableMimeType, imageDisplayCaption, inlineMediaLabelKey, isInlineImageMimeType } from '@/lib/generatedInlineMedia'
 
 function isToolCallBlock(value: unknown): value is ToolCallBlock {
     if (!isObject(value)) return false
@@ -131,17 +132,16 @@ export function GeneratedImageCard(props: { block: GeneratedImageBlock }) {
     const cardRef = useRef<HTMLDivElement | null>(null)
     const retryButtonRef = useRef<HTMLButtonElement | null>(null)
     const restoreFocusRef = useRef(false)
-    const isVideo = isInlineVideoMimeType(props.block.mimeType)
-    const isAudio = isInlineAudioMimeType(props.block.mimeType)
-    const isImage = isInlineImageMimeType(props.block.mimeType)
-    const isFile = !isVideo && !isAudio && !isImage
+    const playable = playableMimeType(props.block.fileName, props.block.mimeType)
+    const mediaVisible = useMediaInView(cardRef, Boolean(playable))
+    const mimeType = playable ?? props.block.mimeType
+    const isImage = isInlineImageMimeType(mimeType)
+    const isFile = !playable && !isImage
     const isHtml = isFile && isHtmlFileName(props.block.fileName)
     const isMarkdown = isFile && isMarkdownFileName(props.block.fileName)
-    const mediaLabel = t(inlineMediaLabelKey(props.block.mimeType))
+    const mediaLabel = t(inlineMediaLabelKey(mimeType))
     const mediaHeader = isImage ? mediaLabel : t('media.displayed.header', { label: mediaLabel, fileName: props.block.fileName })
-    // Markdown is small text and renders inline, so it fetches eagerly; the remaining
-    // non-image media can be tens of MB and wait for explicit user intent.
-    const shouldFetch = isImage || isHtml || isMarkdown || loadMedia
+    const shouldFetch = isImage || isHtml || isMarkdown || (playable ? mediaVisible : loadMedia)
     const inlineMarkdown = !hasError && markdownContent !== null && markdownContent.length <= INLINE_MARKDOWN_MAX_CHARS
         ? markdownContent
         : null
@@ -342,24 +342,10 @@ export function GeneratedImageCard(props: { block: GeneratedImageBlock }) {
                         <span className="min-w-0 truncate">{t('media.displayed.previewNamed', { fileName: props.block.fileName })}</span>
                     </button>
                 )
+            ) : playable ? (
+                <InlinePlayer src={objectUrl} mimeType={playable} fileName={props.block.fileName} />
             ) : objectUrl ? (
-                isVideo ? (
-                    <div className="flex min-h-32 min-w-[12rem] items-center justify-center rounded-xl bg-[var(--app-subtle-bg)]">
-                        <video
-                            src={objectUrl}
-                            controls
-                            playsInline
-                            className="max-h-[min(28rem,60vh)] max-w-full rounded-xl"
-                        />
-                    </div>
-                ) : isAudio ? (
-                    <audio
-                        src={objectUrl}
-                        controls
-                        preload="metadata"
-                        className="w-full min-w-[12rem]"
-                    />
-                ) : isFile ? (
+                isFile ? (
                     <a
                         href={objectUrl}
                         download={isHtml ? undefined : props.block.fileName}
@@ -391,7 +377,7 @@ export function GeneratedImageCard(props: { block: GeneratedImageBlock }) {
                     data-hapi-generated-media-download={isFile ? 'true' : undefined}
                     className="flex h-48 w-72 max-w-full items-center justify-center rounded-xl border border-[var(--app-border)] bg-[var(--app-subtle-bg)] text-sm font-medium text-[var(--app-fg)]"
                 >
-                    {isVideo ? 'Load video' : isAudio ? 'Load audio' : 'Prepare download'}
+                    Prepare download
                 </button>
             ) : (
                 <div className="h-48 w-72 max-w-full animate-pulse rounded-xl bg-[var(--app-subtle-bg)]" />
