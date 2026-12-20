@@ -752,7 +752,7 @@ export default {
   'media.displayed.audio': '表示された音声',
   'media.displayed.file': '表示されたファイル',
   'media.displayed.header': '{label}：{fileName}',
-  'media.displayed.unavailable': '{label}を利用できません。',
+  'media.displayed.unavailable': 'ファイルを利用できません。',
   'media.displayed.retry': '再試行',
 
   // ツールカード

@@ -440,7 +440,8 @@ export function createGitRoutes(
             mimeType = stored.mimeType
             fileName = stored.fileName
         } else {
-            const result = await runRpc(() => engine.readGeneratedImage(sessionResult.sessionId, parsed.data.imageId))
+            const messageId = c.req.header('x-hapi-message-id')
+            const result = await runRpc(() => engine.readGeneratedImage(sessionResult.sessionId, parsed.data.imageId, messageId))
             if (!result.success || !result.content) {
                 return c.json({ success: false, error: result.error ?? 'Generated image not found' }, 404)
             }

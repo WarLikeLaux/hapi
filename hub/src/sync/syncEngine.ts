@@ -27,6 +27,8 @@ import type { SessionStopPreparationLease } from '@hapi/protocol/rpcMethods'
 import type { ListLocalSessionsRpcResponse, LocalSessionFlavor } from '@hapi/protocol/localTranscript'
 import type { ProjectIdentity } from '@hapi/protocol/apiTypes'
 import { projectIdentityFromMetadata, sameProject } from '../store/projectPreferenceStore'
+import { readStoredGeneratedMedia, writeStoredGeneratedMedia } from '../web/generatedMediaStorage'
+import { displayedMediaSource, pendingGeneratedMediaId } from './displayedMedia'
 import type { StoredMessage } from '../store/types'
 import type { HapiSessionExportResult } from '@hapi/protocol/sessionExport'
 import type { RpcRegistry } from '../socket/rpcRegistry'
@@ -528,6 +530,12 @@ export class SyncEngine {
                 if (event.namespace) this.publishGroupsChanged(event.namespace)
             }
             if (event.type === 'message-received') {
+                const mediaId = pendingGeneratedMediaId(event.message.content)
+                if (mediaId && event.namespace) {
+                    void this.persistGeneratedMedia(event.namespace, event.sessionId, mediaId).catch(() => {
+                        // A disconnected CLI can still be retried on first view.
+                    })
+                }
                 this.recordPromptTitle(event.sessionId, event.message.content)
                 if (isUserInputMessage(event.message.content)) {
                     this.sessionCache.refreshLastUserMessageAt(event.sessionId)
@@ -8237,8 +8245,37 @@ export class SyncEngine {
         }
     }
 
-    async readGeneratedImage(sessionId: string, imageId: string): Promise<RpcGeneratedImageResponse> {
-        return await this.rpcGateway.readGeneratedImage(sessionId, imageId)
+    private async persistGeneratedMedia(namespace: string, sessionId: string, imageId: string): Promise<void> {
+        const dir = this.resolveSettingsDataDir()
+        if (!dir || await readStoredGeneratedMedia(dir, namespace, sessionId, imageId)) return
+        const media = await this.rpcGateway.readGeneratedImage(sessionId, imageId)
+        if (!media.success || !media.content || !media.mimeType || !media.fileName) return
+        await writeStoredGeneratedMedia(dir, namespace, sessionId, imageId, {
+            bytes: Buffer.from(media.content, 'base64'), mimeType: media.mimeType, fileName: media.fileName
+        })
+    }
+
+    async readGeneratedImage(sessionId: string, imageId: string, messageId?: string): Promise<RpcGeneratedImageResponse> {
+        try {
+            const result = await this.rpcGateway.readGeneratedImage(sessionId, imageId)
+            if (result.success || !messageId) return result
+        } catch (error) {
+            if (!messageId || !(error instanceof RpcTargetMissingError)) throw error
+        }
+
+        const unavailable = { success: false, error: 'Displayed media unavailable' }
+        const session = this.getSession(sessionId)
+        if (!session?.metadata?.machineId || !session.metadata.path) return unavailable
+        const machine = this.resolveOnlineMachineForSession(session, session.namespace, { strictMachineId: true })
+        if (!machine) return unavailable
+        const target = this.store.messages.getMessageById(sessionId, messageId)
+        if (!target) return unavailable
+        const rows = this.store.messages.getMessagesAfterSeq(sessionId, target.seq - 2, 3)
+        const source = displayedMediaSource(rows, messageId, imageId, session.metadata.path)
+        if (!source) return unavailable
+        const result = await this.rpcGateway.recoverDisplayedMedia(machine.id, source)
+        if (!result.success || result.mimeType !== source.mimeType) return unavailable
+        return { ...result, fileName: source.fileName }
     }
 
     async listDirectory(sessionId: string, path: string): Promise<RpcListDirectoryResponse> {

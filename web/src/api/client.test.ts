@@ -772,6 +772,18 @@ describe('ApiClient auth proxy redirect', () => {
         await expect(run(api)).rejects.toBeInstanceOf(AuthProxyRedirectError)
     })
 
+    it('preserves the original media URL and the message id through token refresh', async () => {
+        fetchMock.mockResolvedValueOnce(new Response(null, { status: 401 }))
+            .mockResolvedValueOnce(new Response('audio'))
+        const api = new ApiClient('old', { baseUrl: 'https://hub.example', onUnauthorized: async () => 'new' })
+        await api.getGeneratedImageBlob('s', 'clip', 'message')
+        expect(fetchMock).toHaveBeenCalledTimes(2)
+        for (const [url, options] of fetchMock.mock.calls) {
+            expect(url).toBe('https://hub.example/api/sessions/s/generated-images/clip')
+            expect(options.headers.get('x-hapi-message-id')).toBe('message')
+        }
+    })
+
     it('getGeneratedImageBlob rejects with AuthProxyRedirectError on the 304 cache re-read', async () => {
         fetchMock
             .mockResolvedValueOnce({ type: 'basic', status: 304, ok: false } as Response)

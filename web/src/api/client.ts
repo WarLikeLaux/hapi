@@ -1134,8 +1134,10 @@ export class ApiClient {
         return await this.request<FileSearchResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/files${qs ? `?${qs}` : ''}`, { signal })
     }
 
-    async getGeneratedImageBlob(sessionId: string, imageId: string, attempt: number = 0, overrideToken?: string | null): Promise<Blob> {
+    async getGeneratedImageBlob(sessionId: string, imageId: string, messageId?: string, attempt: number = 0, overrideToken?: string | null): Promise<Blob> {
         const headers = new Headers()
+        // Keep the original URL so old HTTP cache entries still work.
+        if (messageId) headers.set('x-hapi-message-id', messageId)
         const liveToken = this.getToken ? this.getToken() : null
         const authToken = overrideToken !== undefined
             ? (overrideToken ?? (liveToken ?? this.token))
@@ -1154,7 +1156,7 @@ export class ApiClient {
             const refreshed = await this.onUnauthorized()
             if (refreshed) {
                 this.token = refreshed
-                return await this.getGeneratedImageBlob(sessionId, imageId, attempt + 1, refreshed)
+                return await this.getGeneratedImageBlob(sessionId, imageId, messageId, attempt + 1, refreshed)
             }
         }
         if (!res.ok) {

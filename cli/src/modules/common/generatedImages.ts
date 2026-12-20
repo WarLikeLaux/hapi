@@ -48,7 +48,8 @@ export async function readRegularFileRange(
             }
             offset += bytesRead
         }
-        if ((await handle.stat()).size !== info.size) {
+        const after = await handle.stat()
+        if (after.size !== info.size || (authorize && !authorize(after))) {
             throw new Error('File changed while reading')
         }
         return { bytes, info }

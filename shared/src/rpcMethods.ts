@@ -27,6 +27,7 @@ export const RPC_METHODS = {
     WorkspaceTurnDiff: 'workspace-turn-diff',
     ReadFile: 'readFile',
     ReadGeneratedImage: 'readGeneratedImage',
+    RecoverDisplayedMedia: 'recover-displayed-media',
     WriteFile: 'writeFile',
     ListDirectory: 'listDirectory',
     StatFiles: 'statFiles',

@@ -1324,6 +1324,15 @@ export type FileReadResponse = {
     error?: string
 }
 
+export type RecoverDisplayedMediaRequest = {
+    sessionId: string
+    cwd: string
+    path: string
+    displayedAt: number
+    tool: 'display_image' | 'display_video' | 'display_media'
+    mimeType: string
+}
+
 export type GeneratedImageResponse = {
     success: boolean
     content?: string

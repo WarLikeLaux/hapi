@@ -20,6 +20,7 @@ function render(ui: ReactElement) {
 function renderCard(options: {
     mimeType: string | null
     fileName?: string
+    fromMcp?: boolean
     locale?: 'en' | 'zh-CN' | 'ru'
     getGeneratedImageBlob?: ReturnType<typeof vi.fn>
 }) {
@@ -51,7 +52,8 @@ function renderCard(options: {
                 <GeneratedImageCard
                     block={{
                         kind: 'generated-image',
-                        id: 'block-1',
+                        id: 'block-1:0',
+                        source: options.fromMcp ? { ingress: 'mcp', toolName: 'display_media' } : undefined,
                         localId: null,
                         createdAt: 1,
                         imageId: 'img-1',
@@ -67,6 +69,18 @@ function renderCard(options: {
 }
 
 describe('GeneratedImageCard video fetch', () => {
+    it('identifies an older MCP message and restores audio on retry', async () => {
+        vi.stubGlobal('IntersectionObserver', undefined)
+        onTestFinished(() => { vi.unstubAllGlobals() })
+        const getGeneratedImageBlob = vi.fn().mockRejectedValueOnce(new Error('HTTP 404'))
+            .mockResolvedValueOnce(new Blob(['audio'], { type: 'audio/mpeg' }))
+        renderCard({ fromMcp: true, mimeType: 'audio/mpeg', fileName: 'track.mp3', locale: 'ru', getGeneratedImageBlob })
+        expect(await screen.findByText('Файл недоступен.')).toBeInTheDocument()
+        expect(getGeneratedImageBlob).toHaveBeenCalledWith('session-1', 'img-1', 'block-1')
+        fireEvent.click(screen.getByRole('button', { name: 'Повторить' }))
+        expect(await screen.findByLabelText('track.mp3')).toHaveAttribute('controls')
+    })
+
     it('recognizes common Markdown file extensions', () => {
         expect(isMarkdownFileName('notes.md')).toBe(true)
         expect(isMarkdownFileName('GUIDE.MARKDOWN')).toBe(true)
@@ -161,7 +175,7 @@ describe('GeneratedImageCard video fetch', () => {
         renderCard({ mimeType: 'image/png', locale: 'en', getGeneratedImageBlob })
 
         await waitFor(() => {
-            expect(screen.getByText('Displayed image is currently unavailable.')).toBeInTheDocument()
+            expect(screen.getByText('File unavailable.')).toBeInTheDocument()
         })
         expect(screen.queryByText('HTTP 404')).not.toBeInTheDocument()
 
@@ -183,7 +197,7 @@ describe('GeneratedImageCard video fetch', () => {
         renderCard({ mimeType: 'image/png', locale: 'en', getGeneratedImageBlob })
 
         await waitFor(() => {
-            expect(screen.getByText('Displayed image is currently unavailable.')).toBeInTheDocument()
+            expect(screen.getByText('File unavailable.')).toBeInTheDocument()
         })
 
         const retry = screen.getByRole('button', { name: 'Retry' })
@@ -197,7 +211,7 @@ describe('GeneratedImageCard video fetch', () => {
 
         rejectRetry(new Error('HTTP 404'))
         await waitFor(() => expect(retry).not.toHaveAttribute('aria-busy'))
-        expect(screen.getByText('Displayed image is currently unavailable.')).toBeInTheDocument()
+        expect(screen.getByText('File unavailable.')).toBeInTheDocument()
         // Same DOM node, so a keyboard user keeps the focus position they had.
         expect(screen.getByRole('button', { name: 'Retry' })).toBe(retry)
         expect(document.activeElement).toBe(retry)
@@ -210,7 +224,7 @@ describe('GeneratedImageCard video fetch', () => {
         renderCard({ mimeType: 'image/png', locale: 'en', getGeneratedImageBlob })
 
         await waitFor(() => {
-            expect(screen.getByText('Displayed image is currently unavailable.')).toBeInTheDocument()
+            expect(screen.getByText('File unavailable.')).toBeInTheDocument()
         })
 
         const retry = screen.getByRole('button', { name: 'Retry' })
@@ -236,7 +250,7 @@ describe('GeneratedImageCard video fetch', () => {
         renderCard({ mimeType: 'image/png', locale: 'en', getGeneratedImageBlob })
 
         await waitFor(() => {
-            expect(screen.getByText('Displayed image is currently unavailable.')).toBeInTheDocument()
+            expect(screen.getByText('File unavailable.')).toBeInTheDocument()
         })
 
         const retry = screen.getByRole('button', { name: 'Retry' })
@@ -270,7 +284,7 @@ describe('GeneratedImageCard video fetch', () => {
         renderCard({ mimeType: 'image/png', locale: 'en', getGeneratedImageBlob })
 
         await waitFor(() => {
-            expect(screen.getByText('Displayed image is currently unavailable.')).toBeInTheDocument()
+            expect(screen.getByText('File unavailable.')).toBeInTheDocument()
         })
 
         const retry = screen.getByRole('button', { name: 'Retry' })
@@ -301,7 +315,7 @@ describe('GeneratedImageCard video fetch', () => {
         renderCard({ mimeType: 'image/png', locale: 'en', getGeneratedImageBlob })
 
         await waitFor(() => {
-            expect(screen.getByText('Displayed image is currently unavailable.')).toBeInTheDocument()
+            expect(screen.getByText('File unavailable.')).toBeInTheDocument()
         })
 
         const retry = screen.getByRole('button', { name: 'Retry' })
@@ -327,14 +341,14 @@ describe('GeneratedImageCard video fetch', () => {
         renderCard({ mimeType: 'image/png', locale: 'en', getGeneratedImageBlob })
 
         await waitFor(() => {
-            expect(screen.getByText('Displayed image is currently unavailable.')).toBeInTheDocument()
+            expect(screen.getByText('File unavailable.')).toBeInTheDocument()
         })
 
         const retry = screen.getByRole('button', { name: 'Retry' })
         // Share Turn snapshots strip [data-hapi-share-action="true"] because the copied
         // markup carries no click handler; the message has to survive that removal.
         expect(retry).toHaveAttribute('data-hapi-share-action', 'true')
-        const message = screen.getByText('Displayed image is currently unavailable.')
+        const message = screen.getByText('File unavailable.')
         expect(retry.contains(message)).toBe(false)
         expect(message.closest('[data-hapi-share-action="true"]')).toBeNull()
     })
@@ -344,7 +358,7 @@ describe('GeneratedImageCard video fetch', () => {
         renderCard({ mimeType: 'image/png', locale: 'zh-CN', getGeneratedImageBlob })
 
         await waitFor(() => {
-            expect(screen.getByText('展示图片暂不可用。')).toBeInTheDocument()
+            expect(screen.getByText('文件暂不可用。')).toBeInTheDocument()
             expect(screen.getByText('重新加载')).toBeInTheDocument()
         })
         expect(screen.queryByText('HTTP 404')).not.toBeInTheDocument()
@@ -355,7 +369,7 @@ describe('GeneratedImageCard video fetch', () => {
         renderCard({ mimeType: 'image/png', locale: 'ru', getGeneratedImageBlob })
 
         await waitFor(() => {
-            expect(screen.getByText('Показано изображение сейчас недоступно.')).toBeInTheDocument()
+            expect(screen.getByText('Файл недоступен.')).toBeInTheDocument()
             expect(screen.getByText('Повторить')).toBeInTheDocument()
         })
         expect(screen.queryByText('HTTP 404')).not.toBeInTheDocument()
