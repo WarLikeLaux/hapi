@@ -227,7 +227,18 @@ describe('displayed media history', () => {
             const failed = add(media)
             add({ ...receipt, is_error: true })
             expect((await engine.readGeneratedImage(sessionId, 'old', failed.id)).success).toBe(false)
-            expect(recover).toHaveBeenCalledTimes(1)
+            // Another online runner can have the same host name and absolute path.
+            // Neither ENOENT nor going offline authorizes crossing machine IDs.
+            engine.getOrCreateMachine('machine-2', {
+                host: 'runner-host', platform: 'win32', happyCliVersion: 'test',
+                capabilities: [MACHINE_CAPABILITIES.WorkspaceFileAccess]
+            }, { status: 'running' }, 'default')
+            engine.handleMachineAlive({ machineId: 'machine-2', time: Date.now() })
+            recover.mockResolvedValueOnce({ success: false, error: 'ENOENT' })
+            expect((await engine.readGeneratedImage(sessionId, 'old', target.id)).success).toBe(false)
+            engine.getMachine('machine-1')!.active = false
+            expect((await engine.readGeneratedImage(sessionId, 'old', target.id)).success).toBe(false)
+            expect(recover.mock.calls.map(([machineId]) => machineId)).toEqual(['machine-1', 'machine-1'])
         } finally {
             engine.stop()
         }

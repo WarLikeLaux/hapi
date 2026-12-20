@@ -1,6 +1,8 @@
 import { isObject } from '@hapi/protocol'
 import type { ThreadAssistantMessagePart } from '@assistant-ui/react'
+import type { GeneratedImageBlock } from '@/chat/types'
 import type { VisibleChatBlock } from '@/chat/toolGroups'
+import { resolveAbsoluteFilePath } from './file-path'
 import { playableMimeType } from './generatedInlineMedia'
 import { resolveMarkdownFileLink } from './markdown-file-assets'
 
@@ -27,23 +29,58 @@ export function resolveMedia(raw: string, workspacePath?: string | null, mime?: 
 
 // Leave the original prose and links intact. Pick the destination rather than
 // the label, and skip fenced source examples entirely.
-export function textMedia(text: string, workspacePath?: string | null): MediaReference[] {
+export function textMedia(text: string, workspacePath?: string | null, displayedNames?: ReadonlySet<string>): MediaReference[] {
     const media = new Map<string, MediaReference>()
     const tokens = /\x60{3}[\s\S]*?(?:\x60{3}|$)|~~~[\s\S]*?(?:~~~|$)|!?\[[^\[\]\n]*\]\(<?([^>\n)]+)>?\)|\x60([^\x60\n]+)\x60|"([^"\n]+)"|(?<![^\s(<"'«])([^\s<>"'«»\x60]+)/g
     for (const match of text.matchAll(tokens)) {
         const value = match[1] ?? match[2] ?? match[3] ?? match[4]?.replace(/[.,;:!?)}\]]+$/, '').replace(/^\*+|\*+$/g, '')
         if (!value || !value.includes('.')) continue
+        // An explicit link or ./path can still refer to a different file.
+        if (!match[1] && displayedNames?.has(value)) continue
         const ref = resolveMedia(value, workspacePath)
         if (ref) media.set(ref.path, ref)
     }
     return [...media.values()]
 }
 
+// MCP may publish under a custom title. Only use the adjacent confirmed
+// display call to suppress duplicates, never to initiate a file read.
+export function confirmedDisplayPath(block: GeneratedImageBlock, previous: ThreadAssistantMessagePart | undefined) {
+    const source = block.source
+    if (source?.ingress !== 'mcp' || previous?.type !== 'tool-call'
+        || (source.toolName !== 'display_video' && source.toolName !== 'display_media')) return
+    const artifact = previous.artifact as VisibleChatBlock | undefined
+    const call = artifact?.kind === 'tool-group' ? artifact.tools.at(-1) : artifact
+    if (call?.kind !== 'tool-call') return
+    const { tool } = call
+    if (tool.state !== 'completed' || tool.name !== 'mcp__hapi__' + source.toolName
+        || (source.toolCallId && source.toolCallId !== tool.id)
+        || !isObject(tool.input) || typeof tool.input.path !== 'string'
+        || !isObject(tool.result) || !Array.isArray(tool.result.content)
+        || tool.result.content[0]?.text !== 'Displayed ' + source.toolName.slice('display_'.length) + ': ' + block.fileName) return
+    return tool.input.path
+}
+
 // Tool cards can be grouped or moved into Show work. Surface returned files
 // outside that disclosure, without scanning commands, arguments or logs.
 export function assistantMedia(parts: readonly ThreadAssistantMessagePart[], workspacePath?: string | null) {
     const refs = new Map<string, MediaReference>()
-    const displayed = new Set<string>()
+    const legacyNames = new Set<string>()
+    const displayedNames = new Set<string>()
+    const displayedPaths = new Set<string>()
+    for (const [index, part] of parts.entries()) {
+        if (part.type !== 'tool-call') continue
+        const block = part.artifact as VisibleChatBlock | undefined
+        if (block?.kind !== 'generated-image') continue
+        const path = confirmedDisplayPath(block, parts[index - 1])
+        if (!path) {
+            legacyNames.add(block.fileName)
+            continue
+        }
+        displayedNames.add(block.fileName)
+        displayedNames.add(path.split(/[/\\]/).pop() ?? '')
+        displayedPaths.add(resolveAbsoluteFilePath(workspacePath, path))
+    }
     const add = (ref: MediaReference | null) => { if (ref) refs.set(ref.path, ref) }
     function result(value: unknown) {
         if (Array.isArray(value)) return value.forEach(result)
@@ -68,13 +105,14 @@ export function assistantMedia(parts: readonly ThreadAssistantMessagePart[], wor
         if (value.files) result(value.files)
     }
     for (const part of parts) {
-        if (part.type === 'text') textMedia(part.text, workspacePath).forEach(add)
+        if (part.type === 'text') textMedia(part.text, workspacePath, displayedNames).forEach(add)
         if (part.type !== 'tool-call') continue
         const block = part.artifact as VisibleChatBlock | undefined
-        if (block?.kind === 'generated-image') displayed.add(block.fileName)
-        else if (block?.kind === 'tool-group') {
+        if (block?.kind === 'generated-image') continue
+        if (block?.kind === 'tool-group') {
             for (const { tool } of block.tools) if (tool.state === 'completed') result(tool.result)
         } else if (!part.isError) result(part.result)
     }
-    return [...refs.values()].filter(ref => ref.remote || !displayed.has(ref.path))
+    return [...refs.values()].filter(ref => ref.remote
+        || (!legacyNames.has(ref.path) && !displayedPaths.has(resolveAbsoluteFilePath(workspacePath, ref.path))))
 }
