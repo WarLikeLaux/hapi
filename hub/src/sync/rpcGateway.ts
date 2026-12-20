@@ -41,6 +41,7 @@ import type {
     DshModelsResponse,
     FileReadResponse,
     GeneratedImageResponse,
+    RecoverDisplayedMediaRequest,
     GitComparisonResponse,
     GitComparisonScope,
     GitStatusResponse,
@@ -591,6 +592,10 @@ export class RpcGateway {
         return await this.sessionRpc(sessionId, RPC_METHODS.ReadFile, {
             path, ...options, ...(options?.offset !== undefined ? { uploadSessionId: sessionId } : {})
         }) as RpcReadFileResponse
+    }
+
+    async recoverDisplayedMedia(machineId: string, request: RecoverDisplayedMediaRequest): Promise<RpcGeneratedImageResponse> {
+        return await this.machineRpc(machineId, RPC_METHODS.RecoverDisplayedMedia, request) as RpcGeneratedImageResponse
     }
 
     async readGeneratedImage(sessionId: string, imageId: string): Promise<RpcGeneratedImageResponse> {

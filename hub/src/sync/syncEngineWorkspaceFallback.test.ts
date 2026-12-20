@@ -1,11 +1,15 @@
 import { describe, expect, it, spyOn } from 'bun:test'
 import { MACHINE_CAPABILITIES } from '@hapi/protocol'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { readStoredGeneratedMedia } from '../web/generatedMediaStorage'
 import { RpcRegistry } from '../socket/rpcRegistry'
 import { Store } from '../store'
 import { RpcGateway, RpcTargetMissingError } from './rpcGateway'
 import { SyncEngine } from './syncEngine'
 
-function createArchivedWorkspaceEngine(active = false): { engine: SyncEngine; sessionId: string; gateway: RpcGateway } {
+function createArchivedWorkspaceEngine(active = false): { engine: SyncEngine; sessionId: string; gateway: RpcGateway; store: Store } {
     const store = new Store(':memory:')
     const engine = new SyncEngine(
         store,
@@ -41,7 +45,7 @@ function createArchivedWorkspaceEngine(active = false): { engine: SyncEngine; se
     engine.handleMachineAlive({ machineId: 'machine-1', time: Date.now() })
 
     const gateway = (engine as unknown as { rpcGateway: RpcGateway }).rpcGateway
-    return { engine, sessionId: session.id, gateway }
+    return { engine, sessionId: session.id, gateway, store }
 }
 
 function missingTarget(method: string): RpcTargetMissingError {
@@ -183,5 +187,75 @@ describe('SyncEngine archived workspace fallback', () => {
         expect(thrown).toBe(error)
         expect(fallback).not.toHaveBeenCalled()
         engine.stop()
+    })
+})
+
+describe('displayed media history', () => {
+    it.each([true, false])('uses only the recorded machine and a confirmed display (active=%s)', async active => {
+        const { engine, sessionId, gateway, store } = createArchivedWorkspaceEngine(active)
+        const add = (data: unknown, role = 'agent') => store.messages.addMessage(sessionId, {
+            role, content: { type: 'codex', data }, meta: { sentFrom: 'cli' }
+        })
+        const call = { type: 'tool-call', name: 'mcp__hapi__display_media', callId: 'call', input: { path: '/external/track.mp3' } }
+        const media = { type: 'generated-image', fileName: 'title.mp3', imageId: 'old', mimeType: 'audio/mpeg',
+            source: { ingress: 'mcp', toolName: 'display_media' } }
+        const receipt = { type: 'tool-call-result', callId: 'call', is_error: false,
+            output: { content: [{ type: 'text', text: 'Displayed media: title.mp3' }] } }
+        const sessionRead = spyOn(gateway, 'readGeneratedImage')
+        if (active) sessionRead.mockResolvedValue({ success: false })
+        else sessionRead.mockRejectedValue(missingTarget('readGeneratedImage'))
+        const recover = spyOn(gateway, 'recoverDisplayedMedia').mockResolvedValue({
+            success: true, mimeType: 'audio/mpeg', content: 'SUQz'
+        })
+        try {
+            add(call)
+            const target = add(media)
+            add(receipt)
+            for (let i = 0; i < 250; i++) add({ type: 'message', message: 'later' })
+            expect(await engine.readGeneratedImage(sessionId, 'old', target.id)).toMatchObject({
+                success: true, fileName: 'title.mp3', content: 'SUQz'
+            })
+            expect(recover).toHaveBeenCalledWith('machine-1', expect.objectContaining({
+                cwd: '/workspace/project', path: '/external/track.mp3', sessionId, displayedAt: target.createdAt
+            }))
+            expect((await engine.readGeneratedImage(sessionId, 'wrong', target.id)).success).toBe(false)
+            add(call, 'user')
+            const forged = add(media)
+            add(receipt)
+            expect((await engine.readGeneratedImage(sessionId, 'old', forged.id)).success).toBe(false)
+            add(call)
+            const failed = add(media)
+            add({ ...receipt, is_error: true })
+            expect((await engine.readGeneratedImage(sessionId, 'old', failed.id)).success).toBe(false)
+            expect(recover).toHaveBeenCalledTimes(1)
+        } finally {
+            engine.stop()
+        }
+    })
+
+    it('stores agent previews before any browser requests them', async () => {
+        const { engine, sessionId, gateway, store } = createArchivedWorkspaceEngine(true)
+        const dir = await mkdtemp(join(tmpdir(), 'hapi-preview-'))
+        engine.setSettingsDataDirForTests(dir)
+        const read = spyOn(gateway, 'readGeneratedImage').mockResolvedValue({
+            success: true, mimeType: 'image/png', fileName: 'test.png', content: 'YWJj'
+        })
+        try {
+            const message = store.messages.addMessage(sessionId, {
+                role: 'agent', content: { type: 'codex', data: { type: 'generated-image', imageId: 'new' } },
+                meta: { sentFrom: 'cli' }
+            })
+            engine.handleRealtimeEvent({ type: 'message-received', sessionId, message })
+            let stored
+            for (let attempt = 0; attempt < 50 && !stored; attempt++) {
+                await Bun.sleep(10)
+                stored = await readStoredGeneratedMedia(dir, 'default', sessionId, 'new')
+            }
+            expect(stored?.bytes.toString()).toBe('abc')
+            expect(read).toHaveBeenCalledTimes(1)
+        } finally {
+            engine.stop()
+            await rm(dir, { recursive: true, force: true })
+        }
     })
 })

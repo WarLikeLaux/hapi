@@ -3,6 +3,8 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type {
     CommandResponse,
     DirectoryEntry,
+    GeneratedImageResponse,
+    RecoverDisplayedMediaRequest,
     FileMetadataEntry,
     FileReadResponse,
     ListDirectoryResponse,
@@ -13,6 +15,7 @@ import type { RpcHandlerManager } from '@/api/rpc/RpcHandlerManager'
 import { runGitCommand } from './handlers/git'
 import { run as runRipgrep, runFileSearch, type FileSearchOptions } from '@/modules/ripgrep/index'
 import { MAX_GENERATED_IMAGE_BYTES, readBoundedRegularFile, readRegularFileRange } from './generatedImages'
+import { recoverDisplayedMedia } from './recoverDisplayedMedia'
 import { getErrorMessage, rpcError } from './rpcResponses'
 
 /**
@@ -170,6 +173,11 @@ export function registerWorkspaceFileHandlers(
     rpcHandlerManager: RpcHandlerManager,
     pathPolicy: WorkspaceFilePathPolicy,
 ): void {
+    rpcHandlerManager.registerHandler<RecoverDisplayedMediaRequest, GeneratedImageResponse>(
+        RPC_METHODS.RecoverDisplayedMedia,
+        async (request) => recoverDisplayedMedia(request, pathPolicy),
+    )
+
     rpcHandlerManager.registerHandler<WorkspaceReadFileRequest, FileReadResponse>(
         RPC_METHODS.WorkspaceReadFile,
         async (data) => {

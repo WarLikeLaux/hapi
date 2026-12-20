@@ -65,11 +65,11 @@ export function ReferencedMedia({ media }: { media: MediaReference }) {
     const label = t(inlineMediaLabelKey(mimeType))
     return <div ref={ref} className="my-1 min-w-0 max-w-full rounded-2xl border border-[var(--app-border)] bg-[var(--app-tool-card-bg)] p-3">
         <div className="mb-2 truncate text-xs font-medium text-[var(--app-hint)]" title={fileName}>
-            {t('media.displayed.header', { label, fileName })}
+            {failed ? fileName : t('media.displayed.header', { label, fileName })}
         </div>
         <InlinePlayer src={remote ? path : url} remote={remote} mimeType={mimeType} fileName={fileName} />
         {failed && <div className="mt-1 text-xs text-[var(--app-hint)]">
-            {t('media.displayed.unavailable', { label })}{' '}
+            {t('media.displayed.unavailable')}{' '}
             <button type="button" className="underline" onClick={() => setAttempt(n => n + 1)}>{t('media.displayed.retry')}</button>
         </div>}
     </div>

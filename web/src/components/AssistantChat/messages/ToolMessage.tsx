@@ -133,6 +133,7 @@ export function GeneratedImageCard(props: { block: GeneratedImageBlock }) {
     const retryButtonRef = useRef<HTMLButtonElement | null>(null)
     const restoreFocusRef = useRef(false)
     const playable = playableMimeType(props.block.fileName, props.block.mimeType)
+    const sourceMessageId = props.block.source?.ingress === 'mcp' ? props.block.id.replace(/:\d+$/, '') : undefined
     const mediaVisible = useMediaInView(cardRef, Boolean(playable))
     const mimeType = playable ?? props.block.mimeType
     const isImage = isInlineImageMimeType(mimeType)
@@ -179,7 +180,10 @@ export function GeneratedImageCard(props: { block: GeneratedImageBlock }) {
             setHasError(false)
         }
 
-        void ctx.api.getGeneratedImageBlob(ctx.sessionId, props.block.imageId)
+        const download = sourceMessageId
+            ? ctx.api.getGeneratedImageBlob(ctx.sessionId, props.block.imageId, sourceMessageId)
+            : ctx.api.getGeneratedImageBlob(ctx.sessionId, props.block.imageId)
+        void download
             .then(async (blob) => {
                 const nextMarkdownContent = isMarkdown ? await readBlobAsText(blob) : null
                 const displayBlob = isHtml
@@ -233,7 +237,7 @@ export function GeneratedImageCard(props: { block: GeneratedImageBlock }) {
         return () => {
             disposed = true
         }
-    }, [ctx.api, ctx.sessionId, props.block.fileName, props.block.imageId, isHtml, isImage, isMarkdown, shouldFetch, loadRetryCount])
+    }, [ctx.api, ctx.sessionId, sourceMessageId, props.block.fileName, props.block.imageId, isHtml, isImage, isMarkdown, shouldFetch, loadRetryCount])
 
     useEffect(() => {
         if (!objectUrl || !restoreFocusRef.current) return
@@ -264,8 +268,8 @@ export function GeneratedImageCard(props: { block: GeneratedImageBlock }) {
             data-hapi-generated-media-loaded={isFile && objectUrl ? 'true' : undefined}
             className={inSequence ? 'min-w-0' : `${isImage ? 'w-fit max-w-[92%]' : 'max-w-full'} rounded-2xl border border-[var(--app-border)] bg-[var(--app-tool-card-bg)] p-3`}>
             <div className={inSequence && isImage ? 'sr-only' : 'mb-2 flex min-w-0 items-center gap-2 text-xs font-medium text-[var(--app-hint)]'}>
-                <span className="min-w-0 truncate">{mediaHeader}</span>
-                {isImage && !inSequence ? <span className="min-w-0 truncate">{imageDisplayCaption(props.block.fileName)}</span> : null}
+                <span className="min-w-0 truncate">{hasError ? props.block.fileName : mediaHeader}</span>
+                {!hasError && isImage && !inSequence ? <span className="min-w-0 truncate">{imageDisplayCaption(props.block.fileName)}</span> : null}
                 {inlineMarkdown !== null ? (
                     <span className="ml-auto flex shrink-0 items-center gap-0.5">
                         <button
@@ -295,7 +299,7 @@ export function GeneratedImageCard(props: { block: GeneratedImageBlock }) {
             </div>
             {hasError ? (
                 <div className="flex min-h-32 w-72 max-w-full flex-col items-center justify-center gap-1 rounded-xl border border-[var(--app-border)] bg-[var(--app-subtle-bg)] px-4 py-3 text-center text-sm text-[var(--app-hint)]">
-                    <span>{t('media.displayed.unavailable', { label: mediaLabel })}</span>
+                    <span>{t('media.displayed.unavailable')}</span>
                     <button
                         type="button"
                         // Share Turn snapshots copy markup without React handlers, so the
@@ -420,7 +424,7 @@ export function GeneratedImageCard(props: { block: GeneratedImageBlock }) {
                         >
                             {hasError ? (
                                 <div className="text-sm text-[var(--app-hint)]">
-                                    {t('media.displayed.unavailable', { label: mediaLabel })}
+                                    {t('media.displayed.unavailable')}
                                 </div>
                             ) : markdownContent === null ? (
                                 <div className="h-48 animate-pulse rounded-xl bg-[var(--app-subtle-bg)]" />

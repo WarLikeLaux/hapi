@@ -32,6 +32,6 @@ export function InlinePlayer(props: {
     return isInlineAudioMimeType(props.mimeType)
         ? <audio {...common} className="block w-full min-w-0" />
         : <div className="flex min-h-32 min-w-0 items-center justify-center rounded-xl bg-[var(--app-subtle-bg)]">
-            <video {...common} playsInline poster={props.poster} className="max-h-[min(28rem,60vh)] max-w-full rounded-xl" />
+            <video {...common} playsInline poster={props.poster} className="max-h-[min(28rem,50dvh)] sm:max-h-[min(28rem,60vh)] min-w-[min(100%,20rem)] max-w-full rounded-xl object-contain" />
         </div>
 }

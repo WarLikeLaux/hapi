@@ -282,6 +282,30 @@ describe('generated images route', () => {
         }
     })
 
+    it('uses the message id for recovery once and then serves stored bytes without the machine', async () => {
+        const dir = await mkdtemp(join(tmpdir(), 'hapi-recovered-'))
+        const session = { id: 's', namespace: 'default', active: false }
+        let calls = 0
+        const engine = {
+            resolveSessionAccess: () => ({ ok: true, sessionId: 's', session }),
+            readGeneratedImage: async (...args: unknown[]) => {
+                calls++
+                expect(args).toEqual(['s', 'old', 'message'])
+                return { success: true, fileName: 'track.mp3', mimeType: 'audio/mpeg', content: 'SUQz' }
+            },
+        } as unknown as SyncEngine
+        try {
+            const url = '/api/sessions/s/generated-images/old'
+            const first = await buildApp(engine, dir).request(url, { headers: { 'x-hapi-message-id': 'message' } })
+            expect(first.headers.get('content-type')).toBe('audio/mpeg')
+            expect(await first.text()).toBe('ID3')
+            expect(await (await buildApp(engine, dir).request(url)).text()).toBe('ID3')
+            expect(calls).toBe(1)
+        } finally {
+            await rm(dir, { recursive: true, force: true })
+        }
+    })
+
     it('serves generated images with an immutable cache header instead of no-store', async () => {
         const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
         const session = { id: 'session-1', namespace: 'default', active: true } as unknown as Session
