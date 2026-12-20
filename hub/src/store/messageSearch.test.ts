@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { Store } from './index'
+import { SCHEMA_VERSION, Store } from './index'
 import { MessageStore } from './messageStore'
 import {
     MESSAGE_SEARCH_TEXT_LIMIT,
@@ -295,6 +295,29 @@ describe('MessageStore.searchMessages', () => {
         expect(scopedPage.hasMore).toBe(false)
     })
 
+    it('keeps totals and orders equal timestamps by sequence across scoped pages', () => {
+        const store = makeStore()
+        try {
+            const session = makeSession(store, 'search-same-time')
+            for (let i = 0; i < 4; i++) {
+                store.messages.addMessage(session.id, userText(`поиск ${i}`), `l${i}`, null, 1000)
+            }
+            const scope = { sessionId: session.id, hitLimit: 2 }
+            const first = store.messages.searchMessages('по', scope)
+            expect(first.hits.map(hit => hit.snippet)).toEqual(['поиск 3', 'поиск 2'])
+            expect(first.hasMore).toBe(true)
+            const last = first.hits[1]!
+            const second = store.messages.searchMessages('по', {
+                ...scope, beforeCreatedAt: last.createdAt, beforeSeq: last.seq
+            })
+            expect(second.total).toBe(4)
+            expect(second.hits.map(hit => hit.snippet)).toEqual(['поиск 1', 'поиск 0'])
+            expect(second.hasMore).toBe(false)
+        } finally {
+            store.close()
+        }
+    })
+
     it('copies keep their search extract when merged into a fork', () => {
         const store = makeStore()
         const source = makeSession(store, 'search-copy-src')
@@ -312,6 +335,49 @@ describe('MessageStore.searchMessages', () => {
         const hits = store.messages.searchMessages('уникальное слово')
         expect(hits.total).toBe(2)
         expect(hits.sessions.map((row) => row.sessionId).sort()).toEqual([source.id, target.id].sort())
+    })
+})
+
+describe('additive message search index', () => {
+    it('indexes existing extracts on open and keeps the index on subsequent opens', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'hapi-search-index-'))
+        const dbPath = join(dir, 'test.db')
+        let store: Store | undefined
+        try {
+            store = new Store(dbPath)
+            const session = store.sessions.getOrCreateSession('existing', {}, null, 'default')
+            const message = store.messages.addMessage(session.id, userText('Искомая строка'))
+            store.messages.addMessage(session.id, { role: 'system', content: 'Искомая строка' })
+            store.close()
+            store = undefined
+
+            const old = new Database(dbPath)
+            old.exec('DROP INDEX idx_messages_search')
+            old.close()
+
+            for (let i = 0; i < 2; i++) {
+                store = new Store(dbPath)
+                const result = await store.messages.searchMessagesAsync('искомая')
+                expect(result.total).toBe(1)
+                expect(result.hits[0]?.messageId).toBe(message.id)
+                store.close()
+                store = undefined
+            }
+
+            const db = new Database(dbPath, { readonly: true })
+            try {
+                expect(db.query('PRAGMA user_version').get()).toEqual({ user_version: SCHEMA_VERSION })
+                expect(db.query("SELECT partial FROM pragma_index_list('messages') WHERE name = 'idx_messages_search'").get())
+                    .toEqual({ partial: 1 })
+                expect(db.query("SELECT name FROM pragma_index_info('idx_messages_search') ORDER BY seqno").all())
+                    .toEqual(['session_id', 'created_at', 'seq', 'search_text'].map(name => ({ name })))
+            } finally {
+                db.close()
+            }
+        } finally {
+            store?.close()
+            rmSync(dir, { recursive: true, force: true })
+        }
     })
 })
 
@@ -337,6 +403,7 @@ describe('Store V33→V34 migration: search_text backfill', () => {
             store = undefined
 
             const raw = new Database(dbPath, { readwrite: true })
+            raw.exec('DROP INDEX idx_messages_search')
             raw.exec('ALTER TABLE messages DROP COLUMN search_text')
             raw.exec('PRAGMA user_version = 33')
             raw.close()

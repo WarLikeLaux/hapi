@@ -164,6 +164,14 @@ export class Store {
         // are not necessarily in sequence order after imports or rewinds.
         // This additive index works with existing schemas and is built once.
         this.db.exec('CREATE INDEX IF NOT EXISTS idx_messages_session_created_at ON messages(session_id, created_at DESC)')
+        // Like the timestamp index, this is additive for databases already at
+        // the current schema. Keep tool traffic and large content blobs out of
+        // substring scans, and cover both per-session grouping and page keys.
+        this.db.exec(`
+            CREATE INDEX IF NOT EXISTS idx_messages_search
+            ON messages(session_id, created_at DESC, seq DESC, search_text)
+            WHERE search_text IS NOT NULL
+        `)
         // This derived cache can be recreated without migrating stored history.
         this.createSessionConversationActivity()
         reportStartup?.('SQLite schema and migrations', performance.now() - schemaStartedAt)
