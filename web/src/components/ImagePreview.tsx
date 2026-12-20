@@ -82,11 +82,13 @@ export function ImagePreview(props: {
     fileName?: string
     fileSize?: number
     buttonClassName?: string
+    buttonStyle?: CSSProperties
     imageClassName?: string
     imageStyle?: CSSProperties
     caption?: ReactNode
     galleryId?: string
     disabled?: boolean
+    autoFocusTrigger?: boolean
     loading?: ComponentPropsWithoutRef<'img'>['loading']
     referrerPolicy?: ComponentPropsWithoutRef<'img'>['referrerPolicy']
     thumbnailProps?: ThumbnailProps
@@ -97,6 +99,10 @@ export function ImagePreview(props: {
     onTriggerClick?: (event: MouseEvent<HTMLButtonElement>) => void
 }) {
     const open = useContext(ImagePreviewContext)
+    const triggerRef = useRef<HTMLButtonElement>(null)
+    useEffect(() => {
+        if (props.autoFocusTrigger && !props.disabled) triggerRef.current?.focus({ preventScroll: true })
+    }, [props.autoFocusTrigger, props.disabled])
     const messageGalleryId = useContext(ImageGalleryContext)
     const galleryId = props.galleryId ?? messageGalleryId
     const stopEvent = useCallback((event: SyntheticEvent) => event.stopPropagation(), [])
@@ -141,6 +147,7 @@ export function ImagePreview(props: {
     return (
         <button
             type="button"
+            ref={triggerRef}
             disabled={props.disabled}
             onPointerDown={handleTriggerPointerDown}
             onMouseDown={stopEvent}

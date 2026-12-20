@@ -37,7 +37,8 @@ To steer a queued message, press **Send into current turn** on its row.
 | Antigravity | Yes when running over `agy acp`. The steer is folded in after any running tool call finishes. |
 | MiniMax Code | Yes |
 | Pi | Yes |
-| Gemini, Kimi, Copilot, Grok Build, DeepSeek Harness | No — messages always queue |
+| Grok Build | Yes. Remote Steer folds the queued text into the running turn via `_x.ai/interject`. A CLI build without that method leaves the message queued. |
+| Gemini, Kimi, Copilot, DeepSeek Harness | No — messages always queue |
 
 Steer appears only while the session is active, a turn is running, and the session is controlled remotely (not from the local terminal). Scheduled messages cannot be steered.
 

@@ -3,13 +3,18 @@ import { SignJWT } from 'jose'
 import { AuthRequestSchema } from '@hapi/protocol'
 import { getConfiguration } from '../../configuration'
 import { constantTimeEquals } from '../../utils/crypto'
-import { parseAccessToken } from '../../utils/accessToken'
+import { DEFAULT_NAMESPACE, parseAccessToken } from '../../utils/accessToken'
 import { validateTelegramInitData } from '../telegramInitData'
 import { getOrCreateOwnerId } from '../../config/ownerId'
 import type { WebAppEnv } from '../middleware/auth'
 import type { Store } from '../../store'
+import { cloudflareAccessConfigFromEnv, verifyCloudflareAccess, type CloudflareAccessConfig } from '../cloudflareAccess'
 
-export function createAuthRoutes(jwtSecret: Uint8Array, store: Store): Hono<WebAppEnv> {
+export function createAuthRoutes(
+    jwtSecret: Uint8Array,
+    store: Store,
+    cloudflareAccess: () => CloudflareAccessConfig | null = cloudflareAccessConfigFromEnv
+): Hono<WebAppEnv> {
     const app = new Hono<WebAppEnv>()
 
     app.post('/auth', async (c) => {
@@ -35,6 +40,19 @@ export function createAuthRoutes(jwtSecret: Uint8Array, store: Store): Hono<WebA
             userId = await getOrCreateOwnerId()
             firstName = 'Web User'
             namespace = parsedToken.namespace
+        } else if ('cloudflareAccess' in parsed.data) {
+            // Cloudflare Access verified the user at the edge; the allowed emails share the owner's default namespace.
+            const config = cloudflareAccess()
+            if (!config) {
+                return c.json({ error: 'cloudflare_access_disabled' }, 401)
+            }
+            const result = await verifyCloudflareAccess(config, c.req.header('Cf-Access-Jwt-Assertion'))
+            if (result !== 'ok') {
+                return c.json({ error: `cloudflare_access_${result}` }, result === 'forbidden' ? 403 : result === 'unavailable' ? 503 : 401)
+            }
+            userId = await getOrCreateOwnerId()
+            firstName = 'Web User'
+            namespace = DEFAULT_NAMESPACE
         } else {
             const configuration = getConfiguration()
             if (!configuration.telegramEnabled || !configuration.telegramBotToken) {

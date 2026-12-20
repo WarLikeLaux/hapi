@@ -146,6 +146,26 @@ describe('ShareTurnDialog answer-only mode', () => {
         expect(copy).toHaveAccessibleDescription('Copying images is unavailable in this browser. You can still download the image.')
         await waitFor(() => expect(screen.getByRole('button', { name: 'Download' })).toBeEnabled())
     })
+
+    it('surfaces a metadata item title as a hover tooltip', () => {
+        render(
+            <I18nProvider>
+                <ShareTurnDialog
+                    isOpen={true}
+                    title="Shared turn"
+                    metadataItems={[{
+                        key: 'lastActive',
+                        text: '2 minutes ago',
+                        title: '2026-12-20 10:00:00',
+                    }]}
+                    sourceSnapshots={[]}
+                    onClose={vi.fn()}
+                />
+            </I18nProvider>
+        )
+
+        expect(screen.getByText('2 minutes ago')).toHaveAttribute('title', '2026-12-20 10:00:00')
+    })
 })
 
 it('loads a deferred user image only when the prompt is included in the exported turn', async () => {

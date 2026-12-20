@@ -1270,7 +1270,9 @@ export type UsageQuotasResponse = z.infer<typeof UsageQuotasResponseSchema>
 
 export const AuthRequestSchema = z.union([
     z.object({ initData: z.string() }),
-    z.object({ accessToken: z.string() })
+    z.object({ accessToken: z.string() }),
+    // Sign in from the Cf-Access-Jwt-Assertion header added by Cloudflare Access.
+    z.object({ cloudflareAccess: z.literal(true) })
 ])
 
 export type AuthRequest = z.infer<typeof AuthRequestSchema>
@@ -1315,6 +1317,15 @@ export type GitComparisonResponse = {
     files?: GitComparisonFile[]
     error?: string
 }
+export type FileReadFailureReason =
+    | 'not-found'
+    | 'too-large'
+    | 'not-regular-file'
+    | 'file-changed'
+    | 'access-denied'
+    | 'outside-workspace'
+    | 'session-unavailable'
+    | 'read-failed'
 
 export type FileReadResponse = {
     success: boolean
@@ -1322,6 +1333,7 @@ export type FileReadResponse = {
     size?: number
     modified?: number
     error?: string
+    reason?: FileReadFailureReason
 }
 
 export type RecoverDisplayedMediaRequest = {

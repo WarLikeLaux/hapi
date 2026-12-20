@@ -30,7 +30,7 @@ import { DeleteSessionDialog } from '@/components/DeleteSessionDialog'
 type TriggerHandlers = ReturnType<typeof useLongPress>
 
 /** Shared action ownership for sidebar previews and group tabs. */
-export function SessionItemActions(props: {
+type SessionItemActionsProps = {
     session: SessionSummary
     api: ApiClient | null
     onSelect: (id: string) => void
@@ -41,7 +41,15 @@ export function SessionItemActions(props: {
     onMarkUnblocked?: () => void
     onOpenOverlayChange?: (held: boolean) => void
     children: (handlers: TriggerHandlers, isParking: boolean) => ReactNode
-}) {
+}
+
+export function SessionItemActions(props: SessionItemActionsProps) {
+    const isArchiving = useIsMutating({ mutationKey: sessionArchiveMutationKey(props.session.id), exact: true }) > 0
+    const isParking = useIsSessionParking(props.session.id)
+    return <SessionListItemActions {...props} isArchiving={isArchiving} isParking={isParking} />
+}
+
+export function SessionListItemActions(props: SessionItemActionsProps & { isArchiving: boolean; isParking: boolean }) {
     const { session: s, api, onSelect, titleSuggestionAvailable = false } = props
     const groupPin = useGroupPin(api, s.id)
     const { t } = useTranslation()
@@ -92,8 +100,7 @@ export function SessionItemActions(props: {
         s.id,
         s.metadata?.flavor ?? null
     )
-    const isArchiving = useIsMutating({ mutationKey: sessionArchiveMutationKey(s.id), exact: true }) > 0
-    const isParking = useIsSessionParking(s.id)
+    const { isArchiving, isParking } = props
     const lifecyclePending = isPending || isArchiving || isParking
     const [reopenError, setReopenError] = useState<string | null>(null)
 

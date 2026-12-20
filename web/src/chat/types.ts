@@ -1,5 +1,6 @@
 import type { AttachmentMetadata, MessageStatus } from '@/types/api'
 import type { ThreadGoal } from '@/types/api'
+import type { BackgroundWorkRef } from '@hapi/protocol/backgroundWork'
 import type { InlineMediaSource } from '@/chat/inlineMediaSource'
 import type { WorkspaceChanges } from '@hapi/protocol'
 
@@ -99,6 +100,7 @@ export type ToolResult = {
     uuid: string
     parentUUID: string | null
     permissions?: ToolResultPermission
+    background?: BackgroundWorkRef
 }
 
 export type GeneratedImageContent = {
@@ -109,6 +111,18 @@ export type GeneratedImageContent = {
     uuid: string
     parentUUID: string | null
     source?: InlineMediaSource
+}
+
+export type DisplayLinkItem = {
+    href: string
+    title?: string
+}
+
+export type DisplayLinksContent = {
+    type: 'display-links'
+    urls: DisplayLinkItem[]
+    uuid: string
+    parentUUID: string | null
 }
 
 export type CodexReviewFinding = {
@@ -147,6 +161,7 @@ export type NormalizedAgentContent =
     | ToolUse
     | ToolResult
     | GeneratedImageContent
+    | DisplayLinksContent
     | {
         type: 'codex-review'
         review: CodexReview
@@ -236,6 +251,7 @@ export type ChatToolCall = {
     nativeKind?: string | null
     result?: unknown
     permission?: ToolPermission
+    background?: BackgroundWorkRef
 }
 
 export type UserTextBlock = {
@@ -329,6 +345,17 @@ export type GeneratedImageBlock = {
     meta?: unknown
 }
 
+export type DisplayLinksBlock = {
+    kind: 'display-links'
+    id: string
+    localId: string | null
+    createdAt: number
+    invokedAt?: number | null
+    urls: DisplayLinkItem[]
+    roundSummary?: RoundSummary
+    meta?: unknown
+}
+
 export type AgentEventBlock = {
     kind: 'agent-event'
     id: string
@@ -354,4 +381,4 @@ export type ToolCallBlock = {
     meta?: unknown
 }
 
-export type ChatBlock = UserTextBlock | AgentTextBlock | AgentReasoningBlock | CodexReviewBlock | CliOutputBlock | ToolCallBlock | GeneratedImageBlock | AgentEventBlock
+export type ChatBlock = UserTextBlock | AgentTextBlock | AgentReasoningBlock | CodexReviewBlock | CliOutputBlock | ToolCallBlock | GeneratedImageBlock | DisplayLinksBlock | AgentEventBlock

@@ -1,9 +1,10 @@
 import type { Database } from 'bun:sqlite'
-import { prepareCached } from './statementCache'
 
 import {
     getUsageEvents,
+    getUsageEventModel,
     getUsageScanStates,
+    iterateCurrentUsageEvents,
     recordUsageScan,
     transferUsageSession,
     type UsageEvent,
@@ -12,12 +13,6 @@ import {
 
 export class UsageStore {
     constructor(private readonly db: Database) {}
-
-    getEventModel(sessionId: string, sourceKey: string): string | null {
-        const event = prepareCached(this.db, 'SELECT model FROM usage_events WHERE session_id = ? AND source_key = ?')
-            .get(sessionId, sourceKey) as { model: string | null } | undefined
-        return event?.model ?? null
-    }
 
     getPendingSessionIds(namespace: string): string[] {
         return (this.db.prepare(`
@@ -60,6 +55,14 @@ export class UsageStore {
 
     getEvents(sessionIds: string[]): UsageEvent[] {
         return getUsageEvents(this.db, sessionIds)
+    }
+
+    getEventModel(sessionId: string, sourceKey: string): string | null {
+        return getUsageEventModel(this.db, sessionId, sourceKey)
+    }
+
+    iterateCurrentEvents(namespace: string, sessionId?: string): IterableIterator<UsageEvent> {
+        return iterateCurrentUsageEvents(this.db, namespace, sessionId)
     }
 
     getScanStates(sessionIds: string[]): Map<string, UsageScanState> {

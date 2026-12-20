@@ -154,16 +154,14 @@ function isWindowsAbsolutePath(value: string): boolean {
     return /^[A-Za-z]:[\\/]/.test(value)
 }
 
-function shouldLinkPath(value: string): boolean {
+function shouldLinkPath(value: string, allowBareFilename = false): boolean {
     if (value.includes('://')) return false
     const path = stripLineSuffix(value)
     if (path.length < 3) return false
     if (path.startsWith('/') || path.startsWith('~/')) return false
     if (path.startsWith('../') || path.includes('/../')) return false
-    // Windows abs: autolink with the raw path (not hapi-file:) so <A> can
-    // apply workspace containment before painting FilePathAnchor.
-    if (isWindowsAbsolutePath(path)) return hasKnownFileExtension(path)
-    if (path.includes('/')) return hasKnownFileExtension(path)
+    // Require a directory path for automatic links; explicit links may use bare filenames.
+    if (!allowBareFilename && !path.includes('/') && !isWindowsAbsolutePath(path)) return false
     return hasKnownFileExtension(path)
 }
 
@@ -234,7 +232,7 @@ function linkInlineCodeNode(node: MarkdownNode): MarkdownNode | null {
     if (!match || match[0] !== trimmed) return null
 
     const reference = parseFilePathReference(trimmed)
-    if (!shouldLinkPath(reference.path)) return null
+    if (!shouldLinkPath(reference.path, reference.line !== undefined)) return null
 
     return {
         type: 'link',
@@ -280,7 +278,7 @@ function rewriteFileLinkNode(node: MarkdownNode): void {
     if (target.startsWith('/') && !target.startsWith('//')) return
     if (target.includes(':')) return
 
-    if (!shouldLinkPath(target)) return
+    if (!shouldLinkPath(target, true)) return
 
     node.url = createFileHref(encodedTarget)
 }
@@ -290,7 +288,7 @@ export type RemarkFilePathLinksOptions = {
     // Routing a `hapi-file:` href needs session context (FilePathAnchor); surfaces
     // that render without HappyChatContext (standalone file-preview) must disable
     // this or the anchor collapses to plain text (`A` returns props.children when
-    // `!chat`). Bare-path / inlineCode autolinks are unaffected — they were already
+    // `!chat`). Path / inlineCode autolinks are unaffected — they were already
     // plain text on those surfaces. Default: true (chat surface).
     rewriteExplicitLinks?: boolean
 }

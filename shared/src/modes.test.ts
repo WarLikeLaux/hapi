@@ -89,6 +89,7 @@ describe('isSteeringSupportedForFlavor', () => {
         expect(isSteeringSupportedForFlavor('opencode')).toBe(true)
         expect(isSteeringSupportedForFlavor('pi')).toBe(true)
         expect(isSteeringSupportedForFlavor('claude')).toBe(true)
+        expect(isSteeringSupportedForFlavor('grok')).toBe(true)
         expect(isSteeringSupportedForFlavor('gemini')).toBe(false)
         expect(isSteeringSupportedForFlavor(undefined)).toBe(false)
         expect(isSteeringSupportedForFlavor(null)).toBe(false)
@@ -103,6 +104,7 @@ describe('isSteeringSupportedForSession', () => {
         expect(isSteeringSupportedForSession({ flavor: 'opencode' })).toBe(true)
         expect(isSteeringSupportedForSession({ flavor: 'pi' })).toBe(true)
         expect(isSteeringSupportedForSession({ flavor: 'claude' })).toBe(true)
+        expect(isSteeringSupportedForSession({ flavor: 'grok' })).toBe(true)
     })
 
     it('supports Cursor ACP sessions', () => {
@@ -140,7 +142,7 @@ describe('isSteeringSupportedForSession', () => {
 })
 
 describe('hasActiveSteeringTurn', () => {
-    it.each(['claude', 'codex', 'cursor', 'opencode'])('uses steeringActive rather than thinking for %s', (flavor) => {
+    it.each(['claude', 'codex', 'cursor', 'opencode', 'grok'])('uses steeringActive rather than thinking for %s', (flavor) => {
         expect(hasActiveSteeringTurn({ metadata: { flavor }, thinking: false,
             agentState: { steeringActive: true } })).toBe(true)
         expect(hasActiveSteeringTurn({ metadata: { flavor }, thinking: true,
@@ -182,7 +184,8 @@ describe('steering support table', () => {
     type Metadata = { flavor?: string | null; cursorSessionId?: string | null; cursorSessionProtocol?: 'acp' | 'stream-json' | null; agyProtocol?: 'acp' | null }
     function referenceSupportsSession(metadata?: Metadata | null): boolean {
         if (metadata?.flavor === 'claude' || metadata?.flavor === 'codex'
-            || metadata?.flavor === 'opencode' || metadata?.flavor === 'pi') return true
+            || metadata?.flavor === 'opencode' || metadata?.flavor === 'pi'
+            || metadata?.flavor === 'grok') return true
         if (metadata?.flavor === 'agy') return metadata.agyProtocol === 'acp'
         if (metadata?.flavor !== 'cursor') return false
         if (metadata.cursorSessionProtocol === 'stream-json') return false
@@ -191,7 +194,7 @@ describe('steering support table', () => {
     }
 
     const flavors = [
-        'claude', 'codex', 'cursor', 'opencode', 'pi', 'gemini', 'agy', 'unknown', '',
+        'claude', 'codex', 'cursor', 'opencode', 'pi', 'grok', 'gemini', 'agy', 'unknown', '',
         '__proto__', 'constructor', 'toString', null, undefined,
     ]
     const cursorShapes: Array<Pick<Metadata, 'cursorSessionId' | 'cursorSessionProtocol' | 'agyProtocol'>> = [

@@ -3,10 +3,11 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useTranslation } from '@/lib/use-translation'
 import { AgentFlavorIcon } from '@/components/AgentFlavorIcon'
-import { CheckIcon, CopyIcon, DownloadIcon } from '@/components/icons'
+import { CheckIcon, CopyIcon, DownloadIcon, FullscreenExitIcon, FullscreenIcon } from '@/components/icons'
 import { ZoomableLightbox } from '@/components/ZoomableLightbox'
 import { safeCopyToClipboard } from '@/lib/clipboard'
 import type { ShareTurnMetadataItem } from '@/lib/shareTurnMetadata'
+import { cn } from '@/lib/utils'
 
 type ShareTurnDialogProps = {
     isOpen: boolean
@@ -31,6 +32,24 @@ const SHARE_EXPORT_HORIZONTAL_PADDING = 40
 const SHARE_EXPORT_SCALE = 2
 const MAX_EXPORT_PIXELS = 24_000_000
 const SHARE_HIDDEN_CONTENT_SELECTOR = '[data-hapi-share-exclude="true"], .aui-reasoning-group'
+const SHARE_FULLSCREEN_STORAGE_KEY = 'hapi-share-preview-fullscreen'
+const SHARE_FULLSCREEN_VIEWPORT_HEIGHT = 'var(--tg-viewport-stable-height, var(--app-viewport-height, 100dvh))'
+
+function readShareFullscreenPreference(): boolean {
+    try {
+        return window.localStorage.getItem(SHARE_FULLSCREEN_STORAGE_KEY) === 'true'
+    } catch {
+        return false
+    }
+}
+
+function writeShareFullscreenPreference(value: boolean): void {
+    try {
+        window.localStorage.setItem(SHARE_FULLSCREEN_STORAGE_KEY, String(value))
+    } catch {
+        // Fullscreen still works when browser storage is unavailable.
+    }
+}
 
 function nextFrame(): Promise<void> {
     return new Promise((resolve) => {
@@ -684,6 +703,7 @@ export function ShareTurnDialog(props: ShareTurnDialogProps) {
     const [previewRevision, setPreviewRevision] = useState(0)
     const [canHideUserPrompt, setCanHideUserPrompt] = useState(false)
     const [hideUserPrompt, setHideUserPrompt] = useState(true)
+    const [isFullScreen, setIsFullScreen] = useState(readShareFullscreenPreference)
     const [previewImage, setPreviewImage] = useState<{
         src: string
         label: string
@@ -966,17 +986,67 @@ export function ShareTurnDialog(props: ShareTurnDialogProps) {
         }
     }
 
+    const toggleFullScreen = () => {
+        const nextFullScreen = !isFullScreen
+        setIsFullScreen(nextFullScreen)
+        writeShareFullscreenPreference(nextFullScreen)
+    }
+
     return (
         <Dialog open={props.isOpen} onOpenChange={(open) => { if (!open) props.onClose() }}>
             <DialogContent
-                className="flex max-h-[calc(100dvh-24px)] max-w-3xl flex-col overflow-hidden p-4 [&>button:last-child]:top-4"
+                className={cn(
+                    'flex flex-col overflow-hidden p-4',
+                    isFullScreen
+                        ? 'rounded-none'
+                        : 'max-h-[calc(100dvh-24px)] max-w-3xl'
+                )}
+                closeButtonClassName={isFullScreen
+                    ? 'top-[calc(1rem+env(safe-area-inset-top))] right-[calc(0.75rem+env(safe-area-inset-right))]'
+                    : 'top-4'}
+                style={isFullScreen ? {
+                    left: 0,
+                    top: 0,
+                    width: '100vw',
+                    maxWidth: 'none',
+                    height: SHARE_FULLSCREEN_VIEWPORT_HEIGHT,
+                    maxHeight: SHARE_FULLSCREEN_VIEWPORT_HEIGHT,
+                    paddingTop: 'calc(1rem + env(safe-area-inset-top))',
+                    paddingRight: 'calc(1rem + env(safe-area-inset-right))',
+                    paddingBottom: 'calc(1rem + env(safe-area-inset-bottom))',
+                    paddingLeft: 'calc(1rem + env(safe-area-inset-left))',
+                    transform: 'none',
+                    translate: '0 0'
+                } : undefined}
                 aria-describedby={undefined}
             >
+                <button
+                    type="button"
+                    data-hapi-share-control="fullscreen"
+                    onClick={toggleFullScreen}
+                    disabled={!ready || busy !== null}
+                    className="absolute left-3 top-4 flex h-8 w-8 items-center justify-center rounded-full text-[var(--app-hint)] transition-colors hover:bg-[var(--app-subtle-bg)] hover:text-[var(--app-fg)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--app-link)] disabled:pointer-events-none disabled:opacity-40"
+                    style={isFullScreen ? {
+                        top: 'calc(1rem + env(safe-area-inset-top))',
+                        left: 'calc(0.75rem + env(safe-area-inset-left))'
+                    } : undefined}
+                    aria-label={t(isFullScreen ? 'shareTurn.exitFullscreenPreview' : 'shareTurn.fullscreenPreview')}
+                    title={t(isFullScreen ? 'shareTurn.exitFullscreenPreview' : 'shareTurn.fullscreenPreview')}
+                >
+                    {isFullScreen
+                        ? <FullscreenExitIcon className="h-4 w-4" />
+                        : <FullscreenIcon className="h-4 w-4" />}
+                </button>
                 <DialogHeader className="min-h-8 shrink-0 justify-center !px-10 text-center sm:text-center">
                     <DialogTitle>{t('shareTurn.title')}</DialogTitle>
                 </DialogHeader>
 
-                <div ref={previewViewportRef} className="mt-3 min-h-0 max-h-[58dvh] overflow-auto rounded-2xl border border-[var(--app-border)] bg-[var(--app-bg)] p-2 sm:max-h-[65dvh] sm:p-3">
+                <div ref={previewViewportRef} className={cn(
+                    'hapi-share-preview-scroll mt-3 min-h-0 overflow-auto rounded-2xl border border-[var(--app-border)] bg-[var(--app-bg)] p-2 sm:p-3',
+                    isFullScreen
+                        ? 'flex-1 max-h-none [scrollbar-gutter:stable_both-edges]'
+                        : 'max-h-[58dvh] sm:max-h-[65dvh]'
+                )}>
                     <div
                         ref={captureRef}
                         onClick={handlePreviewClick}
@@ -1033,6 +1103,7 @@ export function ShareTurnDialog(props: ShareTurnDialogProps) {
                                                 role={item.showIcon !== false && item.showText === false ? 'img' : undefined}
                                                 aria-label={item.showIcon !== false && item.showText === false ? item.text : undefined}
                                                 className={`inline-flex items-center gap-1 ${item.showIcon !== false && item.showText === false ? '-mr-2' : ''}`}
+                                                title={item.title ?? undefined}
                                             >
                                                 {item.showIcon !== false ? (
                                                     <AgentFlavorIcon
@@ -1044,7 +1115,7 @@ export function ShareTurnDialog(props: ShareTurnDialogProps) {
                                                 {item.showText !== false ? item.text : null}
                                             </span>
                                         ) : (
-                                            <span key={item.key} title={item.title} className={item.key === 'fastMode' ? 'text-[#34C759]' : undefined}>
+                                            <span key={item.key} title={item.title ?? undefined} className={item.key === 'fastMode' ? 'text-[#34C759]' : undefined}>
                                                 {item.text}
                                             </span>
                                         ))}

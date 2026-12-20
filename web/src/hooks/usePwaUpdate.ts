@@ -1,4 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+
+import {
+    cleanupClientStaticCachesOnVersionChange,
+    getSafeCacheStorage,
+    getSafeLocalStorage,
+} from '@/lib/swStaticCache'
 
 export const PWA_UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000
 export const PWA_UPDATING_INDICATOR_MS = 800
@@ -87,7 +93,39 @@ export function usePwaUpdate() {
     const [updating, setUpdating] = useState(false)
     const [updateFailed, setUpdateFailed] = useState(false)
 
+    const registrationRef = useRef<Promise<ServiceWorkerRegistration> | null>(null)
+    const checkForUpdates = useCallback(async () => {
+        try {
+            const registration = await registrationRef.current
+            if (!registration) return false
+            await registration.update()
+            return true
+        } catch {
+            return false
+        }
+    }, [])
+
     useEffect(() => {
+        if (typeof window !== 'undefined') {
+            const appVersion = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.0.0'
+            let scope: string | undefined
+            try {
+                scope = new URL(import.meta.env.BASE_URL || '/', window.location.origin).href
+            } catch {
+                scope = undefined
+            }
+            const serviceWorker = typeof navigator !== 'undefined' && 'serviceWorker' in navigator
+                ? navigator.serviceWorker
+                : null
+            void cleanupClientStaticCachesOnVersionChange({
+                appVersion,
+                scope,
+                storage: getSafeLocalStorage(),
+                cacheStorage: getSafeCacheStorage(),
+                serviceWorker,
+            })
+        }
+
         if (!('serviceWorker' in navigator)) {
             return
         }
@@ -129,9 +167,11 @@ export function usePwaUpdate() {
         }
 
         const workerUrl = `${import.meta.env.BASE_URL}${import.meta.env.DEV ? 'dev-sw.js?dev-sw' : 'sw.js'}`
-        void serviceWorker.register(workerUrl, {
+        const pending = serviceWorker.register(workerUrl, {
             type: import.meta.env.DEV ? 'module' : 'classic',
-        }).then((registration) => {
+        })
+        registrationRef.current = pending
+        void pending.then((registration) => {
             if (disposed) {
                 return
             }
@@ -165,6 +205,7 @@ export function usePwaUpdate() {
 
         return () => {
             disposed = true
+            registrationRef.current = null
             cleanupChecks?.()
             window.clearTimeout(activationTimer)
             window.clearTimeout(activationTimeout)
@@ -173,5 +214,5 @@ export function usePwaUpdate() {
         }
     }, [])
 
-    return { updating, updateFailed }
+    return { updating, updateFailed, checkForUpdates }
 }

@@ -3,7 +3,7 @@ import { hasRunningAttachedJob } from '@/lib/sessionInProgress'
 import { isMentionableSession, SESSION_MENTION_DRAG_MIME } from '@/lib/sessionReference'
 import { getSessionBlockedState } from '@/lib/sessionAttention'
 import { usePlatform } from '@/hooks/usePlatform'
-import { useSessionActions } from '@/hooks/mutations/useSessionActions'
+import { useSessionActions, usePendingSessionArchives, usePendingSessionParks } from '@/hooks/mutations/useSessionActions'
 import { UnblockReasonDialog } from '@/components/UnblockReasonDialog'
 import {
     BLOCKED_ALERT_PULSE_MS,
@@ -14,7 +14,7 @@ import { playBlockedAlertSound, unlockBlockedAlertAudioContext } from '@/lib/blo
 import { safeCopyToClipboard } from '@/lib/clipboard'
 import { ProjectAppearance } from '@/components/ProjectAppearance'
 import { useProjectPreferences } from '@/hooks/useProjectPreferences'
-import { SessionItemActions } from '@/components/SessionItemActions'
+import { SessionListItemActions } from '@/components/SessionItemActions'
 import { SESSION_LIST_ITEM_CLASS, SessionWorkingIcon } from '@/components/SessionRowLayout'
 import type { SessionGroup as ChatGroup } from '@hapi/protocol'
 import { SessionGroupRows } from '@/components/SessionGroups'
@@ -1691,6 +1691,8 @@ function sidebarBlocker(session: SessionSummary, now: number) {
 }
 
 function SessionItem(props: {
+    isArchiving: boolean
+    isParking: boolean
     session: SessionSummary
     onSelect: (sessionId: string) => void
     showPath?: boolean
@@ -1762,7 +1764,7 @@ function SessionItem(props: {
         Boolean(attention),
         hasScheduleTooltip
     )
-    return <SessionItemActions session={s} api={api} onSelect={onSelect}
+    return <SessionListItemActions isArchiving={props.isArchiving} isParking={props.isParking} session={s} api={api} onSelect={onSelect}
         onMarkUnblocked={blocked && requestUnblock ? () => requestUnblock({
             sessionId: s.id, title: getSessionTitle(s), at: blocked.at, key: blocked.key,
             note: blocked.note
@@ -1808,7 +1810,7 @@ function SessionItem(props: {
                 />
             </button>
         )}
-    </SessionItemActions>
+    </SessionListItemActions>
 }
 
 type PullToRefreshState = 'idle' | 'pulling' | 'ready'
@@ -2535,8 +2537,12 @@ export function SessionList(props: {
             ?? defaultProjectPreference(projectMenu.machineId, projectMenu.directory)
         : null
 
+    const archivingIds = usePendingSessionArchives()
+    const parkingIds = usePendingSessionParks()
     const renderSessionRow = (s: SessionSummary, key?: string, timeBasis: SessionActivityTimeBasis = 'agent') => (
         <SessionItem
+            isArchiving={archivingIds.has(s.id)}
+            isParking={parkingIds.has(s.id)}
             key={key ?? s.id}
             session={s}
             onSelect={props.onSelect}
@@ -2795,6 +2801,8 @@ export function SessionList(props: {
                                     />
                                 ) : null}
                                 <SessionItem
+                                    isArchiving={archivingIds.has(s.id)}
+                                    isParking={parkingIds.has(s.id)}
                                     project={sessionProject(s)}
                                     session={s}
                                     onSelect={props.onSelect}
@@ -3653,6 +3661,8 @@ export function SessionList(props: {
                                     {renderChatGroups(chatGroupSections.pinned)}
                                     {globalPinnedSessions.map((s) => (
                                         <SessionItem
+                                            isArchiving={archivingIds.has(s.id)}
+                                            isParking={parkingIds.has(s.id)}
                                             key={s.id}
                                             session={s}
                                             onSelect={props.onSelect}

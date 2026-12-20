@@ -107,6 +107,7 @@ A manual rename protects the title with `metadata.nameLock: 'user'`. Agents can 
 
 - Git status view (staged/unstaged files).
 - File search with ripgrep.
+- In the Directories tab, right-click or long-press a file or folder to copy its path or add it to the chat composer. The workspace root uses `.` as its relative path. Absolute paths are available when the session has a working directory.
 - Navigate to file viewer.
 
 ### File viewer (`src/routes/sessions/file.tsx`)

@@ -7,6 +7,7 @@
     "types": "./src/index.ts",
     "exports": {
         ".": "./src/index.ts",
+        "./backgroundWork": "./src/backgroundWork.ts",
         "./apiTypes": "./src/apiTypes.ts",
         "./forkBoundary": "./src/forkBoundary.ts",
         "./localTranscript": "./src/localTranscript.ts",
@@ -26,6 +27,7 @@
         "./sessionExport": "./src/sessionExport.ts",
         "./sessionLifecycle": "./src/sessionLifecycle.ts",
         "./sessionTitle": "./src/sessionTitle.ts",
+        "./peerDisplayTitle": "./src/peerDisplayTitle.ts",
         "./types": "./src/types.ts",
         "./voice": "./src/voice.ts",
         "./voicePickerCatalog": "./src/voicePickerCatalog.ts",

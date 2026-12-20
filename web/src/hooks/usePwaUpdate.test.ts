@@ -232,6 +232,17 @@ describe('usePwaUpdate', () => {
         vi.useRealTimers()
     })
 
+    it('checks manually between automatic checks and reports offline failures', async () => {
+        const registration = createRegistration()
+        const { result } = await mountWithRegistration(registration)
+        const update = vi.mocked(registration.update)
+        update.mockClear()
+        await expect(result.current.checkForUpdates()).resolves.toBe(true)
+        update.mockRejectedValueOnce(new Error('offline'))
+        await expect(result.current.checkForUpdates()).resolves.toBe(false)
+        expect(update).toHaveBeenCalledTimes(2)
+    })
+
     it('does not interrupt a fresh install with a waiting worker and no controller', async () => {
         const worker = createWorker()
         const { result } = await mountWithRegistration(createRegistration(worker))

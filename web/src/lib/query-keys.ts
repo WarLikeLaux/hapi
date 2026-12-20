@@ -67,4 +67,5 @@ export const queryKeys = {
     klipyAvailability: ['klipy-availability'] as const,
     klipyCategories: ['klipy-categories'] as const,
     features: ['features'] as const,
+    githubCredential: ['github-credential'] as const,
 }

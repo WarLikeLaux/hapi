@@ -323,6 +323,25 @@ describe('mobile initial scroll settling', () => {
         expect(onViewModeChange).toHaveBeenLastCalledWith('history')
     })
 
+    it.each([702, 701.5])('keeps gentle upward wheel steps after following the tail at %s', (start) => {
+        const { viewport, onViewModeChange } = renderThread()
+        act(() => { vi.advanceTimersByTime(2_000) })
+        if (start < 702) {
+            fireEvent.wheel(viewport, { deltaY: -102 })
+            viewport.scrollTop = 600
+            fireEvent.scroll(viewport)
+            viewport.scrollTop = start
+            fireEvent.scroll(viewport)
+        }
+        for (let step = 0; step < 10; step++) {
+            fireEvent.wheel(viewport, { deltaY: -0.5 })
+            viewport.scrollTop -= 0.5
+            fireEvent.scroll(viewport)
+        }
+        expect(viewport.scrollTop).toBe(start - 5)
+        expect(onViewModeChange).toHaveBeenLastCalledWith('history')
+    })
+
     it('still allows an explicit upward gesture after initial settling ends', () => {
         const { viewport, onViewModeChange } = renderThread()
         act(() => {

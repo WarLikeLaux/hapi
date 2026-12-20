@@ -288,6 +288,8 @@ export const MetadataSchema = z.object({
     // reused by another process.
     hostStartMarker: z.string().optional(),
     hapiMcpUrl: z.string().url().optional(),
+    /** Durable shell display-links loopback; survives MCP bridge handoffs. */
+    hapiDisplayLinksUrl: z.string().url().optional(),
     startedBy: z.enum(['runner', 'terminal']).optional(),
     // Durable user intent for cold-start recovery. Explicit archive/stop writes
     // false; a later runner-backed resume writes true again.
@@ -456,6 +458,8 @@ export const AgentStateRequestSchema = z.object({
     // Correlation only; replies use the request map key, never this tool id.
     toolCallId: z.string().optional(),
     arguments: z.unknown(),
+    // The producer matched this input to an observed transcript tool call.
+    inputInTranscript: z.boolean().optional(),
     createdAt: z.number().nullish()
 })
 
@@ -465,6 +469,8 @@ export const AgentStateCompletedRequestSchema = z.object({
     tool: z.string(),
     toolCallId: z.string().optional(),
     arguments: z.unknown(),
+    // The producer matched this input to an observed transcript tool call.
+    inputInTranscript: z.boolean().optional(),
     createdAt: z.number().nullish(),
     completedAt: z.number().nullish(),
     status: z.enum(['canceled', 'denied', 'approved', 'resolved']),
@@ -638,7 +644,8 @@ export type DecryptedMessage = z.infer<typeof DecryptedMessageSchema>
 export const BackgroundTaskSchema = z.object({
     id: z.string(),
     type: z.string(),
-    description: z.string()
+    description: z.string(),
+    callId: z.string().optional()
 })
 
 export type BackgroundTask = z.infer<typeof BackgroundTaskSchema>

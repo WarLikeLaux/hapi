@@ -31,8 +31,15 @@ export function usePendingSessionStops(): ReadonlySet<string> {
     })
 }
 
+export function usePendingSessionArchives(): ReadonlySet<string> {
+    return usePendingSessionIds({
+        mutationKey: sessionArchiveKey,
+        predicate: mutation => mutation.options.mutationKey?.length === 2,
+    })
+}
+
 export function usePendingSessionParks(): ReadonlySet<string> {
-    return usePendingSessionIds({ mutationKey: sessionParkKey })
+    return usePendingSessionIds({ mutationKey: sessionParkKey, predicate: mutation => mutation.options.mutationKey?.length === 2 })
 }
 
 export function useIsSessionParking(sessionId: string): boolean {

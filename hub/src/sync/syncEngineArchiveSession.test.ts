@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach } from 'bun:test'
+import { describe, expect, it, beforeEach, afterEach } from 'bun:test'
 import { Store } from '../store'
 import { RpcRegistry } from '../socket/rpcRegistry'
 import { SyncEngine } from './syncEngine'
@@ -132,6 +132,14 @@ describe('SyncEngine.archiveSession runner reaping (#1910)', () => {
         cache().reconcileKeepaliveIdle(Date.now() + 86_400_000, 1)
         expect(cache().getSession(sessionId)?.active).toBe(false)
         expect(cache().getSession(sessionId)?.metadata?.lifecycleState).toBe('archived')
+    })
+
+    afterEach(() => {
+        // stop() before close: SyncEngine's 5s inactivity tick otherwise
+        // outlives the store and throws "Cannot use a closed database"
+        // between tests (tiann/hapi#2970).
+        engine.stop()
+        store.close()
     })
 
     it('keeps a hub archive deletable after a late thinking heartbeat, and accepts an explicit reopen', async () => {
@@ -452,6 +460,9 @@ describe('SyncEngine.archiveSession runner reaping (#1910)', () => {
                 })
             })
         }
+        // Replace the beforeEach engine with an io-wired one; stop the prior
+        // tick first so it cannot fire against this store after close (#2970).
+        engine.stop()
         engine = new SyncEngine(store, io as never, new RpcRegistry(), { broadcast() {} } as never)
         const sessionId = insertActiveSession('sess-hub-archive-socket')
         setKillSessionOk()
