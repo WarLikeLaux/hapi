@@ -3524,8 +3524,11 @@ describe('NewSession launch preferences', () => {
         expect(screen.getByRole('button', { name: 'Fable 5' })).toBeVisible()
         view.unmount()
         render(form)
-        expect(await screen.findByRole('button', { name: 'Fable 5' })).toHaveAttribute('aria-pressed', 'true')
-        expect(screen.getByRole('button', { name: 'High' })).toHaveAttribute('aria-pressed', 'true')
+        await screen.findByRole('button', { name: 'Fable 5' })
+        await waitFor(() => {
+            expect(screen.getByRole('button', { name: 'Fable 5' })).toHaveAttribute('aria-pressed', 'true')
+            expect(screen.getByRole('button', { name: 'High' })).toHaveAttribute('aria-pressed', 'true')
+        })
         fireEvent.click(screen.getByRole('button', { name: 'Manage models' }))
         fireEvent.click(toggle())
         await waitFor(() => expect(toggle()).not.toBeChecked())
