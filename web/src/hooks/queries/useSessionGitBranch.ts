@@ -34,7 +34,7 @@ function useSessionGitInfo(
         queryKey: queryKeys.gitBranch(cacheScope),
         queryFn: async () => {
             if (!api || typeof api.getGitStatus !== 'function') return null
-            const result = await api.getGitStatus(sessionId)
+            const result = await api.getGitStatus(sessionId, true)
             if (!result.success) {
                 throw new Error(result.error ?? result.stderr ?? 'Git branch unavailable')
             }
@@ -45,13 +45,13 @@ function useSessionGitInfo(
             }
         },
         enabled: Boolean(enabled && api && typeof api.getGitStatus === 'function'),
-        staleTime: 5_000,
+        staleTime: 15_000,
         // A session rooted outside any git repo (e.g. ~/code itself) fails
-        // every poll with "not a git repository". Stop the 10s interval for
+        // every poll with "not a git repository". Stop the interval for
         // those so they don't spam git-status RPCs forever; transient errors
         // keep polling.
         refetchInterval: (query) =>
-            shouldKeepPollingGitBranch(active, query.state.error) ? 10_000 : false,
+            shouldKeepPollingGitBranch(active, query.state.error) ? 30_000 : false,
         retry: false,
     }).data ?? null
 }

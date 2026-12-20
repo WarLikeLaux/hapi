@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js'
+import { EventEmitter } from 'node:events'
 import { writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -806,6 +807,24 @@ describe('startHappyServer dynamic link_pr awareness', () => {
             sendClaudeSessionMessage: vi.fn()
         } as unknown as ApiSessionClient
     }
+
+    it('uses the socket flag for new and idle clients without HTTP feature polling', async () => {
+        const events = new EventEmitter()
+        let enabled = false
+        const session = Object.assign(events, sessionClient())
+        Object.defineProperty(session, 'githubPrAwareness', { get: () => enabled })
+        mockFetchGithubPrAwarenessEnabled.mockClear()
+        const server = await startHappyServer(session, { awarenessPollMs: 20, syncLinkPrOnRequest: false })
+        stopServer = server.stop
+        mcp = new Client({ name: 'hapi-awareness-socket', version: '1.0.0' })
+        await mcp.connect(new StreamableHTTPClientTransport(new URL(server.url)))
+        expect((await mcp.listTools()).tools.map(t => t.name)).not.toContain('link_pr')
+        enabled = true
+        session.emit('github-pr-awareness', true)
+        await new Promise(resolve => setTimeout(resolve, 50))
+        expect((await mcp.listTools()).tools.map(t => t.name)).toContain('link_pr')
+        expect(mockFetchGithubPrAwarenessEnabled).not.toHaveBeenCalled()
+    })
 
     it('toggles link_pr list visibility without dropping the MCP session', async () => {
         mockFetchGithubPrAwarenessEnabled.mockResolvedValue(false)

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'bun:test'
 import { AGENT_MESSAGE_PAYLOAD_TYPE } from '@hapi/protocol'
 import { getToolCallId } from '@hapi/protocol/messages'
+import { Database } from 'bun:sqlite'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Store } from './index'
 
 function makeStore(): Store {
@@ -92,6 +96,54 @@ function claudeUserContent(blocks: unknown[], extra: Record<string, unknown> = {
 }
 
 describe('getLiveToolWork', () => {
+    it('invalidates cached work when another SQLite connection changes the tail', () => {
+        const dir = mkdtempSync(join(tmpdir(), 'hapi-live-work-'))
+        const path = join(dir, 'hub.db')
+        const store = new Store(path)
+        const other = new Database(path)
+        try {
+            const id = makeSession(store, 'external').id
+            store.messages.addMessage(id, toolCallContent('unfinished'))
+            expect(store.messages.getLiveToolWork(id)).toBe(true)
+            other.run('DELETE FROM messages WHERE session_id = ?', [id])
+            expect(store.messages.getLiveToolWork(id)).toBe(false)
+        } finally {
+            other.close()
+            store.close()
+            rmSync(dir, { recursive: true, force: true })
+        }
+    })
+
+    it('reuses unchanged tails and invalidates on edits, moves and deletes, including rollback', () => {
+        const store = makeStore()
+        try {
+            const db = (store as unknown as { db: Database }).db
+            const a = makeSession(store, 'a').id
+            const b = makeSession(store, 'b').id
+            store.messages.addMessage(a, toolCallContent('pending'))
+            const live = (id: string) => store.messages.getLiveToolWork(id)
+            expect(live(a)).toBe(true)
+            expect(live(b)).toBe(false)
+            const changes = () => db.query('SELECT total_changes()').values()[0][0]
+            const before = changes()
+            expect(live(a)).toBe(true)
+            expect(live(b)).toBe(false)
+            expect(changes()).toBe(before)
+            db.run('BEGIN')
+            db.run('UPDATE messages SET content = ? WHERE session_id = ?', [JSON.stringify(agentMessageContent('done')), a])
+            expect(live(a)).toBe(false)
+            db.run('ROLLBACK')
+            expect(live(a)).toBe(true)
+            db.run('UPDATE messages SET session_id = ? WHERE session_id = ?', [b, a])
+            expect(live(a)).toBe(false)
+            expect(live(b)).toBe(true)
+            db.run('DELETE FROM messages WHERE session_id = ?', [b])
+            expect(live(b)).toBe(false)
+        } finally {
+            store.close()
+        }
+    })
+
     it('reports open ACP tool calls until their result lands', () => {
         const store = makeStore()
         const session = makeSession(store, 'live-work-acp-open')

@@ -1883,6 +1883,46 @@ describe('ApiSessionClient metadata cancellation and reconnect ordering', () => 
         expect(handlerCalls).toBe(callsAtClose)
     })
 
+    it('refreshes PR awareness from the socket and forgets it on disconnect', () => {
+        socketHarness.sockets.length = 0
+        const client = new ApiSessionClient('token', createSession())
+        const socket = socketHarness.sockets[0]!
+        const changed = vi.fn()
+        client.on('github-pr-awareness', changed)
+        socket.trigger('github-pr-awareness', true)
+        expect(client.githubPrAwareness).toBe(true)
+        expect(changed).toHaveBeenCalledWith(true)
+        socket.trigger('disconnect', 'transport close')
+        expect(client.githubPrAwareness).toBeUndefined()
+        socket.trigger('github-pr-awareness', false)
+        expect(client.githubPrAwareness).toBe(false)
+        client.close()
+    })
+
+    it('retries a lost agent state ACK and releases the lock for subsequent updates', async () => {
+        vi.useFakeTimers()
+        socketHarness.sockets.length = 0
+        const client = new ApiSessionClient('token', createSession())
+        try {
+            const socket = socketHarness.sockets[0]!
+            const values: boolean[] = []
+            socket.emitWithAckImpl = async (event, payload) => {
+                if (event !== 'update-state') return {}
+                const request = payload as { expectedVersion: number; agentState: { controlledByUser: boolean } }
+                values.push(request.agentState.controlledByUser)
+                if (values.length === 1) return new Promise<never>(() => {})
+                return { result: 'success', version: request.expectedVersion + 1, agentState: request.agentState }
+            }
+            client.updateAgentState(state => ({ ...state, controlledByUser: true }))
+            client.updateAgentState(state => ({ ...state, controlledByUser: false }))
+            await vi.advanceTimersByTimeAsync(6_500)
+            expect(values).toEqual([true, true, false])
+        } finally {
+            client.close()
+            vi.useRealTimers()
+        }
+    })
+
     it('retries timed-out updateMetadata ack, releases metadataLock, and allows subsequent writes', async () => {
         vi.useFakeTimers()
         try {

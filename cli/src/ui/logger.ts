@@ -83,9 +83,7 @@ class Logger {
     maxStringLength: number = 100,
     maxArrayLength: number = 10,
   ): void {
-    if (!process.env.DEBUG) {
-      this.debug(`In production, skipping message inspection`)
-    }
+    if (!process.env.DEBUG) return
 
     // Some of our messages are huge, but we still want to show them in the logs
     const truncateStrings = (obj: unknown): unknown => {
@@ -96,7 +94,7 @@ class Logger {
       }
       
       if (Array.isArray(obj)) {
-        const truncatedArray = obj.map(item => truncateStrings(item)).slice(0, maxArrayLength)
+        const truncatedArray = obj.slice(0, maxArrayLength).map(item => truncateStrings(item))
         if (obj.length > maxArrayLength) {
           truncatedArray.push(`... [truncated array for logs up to ${maxArrayLength} items]` as unknown)
         }

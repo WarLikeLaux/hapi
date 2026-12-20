@@ -154,7 +154,7 @@ const MATERIALIZATION_RETRY_MAX_MS = 30_000
 // Cadence for periodic in-turn workspace-changes stats events. Stats only
 // (no diff text) keep these cheap; the full diff is fetched on demand.
 const WORKSPACE_CHANGES_POLL_INTERVAL_MS = 15_000
-const UPDATE_METADATA_ACK_TIMEOUT_MS = 5_000
+const UPDATE_ACK_TIMEOUT_MS = 5_000
 
 function isTransientMaterializationError(error: unknown): boolean {
     if (!axios.isAxiosError(error)) {
@@ -202,6 +202,9 @@ function hasSameJsonValue(left: unknown, right: unknown): boolean {
 }
 
 export class ApiSessionClient extends EventEmitter {
+    private prAwareness: boolean | undefined
+    get githubPrAwareness(): boolean | undefined { return this.prAwareness }
+
     private reconnectHandler: ((metadataRefreshed?: boolean) => void) | null = null
     onReconnect(handler: ((metadataRefreshed?: boolean) => void) | null): void { this.reconnectHandler = handler }
     setHapiTitleToolAvailable(available: boolean): void {
@@ -352,7 +355,7 @@ export class ApiSessionClient extends EventEmitter {
             path: '/socket.io/',
             reconnection: true,
             reconnectionAttempts: Infinity,
-            reconnectionDelay: 1000,
+            reconnectionDelay: 1000 + Math.floor(Math.random() * 1000),
             reconnectionDelayMax: 5000,
             transports: ['websocket'],
             autoConnect: false,
@@ -420,7 +423,12 @@ if (isReconnect) {
             this.rpcHandlerManager.cancelRequest(requestId)
         })
 
+        this.socket.on('github-pr-awareness', enabled => {
+            this.prAwareness = enabled === true
+            this.emit('github-pr-awareness', this.prAwareness)
+        })
         this.socket.on('disconnect', (reason) => {
+            this.prAwareness = undefined
             this.emittedBusyForCurrentThinking = false
             logger.debug('[API] Socket disconnected:', reason)
             this.rpcHandlerManager.onSocketDisconnect()
@@ -1844,7 +1852,7 @@ if (isReconnect) {
 
                 let answer: unknown
                 try {
-                    answer = await this.socket.timeout(UPDATE_METADATA_ACK_TIMEOUT_MS).emitWithAck('update-metadata', {
+                    answer = await this.socket.timeout(UPDATE_ACK_TIMEOUT_MS).emitWithAck('update-metadata', {
                         sid: this.sessionId,
                         expectedVersion: this.metadataVersion,
                         metadata: updated,
@@ -1923,15 +1931,18 @@ if (isReconnect) {
         }
         this.agentStateLock.inLock(async () => {
             await backoff(async () => {
+                if (this.isClosed() || this.hubArchived) return
+                if (!this.socket.connected) throw new Error('Socket not connected')
                 const current = this.agentState ?? ({} as AgentState)
                 const updated = handler(current)
 
-                const answer = await this.socket.emitWithAck('update-state', {
+                const answer = await this.socket.timeout(UPDATE_ACK_TIMEOUT_MS).emitWithAck('update-state', {
                     sid: this.sessionId,
                     expectedVersion: this.agentStateVersion,
                     agentState: updated
                 }) as unknown
 
+                if (this.isClosed() || this.hubArchived) return
                 applyVersionedAck(answer, {
                     valueKey: 'agentState',
                     parseValue: (value) => {

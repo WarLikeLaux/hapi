@@ -1,7 +1,6 @@
 import { Hono } from 'hono'
 import { compress } from 'hono/compress'
 import { cors } from 'hono/cors'
-import { logger } from 'hono/logger'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { existsSync, statSync, readdirSync, readFileSync } from 'node:fs'
@@ -407,7 +406,14 @@ export function createWebApp(options: {
 }): Hono<WebAppEnv> {
     const app = new Hono<WebAppEnv>()
 
-    app.use('*', logger())
+    // EventSource credentials and search terms travel in the query string.
+    // Log the raw pathname only, including for errors and unknown routes.
+    app.use('*', async (c, next) => {
+        const path = new URL(c.req.url).pathname
+        const start = performance.now()
+        await next()
+        console.log(`--> ${c.req.method} ${path} ${c.res.status} ${Math.round(performance.now() - start)}ms`)
+    })
 
     const configuration = getConfiguration()
     const corsOrigins = options.corsOrigins ?? configuration.corsOrigins
@@ -499,10 +505,14 @@ export function createWebApp(options: {
     app.route('/api', createBindRoutes(options.jwtSecret, options.store))
 
     app.use('/api/*', createAuthMiddleware(options.jwtSecret))
-    app.route('/api', createFeaturesRoutes())
+    app.route('/api', createFeaturesRoutes(undefined, enabled => {
+        options.getSyncEngine()?.publishGithubPrAwareness(enabled)
+    }))
     app.route('/api', createEventsRoutes(options.getSseManager, options.getSyncEngine, options.getVisibilityTracker))
     app.route('/api', createGroupsRoutes(options.getSyncEngine))
-    app.route('/api', createSessionsRoutes(options.getSyncEngine))
+    app.route('/api', createSessionsRoutes(options.getSyncEngine, {
+        countUnreadConversations: namespace => options.messengerManager.countUnreadConversations(namespace)
+    }))
     app.route('/api', createEditorRoutes(options.getSyncEngine))
     app.route('/api', createSessionReceiptRoutes(options.getSyncEngine))
     app.route('/api', createMessagesRoutes(options.getSyncEngine))

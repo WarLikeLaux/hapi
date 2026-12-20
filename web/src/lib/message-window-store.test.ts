@@ -339,6 +339,49 @@ function makeToolMessages(count: number, firstSeq: number): DecryptedMessage[] {
 }
 
 describe('message tail synchronization', () => {
+    it('aborts only after the last reader leaves and discards trailing syncs', async () => {
+        const id = sessionId('last-reader')
+        const off = subscribeMessageWindow(id, () => {})
+        const another = subscribeMessageWindow(id, () => {})
+        const getMessages = vi.fn<ApiClient['getMessages']>((_, { signal }) => new Promise((_, reject) => {
+            signal!.addEventListener('abort', () => reject(signal!.reason))
+        }))
+        const api = createApi(getMessages)
+        const syncing = syncTailMessages(api, id)
+        const trailing = syncTailMessages(api, id, { ensureAfterCurrent: true })
+        const signal = getMessages.mock.calls[0][1].signal!
+        off()
+        await Promise.resolve()
+        expect(signal.aborted).toBe(false)
+        another()
+        const remounted = subscribeMessageWindow(id, () => {})
+        await Promise.resolve()
+        expect(signal.aborted).toBe(false)
+        remounted()
+        await Promise.resolve()
+        expect(signal.aborted).toBe(true)
+        await Promise.all([syncing, trailing])
+        expect(getMessages).toHaveBeenCalledOnce()
+        expect(getMessageWindowState(id)).toMatchObject({ isSyncingTail: false, warning: null })
+    })
+
+    it('aborts an older page when tail reconciliation takes ownership', async () => {
+        const id = sessionId('abort-older')
+        const messages = coverageTail(makeToolMessages(46, 14), 10)
+        const getMessages = vi.fn<ApiClient['getMessages']>()
+            .mockResolvedValueOnce(latestResponse(messages, { hasMore: true, nextBeforeAt: 10, nextBeforeSeq: 10 }))
+            .mockImplementationOnce((_, { signal }) => new Promise((_, reject) => {
+                signal!.addEventListener('abort', () => reject(signal!.reason))
+            }))
+            .mockResolvedValueOnce(latestResponse(messages))
+        const api = createApi(getMessages)
+        await syncTailMessages(api, id)
+        const older = fetchOlderMessages(api, id)
+        await syncTailMessages(api, id)
+        expect(getMessages.mock.calls[1][1].signal?.aborted).toBe(true)
+        expect(await older).toEqual({ kind: 'stopped', reason: 'invalidated' })
+    })
+
     it('requests only 50 latest records when the initial exchanges already fit', async () => {
         const id = sessionId('cold-initial-page')
         const tail = coverageTail(makeToolMessages(46, 14), 10)
@@ -351,13 +394,13 @@ describe('message tail synchronization', () => {
 
         await syncTailMessages(api, id)
 
-        expect(getMessages.mock.calls).toEqual([[id, { limit: 50 }]])
+        expect(getMessages.mock.calls).toEqual([[id, { signal: expect.any(AbortSignal), limit: 50 }]])
         expect(getMessageWindowState(id).hasMore).toBe(true)
         expect(getMessageWindowState(id).messages).toHaveLength(50)
 
         await fetchOlderMessages(api, id)
 
-        expect(getMessages.mock.calls[1]).toEqual([id, { beforeAt: 10, beforeSeq: 10, limit: 200 }])
+        expect(getMessages.mock.calls[1]).toEqual([id, { signal: expect.any(AbortSignal), beforeAt: 10, beforeSeq: 10, limit: 200 }])
         expect(getMessageWindowState(id).messages[0]?.id).toBe('user-0')
         expect(getMessageWindowState(id).messages.at(-1)?.id).toBe('tool-59')
     })
@@ -380,9 +423,9 @@ describe('message tail synchronization', () => {
         await syncTailMessages(api, id)
 
         expect(getMessages.mock.calls).toEqual([
-            [id, { limit: 50 }],
-            [id, { beforeAt: 205_000, beforeSeq: 205, limit: 200 }],
-            [id, { beforeAt: 5_000, beforeSeq: 5, limit: 200 }],
+            [id, { signal: expect.any(AbortSignal), limit: 50 }],
+            [id, { signal: expect.any(AbortSignal), beforeAt: 205_000, beforeSeq: 205, limit: 200 }],
+            [id, { signal: expect.any(AbortSignal), beforeAt: 5_000, beforeSeq: 5, limit: 200 }],
         ])
         const state = getMessageWindowState(id)
         expect(state.messages.slice(0, 4)).toEqual(exchanges)
@@ -415,8 +458,8 @@ describe('message tail synchronization', () => {
         await syncTailMessages(api, id)
 
         expect(getMessages.mock.calls).toEqual([
-            [id, { afterAt: 54_000, afterSeq: 54, untilAt: null, untilSeq: null, epoch: 1, limit: 200 }],
-            [id, { beforeAt: 5_000, beforeSeq: 5, limit: 200 }],
+            [id, { signal: expect.any(AbortSignal), afterAt: 54_000, afterSeq: 54, untilAt: null, untilSeq: null, epoch: 1, limit: 200 }],
+            [id, { signal: expect.any(AbortSignal), beforeAt: 5_000, beforeSeq: 5, limit: 200 }],
         ])
         const state = getMessageWindowState(id)
         expect(state.messages.slice(0, 4)).toEqual(exchanges)
@@ -508,7 +551,7 @@ describe('message tail synchronization', () => {
 
         const syncing = syncTailMessages(api, id)
         await vi.waitFor(() => expect(getMessages).toHaveBeenCalledTimes(2))
-        expect(getMessages.mock.calls[1]?.[1]).toEqual({ limit: 50 })
+        expect(getMessages.mock.calls[1]?.[1]).toEqual({ signal: expect.any(AbortSignal), limit: 50 })
 
         response.resolve(latestResponse([latest], { epoch: 2 }))
         await syncing
@@ -546,6 +589,7 @@ describe('message tail synchronization', () => {
         expect(getMessageWindowState(id).isSyncingTail).toBe(true)
         await vi.waitFor(() => expect(getMessages).toHaveBeenCalledTimes(1))
         expect(getMessages.mock.calls[0]?.[1]).toEqual({
+            signal: expect.any(AbortSignal),
             afterAt: 39_001,
             afterSeq: 39_001,
             untilAt: null,
@@ -622,6 +666,7 @@ describe('message tail synchronization', () => {
         await syncTailMessages(createApi(getMessages), id)
 
         expect(getMessages.mock.calls[0]?.[1]).toEqual({
+            signal: expect.any(AbortSignal),
             afterAt: 4_000,
             afterSeq: 40,
             untilAt: null,
@@ -686,6 +731,7 @@ describe('message tail synchronization', () => {
         await syncTailMessages(api, id)
 
         expect(getMessages.mock.calls[0]?.[1]).toEqual({
+            signal: expect.any(AbortSignal),
             afterAt: 40_000,
             afterSeq: 40,
             untilAt: null,
@@ -694,8 +740,8 @@ describe('message tail synchronization', () => {
             limit: 200
         })
         expect(getMessages).toHaveBeenCalledTimes(3)
-        expect(getMessages.mock.calls[1]?.[1]).toEqual({ beforeAt: 40_000, beforeSeq: 40, limit: 200 })
-        expect(getMessages.mock.calls[2]?.[1]).toEqual({ beforeAt: 38_000, beforeSeq: 38, limit: 200 })
+        expect(getMessages.mock.calls[1]?.[1]).toEqual({ signal: expect.any(AbortSignal), beforeAt: 40_000, beforeSeq: 40, limit: 200 })
+        expect(getMessages.mock.calls[2]?.[1]).toEqual({ signal: expect.any(AbortSignal), beforeAt: 38_000, beforeSeq: 38, limit: 200 })
         expect(getMessageWindowState(id).messages.map((message) => message.id)).toEqual([
             'user-2',
             'agent-2',
@@ -749,6 +795,7 @@ describe('message tail synchronization', () => {
         await syncTailMessages(createApi(getMessages), id)
 
         expect(getMessages.mock.calls[0]?.[1]).toEqual({
+            signal: expect.any(AbortSignal),
             afterAt: 40_000,
             afterSeq: 40,
             untilAt: null,
@@ -782,6 +829,7 @@ describe('message tail synchronization', () => {
         const syncing = syncTailMessages(createApi(getMessages), id)
         await vi.waitFor(() => expect(getMessages).toHaveBeenCalledTimes(1))
         expect(getMessages.mock.calls[0]?.[1]).toEqual({
+            signal: expect.any(AbortSignal),
             afterAt: 40_000,
             afterSeq: 40,
             untilAt: null,
@@ -837,6 +885,7 @@ describe('message tail synchronization', () => {
         await syncTailMessages(createApi(getMessages), id)
 
         expect(getMessages).toHaveBeenCalledWith(id, {
+            signal: expect.any(AbortSignal),
             afterAt: 40_000,
             afterSeq: 40,
             untilAt: null,
@@ -944,6 +993,7 @@ describe('message tail synchronization', () => {
         await fetchOlderMessages(api, id)
 
         expect(getMessages.mock.calls[1]?.[1]).toEqual({
+            signal: expect.any(AbortSignal),
             beforeAt: 440,
             beforeSeq: 440,
             limit: 200
@@ -1189,6 +1239,7 @@ describe('message tail synchronization', () => {
         await syncTailMessages(api, id)
 
         expect(getMessages.mock.calls[1]?.[1]).toEqual({
+            signal: expect.any(AbortSignal),
             afterAt: 1_000,
             afterSeq: 1,
             untilAt: null,
@@ -1386,8 +1437,8 @@ describe('message tail synchronization', () => {
         const api = createApi(getMessages)
         await syncTailMessages(api, id)
         expect(getMessages).toHaveBeenCalledTimes(2)
-        expect(getMessages.mock.calls[0]?.[1]).toEqual({ limit: 50 })
-        expect(getMessages.mock.calls[1]?.[1]).toEqual({ beforeAt: 10_000, beforeSeq: 101, limit: 200 })
+        expect(getMessages.mock.calls[0]?.[1]).toEqual({ signal: expect.any(AbortSignal), limit: 50 })
+        expect(getMessages.mock.calls[1]?.[1]).toEqual({ signal: expect.any(AbortSignal), beforeAt: 10_000, beforeSeq: 101, limit: 200 })
         expect(getMessageWindowState(id).messages.map((message) => message.id)).toEqual([
             'user-1',
             'agent-1',
@@ -1436,19 +1487,19 @@ describe('history view and older pagination', () => {
             const api = createApi(getMessages)
             setMessageViewMode(id, 'history')
             expect(await fetchOlderMessages(api, id)).toMatchObject({ kind: 'applied', hasMore: true, addedRenderableCount: 11 })
-            expect(getMessages).toHaveBeenLastCalledWith(id, { beforeAt: 22, beforeSeq: 22, limit: 200 })
+            expect(getMessages).toHaveBeenLastCalledWith(id, { signal: expect.any(AbortSignal), beforeAt: 22, beforeSeq: 22, limit: 200 })
             expect(getMessageWindowState(id).messages).toEqual(rows.slice(10, 21))
             expect(oldestCursorAt(id)).toBe(11)
 
             await syncTailMessages(api, id)
             expect(getMessages).toHaveBeenCalledTimes(1)
             expect(await fetchOlderMessages(api, id)).toMatchObject({ kind: 'applied', hasMore: false })
-            expect(getMessages).toHaveBeenLastCalledWith(id, { beforeAt: 11, beforeSeq: 11, limit: 200 })
+            expect(getMessages).toHaveBeenLastCalledWith(id, { signal: expect.any(AbortSignal), beforeAt: 11, beforeSeq: 11, limit: 200 })
             expect(getMessageWindowState(id).messages.slice(0, 10)).toEqual(rows.slice(0, 10))
 
             setMessageViewMode(id, 'tail')
             await syncTailMessages(api, id)
-            expect(getMessages).toHaveBeenLastCalledWith(id, { limit: 50 })
+            expect(getMessages).toHaveBeenLastCalledWith(id, { signal: expect.any(AbortSignal), limit: 50 })
             expect(getMessageWindowState(id).messages).toEqual(tail.messages)
         } finally {
             unsubscribe()
@@ -1516,9 +1567,9 @@ describe('history view and older pagination', () => {
         await syncTailMessages(api, id)
 
         expect(getMessages).toHaveBeenCalledTimes(5)
-        expect(getMessages.mock.calls[0]?.[1]).toEqual({ limit: 50 })
-        expect(getMessages.mock.calls[1]?.[1]).toEqual({ beforeAt: 802, beforeSeq: 802, limit: 200 })
-        expect(getMessages.mock.calls[4]?.[1]).toEqual({ beforeAt: 202, beforeSeq: 202, limit: 200 })
+        expect(getMessages.mock.calls[0]?.[1]).toEqual({ signal: expect.any(AbortSignal), limit: 50 })
+        expect(getMessages.mock.calls[1]?.[1]).toEqual({ signal: expect.any(AbortSignal), beforeAt: 802, beforeSeq: 802, limit: 200 })
+        expect(getMessages.mock.calls[4]?.[1]).toEqual({ signal: expect.any(AbortSignal), beforeAt: 202, beforeSeq: 202, limit: 200 })
 
         const state = getMessageWindowState(id)
         expect(state.messages).toHaveLength(1_001)
@@ -1567,6 +1618,7 @@ describe('history view and older pagination', () => {
         await fetchOlderMessages(createApi(getMessages), id)
 
         expect(getMessages).toHaveBeenCalledWith(id, {
+            signal: expect.any(AbortSignal),
             beforeAt: 11,
             beforeSeq: 11,
             limit: 200
@@ -1598,7 +1650,7 @@ describe('history view and older pagination', () => {
         setMessageViewMode(id, 'tail')
         await syncTailMessages(api, id)
 
-        expect(getMessages.mock.calls[1]?.[1]).toEqual({ limit: 50 })
+        expect(getMessages.mock.calls[1]?.[1]).toEqual({ signal: expect.any(AbortSignal), limit: 50 })
         expect(getMessageWindowState(id).messages.map((message) => message.id)).toContain('latest')
     })
 
@@ -1632,6 +1684,7 @@ describe('history view and older pagination', () => {
         expect(getMessageWindowState(id).historyVersion).toBe(publishedVersions[0])
         expect(getMessages).toHaveBeenCalledTimes(2)
         expect(getMessages.mock.calls[1]?.[1]).toEqual({
+            signal: expect.any(AbortSignal),
             beforeAt: 6,
             beforeSeq: 6,
             limit: 200

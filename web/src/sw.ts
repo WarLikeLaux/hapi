@@ -15,6 +15,7 @@ import {
     cleanupOutdatedStaticCaches,
     computeStaticCacheVersion,
     isScopedGrammarUrl,
+    isOptionalVendorScript,
     getSyntaxGrammarsCacheName,
 } from './lib/swStaticCache'
 import { focusOrOpenNotificationClient, resolveNotificationTarget } from './lib/notificationClick'
@@ -52,6 +53,7 @@ type PushPayload = {
 const grammarUrls = new Set<string>()
 const installationManifest = precacheManifest.filter(entry => {
     const url = new URL(typeof entry === 'string' ? entry : entry.url, SW_SCOPE).href
+    if (isOptionalVendorScript(url, SW_SCOPE)) return false
     if (!isScopedGrammarUrl(url, SW_SCOPE)) return true
     grammarUrls.add(url)
     return false
@@ -78,7 +80,8 @@ const cleanupOptions = {
 precacheAndRoute(installationManifest)
 
 registerRoute(
-    ({ url }) => url.origin === self.location.origin && isScopedGrammarUrl(url.href, SW_SCOPE),
+    ({ url }) => url.origin === self.location.origin
+        && (isScopedGrammarUrl(url.href, SW_SCOPE) || isOptionalVendorScript(url.href, SW_SCOPE)),
     new CacheFirst({
         cacheName: SYNTAX_GRAMMARS_CACHE_NAME,
         plugins: [

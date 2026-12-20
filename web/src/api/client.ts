@@ -1105,6 +1105,7 @@ export class ApiClient {
             afterAt?: number | null
             untilSeq?: number | null
             untilAt?: number | null
+            signal?: AbortSignal
             epoch?: number | null
             limit?: number
         }
@@ -1150,7 +1151,9 @@ export class ApiClient {
             // Bound the entire read, including body decoding and authentication refresh.
             // Racing also releases the caller if a suspended fetch ignores abort.
             return await Promise.race([
-                this.request<MessagesResponse>(url, { signal: controller.signal }),
+                this.request<MessagesResponse>(url, {
+                    signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal
+                }),
                 deadline
             ])
         } finally {
@@ -1202,8 +1205,8 @@ export class ApiClient {
         })
     }
 
-    async getGitStatus(sessionId: string): Promise<GitStatusResponse> {
-        return await this.request<GitStatusResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/git-status`)
+    async getGitStatus(sessionId: string, branchOnly = false): Promise<GitStatusResponse> {
+        return await this.request<GitStatusResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/git-status${branchOnly ? '?view=branch' : ''}`)
     }
 
     async getGitComparison(sessionId: string, scope: GitComparisonScope): Promise<GitComparisonResponse> {

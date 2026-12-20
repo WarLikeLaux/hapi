@@ -202,6 +202,7 @@ describe('SessionHeader', () => {
         fireEvent.click(screen.getByRole('button', { name: /More/ }))
         expect(screen.queryByRole('menuitem', { name: 'Open PR' })).toBeNull()
 
+        expect(getGitStatus).toHaveBeenCalledWith(expect.any(String), true)
         getGitStatus.mockResolvedValue({
             success: true, stdout: '# branch.head second', mergeRequestUrl: null,
             createMergeRequestUrl: 'https://gitlab.example.test/group/project/-/merge_requests/new',

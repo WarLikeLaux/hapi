@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { useNavigate, useParams } from '@tanstack/react-router'
 import type { Terminal } from '@xterm/xterm'
@@ -10,7 +10,6 @@ import { useQuickKeyInput, QuickKeyRows, type QuickInput } from '@/components/Qu
 import { useLongPress } from '@/hooks/useLongPress'
 import { useTranslation } from '@/lib/use-translation'
 import { randomId } from '@/lib/randomId'
-import { TerminalView } from '@/components/Terminal/TerminalView'
 import { LoadingState } from '@/components/LoadingState'
 import { Button } from '@/components/ui/button'
 import { isRemoteTerminalSupported } from '@/utils/terminalSupport'
@@ -26,6 +25,8 @@ import {
     DialogHeader,
     DialogTitle
 } from '@/components/ui/dialog'
+const TerminalView = lazy(() => import('@/components/Terminal/TerminalView').then(m => ({ default: m.TerminalView })))
+
 function BackIcon() {
     return (
         <svg
@@ -670,12 +671,14 @@ export default function TerminalPage() {
             <div className="flex-1 min-h-0 overflow-hidden bg-[var(--app-bg)]">
                 <div className="mx-auto h-full w-full max-w-content px-2 py-2 sm:p-3">
                     {terminalSupported ? (
-                        <TerminalView
-                            onMount={handleTerminalMount}
-                            onResize={handleResize}
-                            disableStdin={compactControls && inputMode === 'command'}
-                            className="h-full w-full"
-                        />
+                        <Suspense fallback={null}>
+                            <TerminalView
+                                onMount={handleTerminalMount}
+                                onResize={handleResize}
+                                disableStdin={compactControls && inputMode === 'command'}
+                                className="h-full w-full"
+                            />
+                        </Suspense>
                     ) : (
                         <div className="flex h-full items-center justify-center rounded-md border border-[var(--app-border)] bg-[var(--app-subtle-bg)] p-4 text-sm text-[var(--app-hint)]">
                             {t('terminal.unsupportedWindows')}

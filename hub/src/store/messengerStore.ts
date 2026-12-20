@@ -155,6 +155,15 @@ export class MessengerStore {
         )
     }
 
+    countUnreadByProvider(namespace: string): Array<{ provider: string; count: number }> {
+        return this.db.prepare(`
+            SELECT provider, COUNT(*) AS count
+            FROM external_conversations
+            WHERE namespace = ? AND selected = 1 AND unread_count > 0
+            GROUP BY provider
+        `).all(namespace) as Array<{ provider: string; count: number }>
+    }
+
     listConversations(namespace: string, selectedOnly = true): ExternalConversation[] {
         const rows = this.db.prepare(`
             SELECT id, provider, remote_id, title, kind, selected,

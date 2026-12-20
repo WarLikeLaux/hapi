@@ -48,6 +48,7 @@ import {
     SetSessionBlockedAckRequestSchema,
     usesEffortWithModelChange,
     usesModelReasoningEffort,
+    computePendingRequestKinds,
     toSessionSummary,
     toSessionSummaryMetadata,
     UPLOAD_CHUNK_MAX_BYTES,
@@ -74,6 +75,7 @@ const MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 const UPLOAD_ID_RE = /^[A-Za-z0-9_-]{1,128}$/
 
 export type SessionsRouteOptions = {
+    countUnreadConversations?: (namespace: string) => Promise<number>
     isGithubPrAwarenessEnabled?: () => boolean
 }
 
@@ -237,6 +239,27 @@ export function createSessionsRoutes(
 ): Hono<WebAppEnv> {
     const app = new Hono<WebAppEnv>()
     const isGithubPrAwarenessEnabled = options.isGithubPrAwarenessEnabled ?? defaultGithubPrAwarenessEnabled
+
+    // Desktop indicators need just these two values, without jobs, schedules,
+    // message previews or avatars from the full list endpoints.
+    app.get('/attention-badge', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+        const namespace = c.get('namespace')
+        let count = await options.countUnreadConversations?.(namespace) ?? 0
+        let waiting = false
+        for (const session of engine.getSessionsByNamespace(namespace)) {
+            if (session.metadata?.muted) continue
+            const working = session.active && (session.thinking || (session.backgroundTaskCount ?? 0) > 0)
+            const needsInput = session.active && computePendingRequestKinds(session.agentState).length > 0
+            const unread = !working && (session.readState?.manualUnread
+                || (session.contentRevision ?? 0) > (session.readState?.readRevision ?? 0))
+            if (needsInput) waiting = true
+            if (needsInput || unread) count++
+        }
+        c.header('Cache-Control', 'no-store')
+        return c.json({ count, waiting })
+    })
 
     app.get('/sessions', (c) => {
         const engine = requireSyncEngine(c, getSyncEngine)

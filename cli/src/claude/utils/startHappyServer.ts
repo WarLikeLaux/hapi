@@ -1393,7 +1393,9 @@ export async function startHappyServer(client: ApiSessionClient, options: StartH
 
     const syncLinkPrVisibility = async (): Promise<void> => {
         if (linkPrMode !== 'dynamic' || linkPrVisibilitySyncers.size === 0) return;
-        const enabled = await fetchGithubPrAwarenessEnabled();
+        // The socket snapshot wins if it arrives during the initial HTTP request.
+        const fallback = client.githubPrAwareness ?? await fetchGithubPrAwarenessEnabled();
+        const enabled = client.githubPrAwareness ?? fallback;
         for (const sync of linkPrVisibilitySyncers) {
             sync(enabled);
         }
@@ -1517,10 +1519,14 @@ export async function startHappyServer(client: ApiSessionClient, options: StartH
     // initial catalog. Poll hub awareness so enable/disable + list_changed still
     // fire when Settings flips while the session is quiet.
     const awarenessPollMs = options.awarenessPollMs ?? 15_000;
+    const onAwarenessChanged = () => { void syncLinkPrVisibility(); };
+    if (linkPrMode === 'dynamic' && enabledTools.has('link_pr')) {
+        client.on?.('github-pr-awareness', onAwarenessChanged);
+    }
     let awarenessPollTimer: ReturnType<typeof setInterval> | undefined;
     if (linkPrMode === 'dynamic' && enabledTools.has('link_pr') && awarenessPollMs > 0) {
         awarenessPollTimer = setInterval(() => {
-            void syncLinkPrVisibility();
+            if (client.githubPrAwareness === undefined) void syncLinkPrVisibility();
         }, awarenessPollMs);
         awarenessPollTimer.unref?.();
     }
@@ -1529,6 +1535,7 @@ export async function startHappyServer(client: ApiSessionClient, options: StartH
         toolNames,
         stop: () => {
             logger.debug('[hapiMCP] Stopping server');
+            client.off?.('github-pr-awareness', onAwarenessChanged);
             if (awarenessPollTimer) {
                 clearInterval(awarenessPollTimer);
                 awarenessPollTimer = undefined;

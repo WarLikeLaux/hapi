@@ -16,6 +16,23 @@ function conversation(id: string, selected: boolean) {
 }
 
 describe('MessengerStore', () => {
+    it('counts selected unread chats once per conversation in the requested namespace', () => {
+        const store = new Store(':memory:')
+        try {
+            for (const namespace of ['one', 'two']) {
+                for (const id of ['a', 'b', 'c', 'd']) {
+                    store.messengers.upsertConversation(namespace, {
+                        ...conversation(id, id !== 'c'), unreadCount: id === 'd' ? 0 : 7
+                    })
+                }
+            }
+            expect(store.messengers.countUnreadByProvider('one')).toEqual([{ provider: 'telegram', count: 2 }])
+            expect(store.messengers.countUnreadByProvider('none')).toEqual([])
+        } finally {
+            store.close()
+        }
+    })
+
     it.each([
         { isAnimated: true, text: '', expected: 'GIF' },
         { isAnimated: false, text: '', expected: 'Video' },

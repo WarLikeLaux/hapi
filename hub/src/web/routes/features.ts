@@ -37,7 +37,10 @@ function defaultDeps(): FeaturesRouteDeps {
 
 const OWNER_ONLY_ERROR = 'Feature settings are only available to the hub owner'
 
-export function createFeaturesRoutes(deps: FeaturesRouteDeps = defaultDeps()): Hono<WebAppEnv> {
+export function createFeaturesRoutes(
+    deps: FeaturesRouteDeps = defaultDeps(),
+    onAwarenessChanged?: (enabled: boolean) => void
+): Hono<WebAppEnv> {
     const app = new Hono<WebAppEnv>()
 
     app.get('/features', (c) => {
@@ -83,6 +86,7 @@ export function createFeaturesRoutes(deps: FeaturesRouteDeps = defaultDeps()): H
         }
 
         const next = deps.getGithubPrAwareness()
+        if (next.enabled !== current.enabled) onAwarenessChanged?.(next.enabled)
         return c.json({
             githubPrAwareness: {
                 enabled: next.enabled,

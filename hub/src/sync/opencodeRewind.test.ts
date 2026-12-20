@@ -34,6 +34,30 @@ function fixture(searchable = false, dbPath = ':memory:') {
 }
 
 describe('OpenCode durable Hub rewind commit', () => {
+    it('checks durable rewind state only for OpenCode deliveries that are due', () => {
+        const f = fixture()
+        const other = f.engine.getOrCreateSession('other', {
+            path: '/tmp/project', host: 'fixture', flavor: 'codex'
+        }, null, 'default')
+        const reads = spyOn(f.store.sessions, 'getSession')
+        try {
+            const engine = f.engine as unknown as {
+                expireInactive(): void
+                openCodeRewindPending(id: string): boolean
+            }
+            engine.expireInactive()
+            expect(reads).not.toHaveBeenCalled()
+            expect(engine.openCodeRewindPending(other.id)).toBe(false)
+            expect(reads).not.toHaveBeenCalled()
+            expect(engine.openCodeRewindPending(f.id)).toBe(false)
+            expect(reads).toHaveBeenCalledWith(f.id)
+        } finally {
+            reads.mockRestore()
+            f.engine.stop()
+            f.store.close()
+        }
+    })
+
     it('snapshots the worker process generation into the reservation and correlates it on reports', async () => {
         const f = fixture()
         const current = f.store.sessions.getSession(f.id)!

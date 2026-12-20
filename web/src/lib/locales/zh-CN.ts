@@ -1895,7 +1895,6 @@ export default {
   'settings.limits.opencode.replaceKey': '在 Console 中打开个人菜单 → Account → Create。然后在 OpenCode 中运行 /connect → OpenCode Go 并替换密钥。重新登录不会续期此 API 密钥。',
   'settings.limits.opencode.reconnectConsole': '重新连接 Console',
   'settings.limits.opencode.consoleSignIn': '运行 opencode console login 并选择订阅了 Go 的工作区。限额数据将在 5 分钟内刷新。',
-  'settings.limits.source.zai': 'GLM (Z.AI)',
   'settings.limits.source.codex': 'Codex',
   'settings.limits.source.cursor': 'Cursor',
   'settings.limits.source.agy': 'Antigravity',

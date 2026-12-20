@@ -17,6 +17,7 @@ const execFileAsync = promisify(execFile)
 const MAX_GIT_OUTPUT_BYTES = 16 * 1024 * 1024
 
 interface GitStatusRequest {
+    branchOnly?: boolean
     cwd?: string
     timeout?: number
 }
@@ -48,6 +49,20 @@ interface GitComparisonRequest {
 }
 
 type GitCommandResponse = CommandResponse
+
+// Branch badges need only HEAD. Avoid scanning the index and worktree on
+// every poll, including in an unborn repository with no commit to resolve.
+async function readBranchStatus(cwd: string, timeout?: number): Promise<GitCommandResponse> {
+    const ref = await runGitCommand(['symbolic-ref', '--quiet', 'HEAD'], cwd, timeout, [0, 1])
+    if (!ref.success) return ref
+    if (ref.exitCode === 0) {
+        const name = ref.stdout?.trim().replace(/^refs\/heads\//, '')
+        return { ...ref, stdout: `# branch.head ${name}\n` }
+    }
+    const oid = await runGitCommand(['rev-parse', '--verify', 'HEAD'], cwd, timeout)
+    if (!oid.success) return oid
+    return { ...oid, stdout: `# branch.oid ${oid.stdout?.trim()}\n# branch.head (detached)\n` }
+}
 
 function currentBranchFromStatus(statusOutput: string): string | null {
     const match = statusOutput.match(/^# branch\.head (.+)$/m)
@@ -459,11 +474,13 @@ export function registerGitHandlers(rpcHandlerManager: RpcHandlerManager, workin
         if (resolved.error) {
             return rpcError(resolved.error)
         }
-        const status = await runGitCommand(
-            ['status', '--porcelain=v2', '--branch', '--untracked-files=all'],
-            resolved.cwd,
-            data.timeout
-        )
+        const status = data.branchOnly
+            ? await readBranchStatus(resolved.cwd, data.timeout)
+            : await runGitCommand(
+                ['status', '--porcelain=v2', '--branch', '--untracked-files=all'],
+                resolved.cwd,
+                data.timeout
+            )
         if (!status.success) return status
 
         const branch = currentBranchFromStatus(status.stdout ?? '')

@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite'
 import type { SessionReadStateRequest } from '@hapi/protocol'
+import { prepareCached } from './statementCache'
 import { updateSessionReadState } from './sessionReadState'
 
 import type { StoredSession, VersionedUpdateResult } from './types'
@@ -43,6 +44,29 @@ export class SessionStore {
 
     constructor(db: Database) {
         this.db = db
+    }
+
+    deferAutoRestore(id: string, metadataVersion: number, retryAt: number): void {
+        prepareCached(this.db, `
+            INSERT OR REPLACE INTO session_restore_backoff (session_id, metadata_version, last_seq, epoch, retry_at)
+            SELECT id, metadata_version,
+                COALESCE((SELECT MAX(seq) FROM messages WHERE session_id = sessions.id), 0),
+                COALESCE((SELECT epoch FROM message_epochs WHERE session_id = sessions.id), 0), ?
+            FROM sessions WHERE id = ? AND metadata_version = ?
+        `).run(retryAt, id, metadataVersion)
+    }
+
+    autoRestoreDeferred(id: string, now: number): boolean {
+        return !!prepareCached(this.db, `
+            SELECT 1 FROM session_restore_backoff b JOIN sessions s ON s.id = b.session_id
+            WHERE b.session_id = ? AND b.retry_at > ? AND b.metadata_version = s.metadata_version
+              AND b.last_seq = COALESCE((SELECT MAX(seq) FROM messages WHERE session_id = s.id), 0)
+              AND b.epoch = COALESCE((SELECT epoch FROM message_epochs WHERE session_id = s.id), 0)
+        `).get(id, now)
+    }
+
+    clearAutoRestoreBackoff(id: string): void {
+        prepareCached(this.db, 'DELETE FROM session_restore_backoff WHERE session_id = ?').run(id)
     }
 
     updateReadState(id: string, namespace: string, request: SessionReadStateRequest) {

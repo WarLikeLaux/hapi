@@ -260,7 +260,7 @@ Source: `hub/src/web/routes/git.ts`. Git endpoints return the **raw command outp
 
 | Method & path | Request | Response |
 |---|---|---|
-| `GET /api/sessions/:id/git-status` | — | `GitCommandResponse` (raw `git status` stdout) |
+| `GET /api/sessions/:id/git-status` | Optional `view=branch` | `GitCommandResponse` with porcelain v2 output. The branch view requests HEAD and merge request links only. |
 | `GET /api/sessions/:id/git-diff-numstat` | Query: `staged=true\|false` | `GitCommandResponse` (raw `git diff --numstat` stdout) |
 | `GET /api/sessions/:id/git-diff-file` | Query: `path` (required), `staged?` | `GitCommandResponse` (raw unified diff) |
 | `GET /api/sessions/:id/file` | Query: `path` (required) | `{success, content?, size?, modified?, error?, reason?}` — `content` is **base64** (decode before display; web ref: `web/src/routes/sessions/file.tsx`); `reason` is a stable failure code for UI retry and error handling |

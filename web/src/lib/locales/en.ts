@@ -1992,7 +1992,6 @@ export default {
   'settings.limits.opencode.replaceKey': 'In Console, open your profile → Account → Create. Then in OpenCode, run /connect → OpenCode Go and replace the key. Signing in again will not renew this API key.',
   'settings.limits.opencode.reconnectConsole': 'Reconnect Console',
   'settings.limits.opencode.consoleSignIn': 'Run opencode console login and select the workspace with Go. Limits refresh within 5 minutes.',
-  'settings.limits.source.zai': 'GLM (Z.AI)',
   'settings.limits.source.codex': 'Codex',
   'settings.limits.source.cursor': 'Cursor',
   'settings.limits.source.agy': 'Antigravity',

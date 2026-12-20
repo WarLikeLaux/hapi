@@ -39,8 +39,8 @@ it('shows manually refreshed Claude quotas inside only the machine that can run 
         getMachines: async () => ({ machines }),
         getMachineOrder: async () => ({ machineIds: ['without-claude', 'with-claude'] }),
         getQuotas: async () => ({ quotas: machines.map(({ id }) => ({
-            machineId: id, displayName: id, online: true, receivedAt: now, unavailable: [],
-            quotas: [{ source: 'codex:weekly', usedPercent: 12, resetsAt: null, measuredAt: now / 1000 }],
+            machineId: id, displayName: id, online: true, receivedAt: now, unavailable: [{ source: 'zai:5h', reason: 'auth_expired' }],
+            quotas: ['codex:weekly', 'zai:5h'].map(source => ({ source, usedPercent: 12, resetsAt: null, measuredAt: now / 1000 })),
         })) }),
         getMachineAgentAvailability: async (id: string) => ({
             agents: [{ agent: 'claude', available: id === 'with-claude' }],
@@ -59,6 +59,7 @@ it('shows manually refreshed Claude quotas inside only the machine that can run 
         .toEqual(['without-claude', 'with-claude'])
     const supportedSection = screen.getByRole('heading', { name: 'with-claude' }).closest('section')!
     expect(within(supportedSection).getByText('Codex · week')).toBeInTheDocument()
+    expect(screen.queryByText(/z\.?ai|Authentication expired/i)).toBeNull()
     expect(supportedSection).toContainElement(refresh)
     expect(screen.getAllByRole('button', { name: 'Refresh quotas' })).toHaveLength(1)
     expect(api.getMachineAgentQuotas).not.toHaveBeenCalled()
