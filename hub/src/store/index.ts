@@ -65,7 +65,7 @@ export {
     WorkGraphValidationError
 } from './workGraph'
 
-export const SCHEMA_VERSION: number = 59
+export const SCHEMA_VERSION: number = 60
 const REQUIRED_TABLES = [
     'session_launch_requests',
     'session_groups',
@@ -562,6 +562,12 @@ export class Store {
             56: () => this.migrateFromV56ToV57(),
             57: () => this.migrateFromV57ToV58(),
             58: () => createAgentOrderTable(this.db),
+            59: () => {
+                const columns = this.db.prepare('PRAGMA table_info(external_conversations)').all() as Array<{ name: string }>
+                if (!columns.some(column => column.name === 'username')) {
+                    this.db.exec('ALTER TABLE external_conversations ADD COLUMN username TEXT')
+                }
+            },
         })
 
         if (currentVersion === 0) {
@@ -917,6 +923,7 @@ export class Store {
                 remote_id TEXT NOT NULL,
                 title TEXT NOT NULL,
                 custom_title TEXT,
+                username TEXT,
                 kind TEXT NOT NULL,
                 selected INTEGER NOT NULL DEFAULT 0,
                 last_message_at INTEGER,

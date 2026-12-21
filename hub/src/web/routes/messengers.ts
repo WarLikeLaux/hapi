@@ -140,7 +140,9 @@ export function createMessengerRoutes(manager: MessengerManager): Hono<WebAppEnv
         // This endpoint is also queried by the global Agents/Chats navigation.
         // Starting configured connectors here keeps incoming messages live even
         // when the user has not opened the Chats route since the hub restarted.
-        await manager.getConnections(namespace)
+        void manager.getConnections(namespace).catch(error => {
+            console.error('[Messengers] Failed to start connectors:', error)
+        })
         const conversations = manager.listConversations(namespace)
         if (c.req.query('avatars') !== 'separate') return c.json({ conversations })
         return c.json({ conversations: conversations.map((conversation) => {
@@ -171,12 +173,21 @@ export function createMessengerRoutes(manager: MessengerManager): Hono<WebAppEnv
         try {
             const namespace = c.get('namespace')
             const conversationId = c.req.param('id')
-            const messages = await manager.listMessages(namespace, conversationId, {
+            const limit = Number(c.req.query('limit') ?? 10)
+            const before = c.req.query('before')
+            if (!Number.isInteger(limit) || limit < 1 || limit > 100 || before === '') {
+                return c.json({ error: 'Invalid message page' }, 400)
+            }
+            const page = await manager.listMessages(namespace, conversationId, {
+                limit: limit + 1,
+                before,
                 markRead: c.req.query('markRead') !== 'false',
                 refresh: c.req.query('refresh') !== 'false'
             })
-            const participants = manager.listParticipants(namespace, conversationId)
-            return c.json({ messages, participants })
+            const messages = page.slice(-limit)
+            const senders = [...new Set(messages.flatMap(message => message.senderId ? [message.senderId] : []))]
+            const participants = manager.listParticipants(namespace, conversationId, senders)
+            return c.json({ messages, participants, hasOlder: page.length > limit })
         } catch (error) {
             const message = errorMessage(error)
             return c.json({ error: message }, message === 'Conversation not found' ? 404 : 502)

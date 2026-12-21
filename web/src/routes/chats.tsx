@@ -1,8 +1,8 @@
 import { InlinePlayer } from '@/components/InlinePlayer'
 import { EmptyChat } from '@/components/EmptyChat'
 import { useCloseChatOnEscape } from '@/hooks/useCloseChatOnEscape'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Outlet, useLocation, useNavigate, useParams } from '@tanstack/react-router'
 import type { ExternalConversation, ExternalMedia, ExternalMessage, ExternalMessagesResponse, ExternalParticipant, ExternalReaction, MessengerConnection, SubmitMessengerAuthRequest } from '@hapi/protocol/messengers'
 import { isMessengerProviderEnabled } from '@hapi/protocol/messengers'
@@ -31,7 +31,6 @@ import { useChatKeyboardTail } from '@/hooks/useChatKeyboardTail'
 import { useChatsComposerAutoFocus } from '@/hooks/useChatsComposerAutoFocus'
 import { useChatsPendingMedia } from '@/hooks/useChatsPendingMedia'
 import { useDragOver } from '@/hooks/useDragOver'
-import { useExternalMessagePrefetch } from '@/hooks/useExternalMessagePrefetch'
 import { useExternalMessages } from '@/hooks/queries/useExternalMessages'
 import { useExternalMessageOutbox } from '@/hooks/mutations/useExternalMessageOutbox'
 import { ComposerExpandButton } from '@/components/AssistantChat/ComposerButtons'
@@ -577,7 +576,7 @@ function ParticipantAliases(props: { conversation: ExternalConversation }) {
     )
 }
 
-function ConversationAliases(props: { conversations: ExternalConversation[] }) {
+const ConversationAliases = memo(function ConversationAliases(props: { conversations: ExternalConversation[] }) {
     const { api } = useAppContext()
     const { t } = useTranslation()
     const queryClient = useQueryClient()
@@ -613,9 +612,19 @@ function ConversationAliases(props: { conversations: ExternalConversation[] }) {
             </div>
         </section>
     )
+})
+
+const RESULT_BATCH = 40
+
+function matchesConversation(item: ExternalConversation, query: string) {
+    return [item.title, item.sourceTitle, item.username].some(value => value?.toLowerCase().includes(query))
 }
 
-function ProviderSection(props: { provider: ChatsProvider; connection: MessengerConnection }) {
+function normalizeSearch(value: string) {
+    return value.trim().replace(/^@/, '').toLowerCase()
+}
+
+function ProviderSection(props: { provider: ChatsProvider; connection: MessengerConnection; initialSearch?: string }) {
     const { api } = useAppContext()
     const { t } = useTranslation()
     const queryClient = useQueryClient()
@@ -628,7 +637,8 @@ function ProviderSection(props: { provider: ChatsProvider; connection: Messenger
     const [authValue, setAuthValue] = useState('')
     const [selected, setSelected] = useState<Set<string>>(new Set())
     const selectionInitialized = useRef(false)
-    const [candidateSearch, setCandidateSearch] = useState('')
+    const [candidateSearch, setCandidateSearch] = useState(props.initialSearch ?? '')
+    const [visibleCount, setVisibleCount] = useState(RESULT_BATCH)
     const [error, setError] = useState<string | null>(null)
     const ready = props.connection.state === 'ready'
     const cacheConnection = (connection: MessengerConnection) => {
@@ -637,26 +647,17 @@ function ProviderSection(props: { provider: ChatsProvider; connection: Messenger
             (current) => upsertMessengerConnection(current, connection)
         )
     }
-    // Candidates are not auto-fetched on mount: opening this dialog should not
-    // slam the messenger backend. The first time `fetchNow` flips true we
-    // either reuse whatever is already in cache (refreshing in the background
-    // once 60 s have passed since the previous explicit refresh) or pull a
-    // fresh list through the explicit refresh mutation. SSE invalidations read
-    // the local snapshot, so the refresh event does not start another refresh.
-    const [candidatesLoaded, setCandidatesLoaded] = useState(false)
-    const fetchCandidatesNow = () => setCandidatesLoaded(true)
+    // Read lightweight local metadata first. Refresh explicitly for a new account.
     const candidates = useQuery({
         queryKey: queryKeys.messengerCandidates(provider),
         queryFn: async () => (await api!.getMessengerCandidates(provider)).conversations,
-        enabled: Boolean(api && ready && candidatesLoaded)
+        enabled: Boolean(api && ready),
+        staleTime: 60_000
     })
     const visibleCandidates = useMemo(() => {
-        const query = candidateSearch.trim().toLocaleLowerCase()
-        if (!query) return candidates.data ?? []
-        return (candidates.data ?? []).filter((conversation) => (
-            conversation.title.toLocaleLowerCase().includes(query)
-            || conversation.sourceTitle?.toLocaleLowerCase().includes(query)
-        ))
+        const query = normalizeSearch(candidateSearch)
+        const items = candidates.data ?? []
+        return query ? items.filter(item => matchesConversation(item, query)) : items
     }, [candidateSearch, candidates.data])
     const selectedCandidates = useMemo(
         () => (candidates.data ?? []).filter((conversation) => selected.has(conversation.remoteId)),
@@ -664,7 +665,7 @@ function ProviderSection(props: { provider: ChatsProvider; connection: Messenger
     )
 
     useEffect(() => {
-        if (candidates.data && !selectionInitialized.current) {
+        if (candidates.data?.length && !selectionInitialized.current) {
             selectionInitialized.current = true
             setSelected(new Set(candidates.data.filter((item) => item.selected).map((item) => item.remoteId)))
         }
@@ -742,16 +743,13 @@ function ProviderSection(props: { provider: ChatsProvider; connection: Messenger
                 <>
                     <p className="mb-3 text-sm text-[var(--app-hint)]">{t('chats.select.hint')}</p>
                     {candidates.error ? <div className="mb-3 text-sm text-red-600">{candidates.error.message}</div> : null}
-                    {!candidates.data && !candidates.isLoading ? (
+                    {!candidates.data?.length && !candidates.isLoading ? (
                         <div className="mb-3 flex flex-col items-start gap-2 rounded-xl border border-dashed border-[var(--app-border)] bg-[var(--app-subtle-bg)] px-3 py-4">
                             <div className="text-sm text-[var(--app-hint)]">{t('chats.loadChats.hint')}</div>
                             <button
                                 type="button"
                                 disabled={refreshCandidates.isPending}
-                                onClick={() => {
-                                    fetchCandidatesNow()
-                                    refreshCandidates.mutate()
-                                }}
+                                onClick={() => refreshCandidates.mutate()}
                                 className="rounded-xl bg-[var(--app-button)] px-4 py-2 text-sm font-medium text-[var(--app-button-text)] disabled:opacity-50"
                             >
                                 {refreshCandidates.isPending ? t('chats.refreshing') : t('chats.loadChats.cta')}
@@ -759,12 +757,14 @@ function ProviderSection(props: { provider: ChatsProvider; connection: Messenger
                         </div>
                     ) : null}
                     {candidates.isLoading ? <div className="py-8 text-center text-sm text-[var(--app-hint)]">{t('loading')}</div> : null}
-                    {candidates.data ? (
+                    {candidates.data?.length ? (
                         <div className="mb-3 flex gap-2">
                             <input
                                 value={candidateSearch}
-                                onChange={(event) => setCandidateSearch(event.target.value)}
-                                placeholder="Search cached chats"
+                                type="search"
+                                onChange={(event) => { setCandidateSearch(event.target.value); setVisibleCount(RESULT_BATCH) }}
+                                placeholder={t('chats.search')}
+                                aria-label={t('chats.search')}
                                 className="min-w-0 flex-1 rounded-xl border border-[var(--app-border)] bg-[var(--app-secondary-bg)] px-3 py-2.5 text-sm outline-none focus:border-[var(--app-link)]"
                             />
                             <button
@@ -778,7 +778,10 @@ function ProviderSection(props: { provider: ChatsProvider; connection: Messenger
                         </div>
                     ) : null}
                     <div className="space-y-1">
-                        {visibleCandidates.map((conversation) => (
+                        {candidateSearch && !visibleCandidates.length && candidates.data?.length ? (
+                            <div className="p-3 text-center text-sm text-[var(--app-hint)]">{t('chats.noMatches')}</div>
+                        ) : null}
+                        {visibleCandidates.slice(0, visibleCount).map((conversation) => (
                             <label key={conversation.id} className="flex cursor-pointer items-center gap-3 rounded-xl px-2 py-2 hover:bg-[var(--app-subtle-bg)]">
                                 <input
                                     type="checkbox"
@@ -792,13 +795,21 @@ function ProviderSection(props: { provider: ChatsProvider; connection: Messenger
                                     className="h-4 w-4 accent-[var(--app-link)]"
                                 />
                                 <ConversationAvatar conversation={conversation} />
-                                <span className="min-w-0 flex-1 truncate text-sm">{conversation.title}</span>
+                                <span className="min-w-0 flex-1 truncate text-sm">
+                                    {conversation.title}
+                                    {conversation.username && <span className="ml-2 text-xs text-[var(--app-hint)]">@{conversation.username}</span>}
+                                </span>
                             </label>
                         ))}
+                        {visibleCandidates.length > visibleCount && (
+                            <button type="button" className="w-full py-2 text-sm text-[var(--app-link)]" onClick={() => setVisibleCount(count => count + RESULT_BATCH)}>
+                                {t('chat.message.showMore')}
+                            </button>
+                        )}
                     </div>
                     <button
                         type="button"
-                        disabled={saveSelection.isPending}
+                        disabled={!candidates.data?.length || saveSelection.isPending}
                         onClick={() => saveSelection.mutate()}
                         className="mt-4 w-full rounded-xl bg-[var(--app-button)] px-4 py-2.5 text-sm font-medium text-[var(--app-button-text)] disabled:opacity-50"
                     >
@@ -890,6 +901,7 @@ function ProviderSection(props: { provider: ChatsProvider; connection: Messenger
 
 /** One dialog managing every messenger at once: the chat list itself stays shared. */
 function ManageChatsDialog(props: {
+    target: ExternalConversation | null
     connections: MessengerConnection[] | undefined
     onClose: () => void
 }) {
@@ -904,10 +916,11 @@ function ManageChatsDialog(props: {
                     <div className="truncate text-xs text-[var(--app-hint)]">{t('chats.manage')}</div>
                 </div>
                 <div className="max-h-[calc(88dvh-4rem)] space-y-6 overflow-y-auto p-4">
-                    {chatsProviders.map((provider) => (
+                    {chatsProviders.filter(provider => !props.target || provider === props.target.provider).map((provider) => (
                         <ProviderSection
                             key={provider}
                             provider={provider}
+                            initialSearch={props.target?.username ?? props.target?.title}
                             connection={byProvider.get(provider) ?? {
                                 provider, state: 'unconfigured', accountLabel: null, detail: null
                             } satisfies MessengerConnection}
@@ -922,20 +935,56 @@ function ManageChatsDialog(props: {
 function ChatList(props: {
     conversations: ExternalConversation[]
     selectedId: string | null
-    onManage: () => void
+    onManage: (target?: ExternalConversation) => void
 }) {
     const { t } = useTranslation()
     const navigate = useNavigate()
     const { api } = useAppContext()
+    const [search, setSearch] = useState('')
+    const [visibleCount, setVisibleCount] = useState(RESULT_BATCH)
+    const query = normalizeSearch(search)
+    const sources = useQueries({
+        queries: chatsProviders.map(provider => ({
+            queryKey: queryKeys.messengerCandidates(provider),
+            queryFn: async () => (await api!.getMessengerCandidates(provider)).conversations,
+            enabled: Boolean(api && query),
+            staleTime: 60_000
+        }))
+    })
+    const results = query ? [...props.conversations] : props.conversations
+    if (query) {
+        const selected = new Set(results.map(item => item.id))
+        for (const source of sources) {
+            for (const item of source.data ?? []) {
+                if (!selected.has(item.id)) results.push(item)
+            }
+        }
+    }
+    const matches = query ? results.filter(item => matchesConversation(item, query))
+        .sort((a, b) => (b.lastMessageAt ?? 0) - (a.lastMessageAt ?? 0)) : results
+    const searching = query && sources.some(source => source.isLoading)
+    const listRef = useRef<HTMLDivElement>(null)
+    useLayoutEffect(() => {
+        if (listRef.current) listRef.current.scrollTop = 0
+    }, [query])
     return (
         <div className="flex min-h-0 flex-1 flex-col">
             <div className="flex h-14 shrink-0 items-center gap-3 border-b border-[var(--app-border)] px-4">
                 <div className="flex-1 text-lg font-semibold">{t('chats.title')}</div>
-                <button type="button" onClick={props.onManage} title={t('chats.manage')} className="rounded-full p-2 text-[var(--app-hint)] hover:bg-[var(--app-subtle-bg)] hover:text-[var(--app-fg)]"><SettingsIcon /></button>
+                <button type="button" onClick={() => props.onManage()} title={t('chats.manage')} className="rounded-full p-2 text-[var(--app-hint)] hover:bg-[var(--app-subtle-bg)] hover:text-[var(--app-fg)]"><SettingsIcon /></button>
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto p-2">
-                {props.conversations.length === 0 ? (
-                    <button type="button" onClick={props.onManage} className="mx-auto mt-16 block max-w-xs rounded-2xl border border-dashed border-[var(--app-border)] px-6 py-8 text-center">
+            <div className="px-3 pt-2">
+                <input type="search" value={search} placeholder={t('chats.search')} aria-label={t('chats.search')}
+                    onChange={event => { setSearch(event.target.value); setVisibleCount(RESULT_BATCH) }}
+                    className="w-full rounded-xl border border-[var(--app-border)] bg-[var(--app-secondary-bg)] px-3 py-2 text-sm outline-none focus:border-[var(--app-link)]"
+                />
+            </div>
+            <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto p-2">
+                {query && sources.some(source => source.isError) && <div role="alert" className="p-3 text-xs text-red-500">{t('chats.searchError')}</div>}
+                {query && !matches.length ? (
+                    <div className="p-4 text-center text-sm text-[var(--app-hint)]">{searching ? t('loading') : t('chats.noMatches')}</div>
+                ) : !matches.length ? (
+                    <button type="button" onClick={() => props.onManage()} className="mx-auto mt-16 block max-w-xs rounded-2xl border border-dashed border-[var(--app-border)] px-6 py-8 text-center">
                         <span className="mx-auto mb-3 flex items-center justify-center gap-2">
                             <TelegramMark className="h-8 w-8 text-[#229ED9]" />
                             <YandexMark className="h-8 w-8 text-[#FC3F1D]" />
@@ -944,11 +993,13 @@ function ChatList(props: {
                         <span className="block text-sm font-medium">{t('chats.empty.title')}</span>
                         <span className="mt-1 block text-xs text-[var(--app-hint)]">{t('chats.empty.hint')}</span>
                     </button>
-                ) : props.conversations.map((conversation) => (
+                ) : matches.slice(0, visibleCount).map((conversation) => (
                     <button
                         type="button"
                         key={conversation.id}
-                        onClick={() => navigate({ to: '/chats/$conversationId', params: { conversationId: conversation.id } })}
+                        onClick={() => conversation.selected
+                            ? navigate({ to: '/chats/$conversationId', params: { conversationId: conversation.id } })
+                            : props.onManage(conversation)}
                         className={cn(
                             'flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors',
                             props.selectedId === conversation.id ? 'bg-[var(--app-secondary-bg)]' : 'hover:bg-[var(--app-subtle-bg)]'
@@ -964,10 +1015,18 @@ function ChatList(props: {
                                     : null}
                                 <span className="shrink-0 text-[10px] text-[var(--app-hint)]">{formatTime(conversation.lastMessageAt)}</span>
                             </span>
-                            <span className="mt-0.5 block truncate text-xs text-[var(--app-hint)]">{conversation.lastMessagePreview ?? t('chats.noMessages')}</span>
+                            <span className="mt-0.5 block truncate text-xs text-[var(--app-hint)]">{query && conversation.username
+                                ? `@${conversation.username}` : conversation.selected ? conversation.lastMessagePreview ?? t('chats.noMessages')
+                                    : PROVIDER_LABELS[conversation.provider as ChatsProvider]}</span>
                         </span>
+                        {!conversation.selected && <span className="text-xs text-[var(--app-link)]">{t('chats.choose')}</span>}
                     </button>
                 ))}
+                {matches.length > visibleCount && (
+                    <button type="button" className="w-full py-2 text-sm text-[var(--app-link)]" onClick={() => setVisibleCount(count => count + RESULT_BATCH)}>
+                        {t('chat.message.showMore')}
+                    </button>
+                )}
             </div>
         </div>
     )
@@ -978,6 +1037,7 @@ export function ChatsPage() {
     const pathname = useLocation({ select: (location) => location.pathname })
     const sidebar = useSidebarResize()
     const [manageOpen, setManageOpen] = useState(false)
+    const [target, setTarget] = useState<ExternalConversation | null>(null)
     const selectedId = pathname.startsWith('/chats/') ? decodeURIComponent(pathname.slice('/chats/'.length).split('/')[0]) : null
     const isIndex = pathname === '/chats' || pathname === '/chats/'
     const navigate = useNavigate()
@@ -998,7 +1058,6 @@ export function ChatsPage() {
         queryFn: async () => (await api!.getExternalConversations()).conversations,
         enabled: Boolean(api)
     })
-    useExternalMessagePrefetch(api, conversations.data)
 
     useEffect(() => {
         if (connections.data?.some((item) => item.state.startsWith('awaiting_'))) setManageOpen(true)
@@ -1010,13 +1069,13 @@ export function ChatsPage() {
                 <ChatList
                     conversations={conversations.data ?? []}
                     selectedId={selectedId}
-                    onManage={() => setManageOpen(true)}
+                    onManage={item => { setTarget(item ?? null); setManageOpen(true) }}
                 />
                 <PrimarySectionNav />
             </aside>
             <div className="sidebar-resize-handle hidden shrink-0 split:block" data-dragging={sidebar.isDragging || undefined} onPointerDown={sidebar.onPointerDown} />
             <main className={`${isIndex ? 'hidden split:flex' : 'flex'} min-w-0 flex-1 flex-col bg-[var(--app-bg)]`}><Outlet /></main>
-            {manageOpen ? <ManageChatsDialog connections={connections.data} onClose={() => setManageOpen(false)} /> : null}
+            {manageOpen ? <ManageChatsDialog target={target} connections={connections.data} onClose={() => { setManageOpen(false); setTarget(null) }} /> : null}
         </div>
     )
 }
@@ -1366,6 +1425,19 @@ function ChatConversationView(props: { conversationId: string; backTo: '/chats' 
         }
         stickToBottomRef.current = false
     }
+    const loadOlder = () => {
+        const viewport = viewportRef.current
+        if (!viewport || !messages.data?.hasOlder || messages.loadingOlder) return
+        releaseBottomPin()
+        captureScrollAnchor(viewport)
+        messages.loadOlder()
+    }
+    const scrollUp = (viewport: HTMLElement) => {
+        releaseBottomPin()
+        // Ten short messages may fit entirely. In that case the gesture
+        // produces no scroll event, so request the next page directly.
+        if (viewport.scrollTop <= 0 && !messages.olderFailed) loadOlder()
+    }
     const scrollToMessage = (providerMessageId: string) => {
         const viewport = viewportRef.current
         const node = viewport?.querySelector<HTMLElement>(`[data-provider-message-id="${CSS.escape(providerMessageId)}"]`)
@@ -1417,7 +1489,7 @@ function ChatConversationView(props: { conversationId: string; backTo: '/chats' 
                 data-composer-typing-surface=""
                 onClick={closeMessageMenu}
                 onWheel={(event) => {
-                    if (event.deltaY < 0) releaseBottomPin()
+                    if (event.deltaY < 0) scrollUp(event.currentTarget)
                 }}
                 onTouchStartCapture={(event) => {
                     const touch = event.touches.length === 1 ? event.touches[0] : null
@@ -1429,7 +1501,7 @@ function ChatConversationView(props: { conversationId: string; backTo: '/chats' 
                     if (!start || !touch) return
                     const dx = touch.clientX - start.x
                     const dy = touch.clientY - start.y
-                    if (dy > 2 && dy > Math.abs(dx)) releaseBottomPin()
+                    if (dy > 2 && dy > Math.abs(dx)) scrollUp(event.currentTarget)
                 }}
                 onTouchEnd={() => { scrollTouchRef.current = null }}
                 onTouchCancel={() => { scrollTouchRef.current = null }}
@@ -1449,10 +1521,10 @@ function ChatConversationView(props: { conversationId: string; backTo: '/chats' 
                         event.currentTarget.scrollTop = event.currentTarget.scrollHeight
                     } else if (event.key === 'Home') {
                         event.preventDefault()
-                        releaseBottomPin()
+                        scrollUp(event.currentTarget)
                         event.currentTarget.scrollTop = 0
                     } else if (['ArrowUp', 'PageUp'].includes(event.key) || (event.key === ' ' && event.shiftKey)) {
-                        releaseBottomPin()
+                        scrollUp(event.currentTarget)
                     }
                 }}
                 onScroll={(event) => {
@@ -1476,6 +1548,7 @@ function ChatConversationView(props: { conversationId: string; backTo: '/chats' 
                         readerMovedAwayRef.current = true
                     }
                     captureScrollAnchor(viewport)
+                    if (!atBottom && viewport.scrollTop <= 48 && !messages.olderFailed) loadOlder()
                 }}
                 // overflow-anchor off: the pane compensates media growth itself
                 // (native anchoring drops its anchor when React swaps message
@@ -1483,6 +1556,12 @@ function ChatConversationView(props: { conversationId: string; backTo: '/chats' 
                 className="chat-wallpaper min-h-0 flex-1 overflow-y-auto bg-[var(--app-chat-bg,var(--app-bg))] px-3 py-5 [overflow-anchor:none]"
             >
                 <div ref={messageContentRef} className="mx-auto flex w-full max-w-content flex-col gap-2">
+                    {messages.data?.hasOlder && (
+                        <button type="button" disabled={messages.loadingOlder || messages.isFetching} onClick={loadOlder}
+                            className="mx-auto rounded-full bg-[var(--app-secondary-bg)] px-3 py-1.5 text-xs text-[var(--app-link)]">
+                            {messages.loadingOlder ? t('loading') : messages.olderFailed ? t('button.retry') : t('chats.older')}
+                        </button>
+                    )}
                     {messageItems.map((item, index) => {
                         const incoming = item.direction === 'incoming'
                         const optimistic = isOptimisticExternalMessage(item)

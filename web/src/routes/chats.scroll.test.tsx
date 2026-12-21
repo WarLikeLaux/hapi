@@ -3,7 +3,7 @@
 // Geometry is stubbed deterministically (every element reports scrollHeight
 // 5000 / clientHeight 800), so "scrolled to the newest message" is simply
 // viewport.scrollTop === 5000.
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ExternalMessage } from '@hapi/protocol/messengers'
@@ -97,6 +97,37 @@ function seedMessages(client: QueryClient, conversationId: string, messages: Ext
 }
 
 describe('chats scroll-to-bottom', () => {
+    it.each(['telegram', 'yandex'])('prepends older %s messages on upward scroll and retains the expanded window on refresh', async provider => {
+        stubScrollGeometry()
+        const id = `${provider}:chat:1`
+        context.conversationId = id
+        const rows = Array.from({ length: 14 }, (_, index) => message(String(index + 1), `row-${index + 1}`))
+        const getExternalMessages = vi.fn()
+            .mockResolvedValueOnce({ messages: rows.slice(-10), participants: [], hasOlder: true })
+            .mockResolvedValueOnce({ messages: rows.slice(0, 4), participants: [], hasOlder: false })
+            .mockResolvedValueOnce({ messages: rows, participants: [], hasOlder: false })
+        context.api = baseApi({
+            getExternalConversations: async () => ({ conversations: [{ ...conversation(id), provider }] }),
+            getExternalMessages
+        })
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        const view = renderPane(client)
+        await screen.findByText('row-14')
+        await flushFrames()
+        expect(screen.queryByText('row-4')).toBeNull()
+        const node = viewport(view.container)
+        fireEvent.wheel(node, { deltaY: -120 })
+        node.scrollTop = 10
+        fireEvent.scroll(node)
+        await screen.findByText('row-1')
+        expect(getExternalMessages).toHaveBeenNthCalledWith(2, id, { before: '5', limit: 30, refresh: false, markRead: false })
+        expect([...node.querySelectorAll('[data-provider-message-id]')].map(item => item.getAttribute('data-provider-message-id')))
+            .toEqual(rows.map(item => item.providerMessageId))
+        await act(async () => { await client.invalidateQueries({ queryKey: queryKeys.externalMessages(id) }) })
+        expect(getExternalMessages).toHaveBeenLastCalledWith(id, { limit: 14 })
+        expect(node.scrollTop).toBe(10)
+    })
+
     it('opens scrolled to the newest message when the messages response lands before the conversations list (cold open into a chat)', async () => {
         stubScrollGeometry()
         context.conversationId = 'tg:chat:1'

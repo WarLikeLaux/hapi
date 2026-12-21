@@ -7,6 +7,7 @@ type ConversationRow = {
     remote_id: string
     title: string
     custom_title: string | null
+    username: string | null
     kind: ExternalConversationKind
     selected: number
     last_message_at: number | null
@@ -55,6 +56,7 @@ function toConversation(row: ConversationRow): ExternalConversation {
         id: row.id,
         provider: row.provider,
         remoteId: row.remote_id,
+        ...(row.username ? { username: row.username } : {}),
         title: row.custom_title ?? row.title,
         ...(row.custom_title ? { sourceTitle: row.title, customTitle: row.custom_title } : {}),
         kind: row.kind,
@@ -167,7 +169,7 @@ export class MessengerStore {
     listConversations(namespace: string, selectedOnly = true): ExternalConversation[] {
         const rows = this.db.prepare(`
             SELECT id, provider, remote_id, title, kind, selected,
-                   custom_title,
+                   custom_title, username,
                    last_message_at, last_message_preview, last_message_direction,
                    last_message_delivery_status, unread_count, avatar_data_url
             FROM external_conversations
@@ -177,10 +179,24 @@ export class MessengerStore {
         return rows.map(toConversation)
     }
 
+    // Search and selection need names, not inline avatars or message bodies.
+    listCandidates(namespace: string, provider: string): ExternalConversation[] {
+        const rows = this.db.prepare(`
+            SELECT id, provider, remote_id, title, custom_title, username, kind, selected,
+                   last_message_at, unread_count, NULL AS last_message_preview,
+                   NULL AS last_message_direction, NULL AS last_message_delivery_status, NULL AS avatar_data_url
+            FROM external_conversations
+            WHERE namespace = ? AND provider = ?
+              AND (provider != 'telegram' OR kind != 'channel' OR selected = 1)
+            ORDER BY COALESCE(last_message_at, 0) DESC, title COLLATE NOCASE
+        `).all(namespace, provider) as ConversationRow[]
+        return rows.map(toConversation)
+    }
+
     getConversation(namespace: string, id: string): ExternalConversation | null {
         const row = this.db.prepare(`
             SELECT id, provider, remote_id, title, kind, selected,
-                   custom_title,
+                   custom_title, username,
                    last_message_at, last_message_preview, last_message_direction,
                    last_message_delivery_status, unread_count, avatar_data_url
             FROM external_conversations WHERE namespace = ? AND id = ?
@@ -191,12 +207,13 @@ export class MessengerStore {
     upsertConversation(namespace: string, conversation: ExternalConversation): void {
         this.db.prepare(`
             INSERT INTO external_conversations (
-                id, namespace, provider, remote_id, title, kind, selected,
+                id, namespace, provider, remote_id, title, username, kind, selected,
                 last_message_at, last_message_preview, last_message_direction,
                 last_message_delivery_status, unread_count, avatar_data_url
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(namespace, provider, remote_id) DO UPDATE SET
                 title = excluded.title,
+                username = excluded.username,
                 kind = excluded.kind,
                 -- A chat-list read can trail messages already reconciled from a
                 -- per-chat history sync; never move the preview backwards.
@@ -240,6 +257,7 @@ export class MessengerStore {
             conversation.provider,
             conversation.remoteId,
             conversation.title,
+            conversation.username ?? null,
             conversation.kind,
             conversation.selected ? 1 : 0,
             conversation.lastMessageAt,
@@ -474,8 +492,16 @@ export class MessengerStore {
         })()
     }
 
-    listMessages(namespace: string, conversationId: string, limit = 100): ExternalMessage[] {
+    listMessages(namespace: string, conversationId: string, limit = 100, before?: string): ExternalMessage[] {
         const safeLimit = Math.min(200, Math.max(1, Math.floor(limit)))
+        // Provider IDs disambiguate timestamps (Telegram often has ties).
+        // Use the same numeric / non-numeric order for the cursor and the page.
+        const position = `created_at, CASE WHEN provider_message_id NOT GLOB '*[^0-9]*'
+            THEN CAST(provider_message_id AS INTEGER) ELSE -1 END, provider_message_id`
+        const cursor = before ? `AND (${position}) < (
+            SELECT ${position} FROM external_messages
+            WHERE namespace = ? AND conversation_id = ? AND provider_message_id = ?
+        )` : ''
         const rows = this.db.prepare(`
             SELECT messages.id, messages.conversation_id, messages.provider_message_id, messages.sender_id,
                    COALESCE(participants.custom_name, messages.sender_name) AS sender_name,
@@ -493,16 +519,18 @@ export class MessengerStore {
              AND participants.provider = conversations.provider
              AND participants.remote_id = messages.sender_id
             WHERE messages.namespace = ? AND messages.conversation_id = ?
+            ${cursor}
             ORDER BY created_at DESC,
                      CASE WHEN provider_message_id NOT GLOB '*[^0-9]*'
-                          THEN CAST(provider_message_id AS INTEGER) END DESC,
+                          THEN CAST(provider_message_id AS INTEGER) ELSE -1 END DESC,
                      provider_message_id DESC
             LIMIT ?
-        `).all(namespace, conversationId, safeLimit) as MessageRow[]
+        `).all(namespace, conversationId, ...(before ? [namespace, conversationId, before] : []), safeLimit) as MessageRow[]
         return rows.reverse().map(toMessage)
     }
 
-    listParticipants(namespace: string, conversationId: string): ExternalParticipant[] {
+    listParticipants(namespace: string, conversationId: string, senderIds?: string[]): ExternalParticipant[] {
+        if (senderIds?.length === 0) return []
         const rows = this.db.prepare(`
             SELECT participants.remote_id AS id,
                    COALESCE(participants.custom_name, participants.display_name) AS name,
@@ -515,6 +543,7 @@ export class MessengerStore {
              AND conversations.provider = participants.provider
             WHERE participants.namespace = ?
               AND conversations.id = ?
+              ${senderIds ? `AND participants.remote_id IN (${senderIds.map(() => '?').join(',')})` : ''}
               AND EXISTS (
                   SELECT 1 FROM external_messages AS messages
                   WHERE messages.namespace = ?
@@ -522,7 +551,7 @@ export class MessengerStore {
                     AND messages.sender_id = participants.remote_id
               )
             ORDER BY participants.display_name COLLATE NOCASE, participants.remote_id
-            `).all(namespace, conversationId, namespace, conversationId) as ExternalParticipant[]
+            `).all(namespace, conversationId, ...(senderIds ?? []), namespace, conversationId) as ExternalParticipant[]
         return rows.map((participant) => participant.customName
             ? participant
             : { id: participant.id, name: participant.name, avatarDataUrl: participant.avatarDataUrl })

@@ -42,13 +42,13 @@ export function SessionRowLayout(props: {
     )
 }
 
-export function SessionWorkingIcon({ background = false }: { background?: boolean }) {
+export function SessionWorkingIcon({ background = false, compact = false }: { background?: boolean; compact?: boolean }) {
     const ref = useRef<SVGSVGElement>(null)
     useLowRateAnimation(ref, 'spin')
     const color = background ? 'text-blue-400' : 'text-[var(--app-badge-success-text)]'
 
     return (
-        <svg ref={ref} aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={`h-3.5 w-3.5 shrink-0 ${color}`}>
+        <svg ref={ref} aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={`${compact ? 'h-3 w-3' : 'h-3.5 w-3.5'} shrink-0 ${color}`}>
             <line x1="12" y1="2" x2="12" y2="6" />
             <line x1="12" y1="18" x2="12" y2="22" />
             <line x1="4.93" y1="4.93" x2="7.76" y2="7.76" />
