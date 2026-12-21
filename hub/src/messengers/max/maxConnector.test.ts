@@ -140,16 +140,17 @@ describe('MAX personal-account connector', () => {
             const candidates = await (await app.request('/messengers/max/candidates?refresh=true')).json() as {
                 conversations: { id: string; title: string; kind: string }[]
             }
-            expect(candidates.conversations[0]).toMatchObject({ id: 'max:42', title: 'Peer Name', kind: 'direct', avatarDataUrl: 'https://i.oneme.ru/peer' })
-            expect(candidates.conversations[1]).toMatchObject({ id: 'max:0', title: 'Saved messages', kind: 'saved', avatarDataUrl: 'https://i.oneme.ru/owner' })
+            // Candidates are a lightweight name list: avatars stay out of payloads.
+            expect(candidates.conversations[0]).toMatchObject({ id: 'max:42', title: 'Peer Name', kind: 'direct', avatarDataUrl: null })
+            expect(candidates.conversations[1]).toMatchObject({ id: 'max:0', title: 'Saved messages', kind: 'saved', avatarDataUrl: null })
             expect((await post('/messengers/max/selection', { remoteIds: ['42'] }, 'PUT')).status).toBe(200)
             await eventually(() => expect(store.messengers.listMessages('owner', 'max:42')[0])
                 .toMatchObject({ providerMessageId: messageId, text: 'Before', senderName: 'Peer Name' }))
             expect(await (await app.request('/conversations/max:42/participants')).json())
                 .toMatchObject({ participants: [{ id: '8', avatarDataUrl: 'https://i.oneme.ru/peer' }] })
             await app.request('/conversations/max:42/messages')
-            expect(packets.filter(packet => packet.opcode === 50).at(-1)?.payload)
-                .toEqual({ type: 'READ_MESSAGE', chatId: 42, messageId, mark: history[0].time })
+            await eventually(() => expect(packets.filter(packet => packet.opcode === 50).at(-1)?.payload)
+                .toEqual({ type: 'READ_MESSAGE', chatId: 42, messageId, mark: history[0].time }))
             for (let attempt = 0; attempt < 2; attempt++) {
                 expect((await post('/conversations/max:42/messages', {
                     text: 'Reply', clientId: 'stable-retry-id', replyToProviderMessageId: messageId
