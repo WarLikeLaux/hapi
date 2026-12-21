@@ -514,7 +514,10 @@ export function normalizeChatElement(raw: unknown, myGuid: string): ChatShape | 
 
     const partner = asObject(element['PartnerInfo'])
     const partnerName = stringOr(partner?.['DisplayName']) ?? stringOr(partner?.['PublicName'])
-    const groupName = stringOr(asObject(element['ChatInfo'])?.['Name'])
+    const chatInfo = asObject(element['ChatInfo'])
+    const groupName = stringOr(chatInfo?.['Name'])
+    const username = stringOr(partner?.['Login']) ?? stringOr(partner?.['Username'])
+        ?? stringOr(partner?.['PublicName']) ?? stringOr(chatInfo?.['Alias'])
 
     // The saved-messages chat is the self gate `<myGuid>_<myGuid>`.
     const isSaved = remoteChatId === `${myGuid}_${myGuid}`
@@ -547,6 +550,7 @@ export function normalizeChatElement(raw: unknown, myGuid: string): ChatShape | 
         id: conversationId(remoteChatId),
         provider: 'yandex',
         remoteId: remoteChatId,
+        ...(username && !isSaved ? { username } : {}),
         title,
         kind,
         selected: false,

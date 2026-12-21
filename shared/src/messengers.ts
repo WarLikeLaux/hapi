@@ -49,6 +49,7 @@ export const ExternalConversationSchema = z.object({
     provider: MessengerProviderSchema,
     remoteId: z.string().min(1),
     title: z.string().min(1),
+    username: z.string().min(1).optional(),
     sourceTitle: z.string().min(1).optional(),
     customTitle: z.string().nullable().optional(),
     kind: ExternalConversationKindSchema,
@@ -286,6 +287,7 @@ export type PressExternalMessageButtonResponse = { ok: true; message: string | n
 export type MessengerConnectionsResponse = { connections: MessengerConnection[] }
 export type ExternalConversationsResponse = { conversations: ExternalConversation[] }
 export type ExternalMessagesResponse = {
+    hasOlder?: boolean
     messages: ExternalMessage[]
     participants: ExternalParticipant[]
 }

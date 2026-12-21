@@ -314,7 +314,7 @@ describe('yandex shapes: chat element', () => {
         const partnerGuid = 'bbbbbbbb-1111-2222-3333-444444444444'
         const shaped = normalizeChatElement({
             ChatId: `${MY_GUID}_${partnerGuid}`,
-            PartnerInfo: { DisplayName: 'Алиса' },
+            PartnerInfo: { DisplayName: 'Алиса', PublicName: 'alice42' },
             PrivateChatInfo: {},
             LastSeqNo: 7,
             LastSeenByMeSeqNo: 4,
@@ -326,6 +326,7 @@ describe('yandex shapes: chat element', () => {
             provider: 'yandex',
             remoteId: `${MY_GUID}_${partnerGuid}`,
             title: 'Алиса',
+            username: 'alice42',
             kind: 'direct',
             unreadCount: 3,
             lastMessageAt: 1750000000000,

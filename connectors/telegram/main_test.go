@@ -21,6 +21,7 @@ import (
 	"github.com/gotd/td/telegram/message/entity"
 	messagepeer "github.com/gotd/td/telegram/message/peer"
 	"github.com/gotd/td/telegram/message/styling"
+	"github.com/gotd/td/telegram/query/dialogs"
 	"github.com/gotd/td/tg"
 )
 
@@ -742,5 +743,15 @@ func TestMediaPreviewAnimatedIsGIF(t *testing.T) {
 				t.Fatalf("mediaPreview = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestDialogUsernameSeparateFromTitle(t *testing.T) {
+	elem := dialogs.Elem{
+		Peer:     &tg.InputPeerUser{UserID: 1},
+		Entities: messagepeer.NewEntities(map[int64]*tg.User{1: {ID: 1, FirstName: "Alice", Username: "alice_42"}}, nil, nil),
+	}
+	if titleForDialog(elem, "user:1", "direct") != "Alice" || usernameForDialog(elem) != "alice_42" {
+		t.Fatal("expected both display name and username")
 	}
 }

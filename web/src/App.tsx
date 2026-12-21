@@ -18,7 +18,7 @@ import { useReconnectingState } from '@/hooks/useReconnectingState'
 import { useSyncingState } from '@/hooks/useSyncingState'
 import { pushNotificationsDisabled, usePushNotifications } from '@/hooks/usePushNotifications'
 import { useViewportHeight } from '@/hooks/useViewportHeight'
-import { useExternalConversationInvalidation, useExternalMessageEventPrefetch } from '@/hooks/useExternalMessagePrefetch'
+import { useExternalConversationInvalidation } from '@/hooks/useExternalConversationInvalidation'
 import { useVisibilityReporter } from '@/hooks/useVisibilityReporter'
 import { getAppSseResyncQueryKeys } from '@/lib/sseResync'
 import { refreshAllAgyCatalogs } from '@/lib/agyCatalogAnnouncement'
@@ -240,7 +240,6 @@ function AppInner() {
         }
     }, [goBack, pathname])
     const queryClient = useQueryClient()
-    const prefetchExternalMessages = useExternalMessageEventPrefetch(api)
     const invalidateExternalConversations = useExternalConversationInvalidation()
     const sessionMatch = matchRoute({ to: '/sessions/$sessionId' })
         || matchRoute({ to: '/sessions/$sessionId/files' })
@@ -457,9 +456,8 @@ function AppInner() {
             invalidateExternalConversations()
             void queryClient.invalidateQueries({ queryKey: queryKeys.externalMessages(event.conversationId) })
             void queryClient.invalidateQueries({ queryKey: queryKeys.externalParticipants(event.conversationId) })
-            prefetchExternalMessages(event.conversationId)
         }
-    }, [invalidateExternalConversations, prefetchExternalMessages, queryClient])
+    }, [invalidateExternalConversations, queryClient])
 
     const handleSseEvent = useCallback((event: SyncEvent) => {
         if (event.type !== 'messages-invalidated') {

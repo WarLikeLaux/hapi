@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { MessengerManager } from '../../messengers/manager'
 import { Store } from '../../store'
 import type { SSEManager } from '../../sse/sseManager'
-import type { ExternalConversation, ExternalMessage } from '@hapi/protocol'
+import type { ExternalConversation, ExternalMessage, ExternalMessagesResponse, ExternalConversationsResponse } from '@hapi/protocol'
 import type { WebAppEnv } from '../middleware/auth'
 import { createMessengerRoutes } from './messengers'
 import type { MessengerConnectorFactory } from '../../messengers/types'
@@ -371,6 +371,46 @@ describe('messenger routes', () => {
         expect(calls).toEqual(['connect:default', 'list:default'])
     })
 
+    it.each(['telegram', 'yandex'])('serves light %s candidates and pages tied timestamps without read side effects', async provider => {
+        const store = new Store(':memory:')
+        const manager = new MessengerManager({ store, dataDir: tmpdir(), sseManager: { broadcast() {} } as unknown as SSEManager })
+        const app = new Hono<WebAppEnv>()
+        app.use('*', async (c, next) => { c.set('namespace', 'owner'); await next() })
+        app.route('/', createMessengerRoutes(manager))
+        try {
+            const chat = {
+                id: 'chat', provider, remoteId: 'peer', title: 'Alice', username: 'alice42', kind: 'direct' as const,
+                selected: true, lastMessageAt: 1, lastMessagePreview: 'hello', unreadCount: 3, avatarDataUrl: 'data:image/jpeg;base64,abc'
+            }
+            store.messengers.upsertConversation('owner', chat)
+            store.messengers.upsertConversation('owner', { ...chat, id: 'other', remoteId: 'other', selected: false })
+            store.messengers.upsertConversation('other', chat)
+            for (let n = 1; n <= 14; n++) {
+                store.messengers.upsertMessage('owner', {
+                    id: String(n), conversationId: 'chat', providerMessageId: String(n), senderId: n < 5 ? 'first' : 'last',
+                    senderName: 'Author', direction: 'incoming', text: String(n), createdAt: 1, editedAt: null, media: []
+                })
+            }
+            const candidates = await (await app.request(`/messengers/${provider}/candidates`)).json() as ExternalConversationsResponse
+            expect(candidates.conversations).toHaveLength(2)
+            expect(candidates.conversations[0]).toMatchObject({ title: 'Alice', username: 'alice42', avatarDataUrl: null, lastMessagePreview: null })
+            const path = '/conversations/chat/messages'
+            const latest = await (await app.request(path + '?refresh=false&markRead=false')).json() as ExternalMessagesResponse
+            expect(latest.messages.map(item => item.text)).toEqual(['5', '6', '7', '8', '9', '10', '11', '12', '13', '14'])
+            expect(latest.hasOlder).toBe(true)
+            expect(latest.participants.map(p => p.id)).toEqual(['last'])
+            const older = await (await app.request(path + '?before=5&limit=30')).json() as ExternalMessagesResponse
+            expect(older.messages.map(item => item.text)).toEqual(['1', '2', '3', '4'])
+            expect(older.hasOlder).toBe(false)
+            expect(store.messengers.getConversation('owner', 'chat')?.unreadCount).toBe(3)
+            expect((await app.request(path + '?limit=101')).status).toBe(400)
+            expect((await app.request('/conversations/other/messages?before=5')).status).toBe(404)
+        } finally {
+            await manager.stop()
+            store.close()
+        }
+    })
+
     it('returns participant avatars separately from messages', async () => {
         const calls: unknown[][] = []
         const manager = {
@@ -407,9 +447,10 @@ describe('messenger routes', () => {
         expect(calls).toEqual([[
             'default',
             'telegram:group:1',
-            { markRead: true, refresh: true }
+            { markRead: true, refresh: true, limit: 11 }
         ]])
         expect(await response.json()).toEqual({
+            hasOlder: false,
             messages: [{
                 id: 'message-1',
                 conversationId: 'telegram:group:1',
@@ -448,7 +489,7 @@ describe('messenger routes', () => {
         const response = await app.request('/conversations/chat/messages?markRead=false&refresh=false')
 
         expect(response.status).toBe(200)
-        expect(calls).toEqual([['default', 'chat', { markRead: false, refresh: false }]])
+        expect(calls).toEqual([['default', 'chat', { markRead: false, refresh: false, limit: 11 }]])
     })
 
     it('serves media whose Telegram filename contains non-ASCII characters', async () => {

@@ -77,6 +77,7 @@ type connection struct {
 }
 
 type conversation struct {
+	Username                  string  `json:"username,omitempty"`
 	ID                        string  `json:"id"`
 	Provider                  string  `json:"provider"`
 	RemoteID                  string  `json:"remoteId"`
@@ -422,6 +423,20 @@ func channelDialogKind(channel *tg.Channel) (string, bool) {
 
 func conversationID(remoteID string) string {
 	return "telegram:" + remoteID
+}
+
+func usernameForDialog(elem dialogs.Elem) string {
+	switch peer := elem.Peer.(type) {
+	case *tg.InputPeerUser:
+		if user, ok := elem.Entities.User(peer.UserID); ok {
+			return user.Username
+		}
+	case *tg.InputPeerChannel:
+		if channel, ok := elem.Entities.Channel(peer.ChannelID); ok {
+			return channel.Username
+		}
+	}
+	return ""
 }
 
 func titleForDialog(elem dialogs.Elem, remoteID, kind string) string {
@@ -985,6 +1000,7 @@ func (s *service) listConversations(ctx context.Context) ([]conversation, error)
 			avatar = &cachedAvatar
 		}
 		result = append(result, conversation{
+			Username:                  usernameForDialog(elem),
 			ID:                        conversationID(remoteID),
 			Provider:                  "telegram",
 			RemoteID:                  remoteID,

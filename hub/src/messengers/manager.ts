@@ -158,7 +158,6 @@ export class MessengerManager {
 
     async listCandidates(namespace: string, provider: string, forceRefresh = false): Promise<ExternalConversation[]> {
         this.assertProviderEnabled(provider)
-        const cached = this.cachedCandidates(namespace, provider)
         const syncKey = this.key(namespace, provider)
         const initialized = this.candidateSyncedAt.has(syncKey)
         if (forceRefresh) {
@@ -171,7 +170,7 @@ export class MessengerManager {
         }
         // Default: never refreshed yet, or caller opted out. Return whatever
         // is already in the store without hitting the provider's WS.
-        return this.cachedCandidates(namespace, provider)
+        return this.options.store.messengers.listCandidates(namespace, provider)
     }
 
     async countUnreadConversations(namespace: string): Promise<number> {
@@ -230,9 +229,9 @@ export class MessengerManager {
         })
     }
 
-    listParticipants(namespace: string, conversationId: string): ExternalParticipant[] {
+    listParticipants(namespace: string, conversationId: string, senderIds?: string[]): ExternalParticipant[] {
         if (!this.getAvailableConversation(namespace, conversationId)) throw new Error('Conversation not found')
-        return this.options.store.messengers.listParticipants(namespace, conversationId)
+        return this.options.store.messengers.listParticipants(namespace, conversationId, senderIds)
     }
 
     setConversationAlias(namespace: string, conversationId: string, name: string | null): ExternalConversation {
@@ -256,13 +255,11 @@ export class MessengerManager {
 
     async selectConversations(namespace: string, provider: string, remoteIds: string[]): Promise<ExternalConversation[]> {
         this.assertProviderEnabled(provider)
-        let remote = this.options.store.messengers.listConversations(namespace, false)
-            .filter((conversation) => conversation.provider === provider)
+        let remote = this.options.store.messengers.listCandidates(namespace, provider)
         const cachedIds = new Set(remote.map((conversation) => conversation.remoteId))
         if (remote.length === 0 || remoteIds.some((remoteId) => !cachedIds.has(remoteId))) {
             await this.refreshCandidates(namespace, provider)
-            remote = this.options.store.messengers.listConversations(namespace, false)
-                .filter((conversation) => conversation.provider === provider)
+            remote = this.options.store.messengers.listCandidates(namespace, provider)
         }
         const selectableIds = new Set(remote
             .filter((conversation) => !(provider === 'telegram' && conversation.kind === 'channel'))
@@ -273,23 +270,12 @@ export class MessengerManager {
                 selectedIds.add(conversation.remoteId)
             }
         }
-        for (const conversation of remote) {
-            if (selectedIds.has(conversation.remoteId)) {
-                this.options.store.messengers.upsertConversation(namespace, conversation)
-            }
-        }
         this.options.store.messengers.replaceSelection(namespace, provider, [...selectedIds])
         this.options.sseManager.broadcast({ type: 'external-conversation-updated', namespace, conversationId: '*' })
         void this.warmSelectedMessages(namespace, provider).catch((error) => {
             console.error('[Messengers] Failed to warm selected conversations:', error)
         })
         return this.listConversations(namespace)
-    }
-
-    private cachedCandidates(namespace: string, provider: string): ExternalConversation[] {
-        return this.options.store.messengers.listConversations(namespace, false)
-            .filter((conversation) => conversation.provider === provider)
-            .filter((conversation) => !(provider === 'telegram' && conversation.kind === 'channel' && !conversation.selected))
     }
 
     private refreshCandidates(namespace: string, provider: string): Promise<void> {
@@ -308,11 +294,6 @@ export class MessengerManager {
                 namespace,
                 conversationId: '*'
             })
-            // Kick off a per-conversation `loadMessages` for direct chats
-            // whose avatar is still missing. The connector's
-            // `maybeBackfillPartnerAvatar` reads `From.UserInfo.AvatarId`
-            // and backfills the avatar via the registered callback.
-            if (provider === 'yandex') this.backfillAvatarOnChatList(namespace)
         })().finally(() => {
             this.candidateSyncs.delete(syncKey)
         })
@@ -320,52 +301,15 @@ export class MessengerManager {
         return sync
     }
 
-    /**
-     * Background fan-out: for every selected Yandex direct chat that still
-     * has no avatar in the store, ask the connector to fetch a fresh page
-     * of messages. The connector's `maybeBackfillPartnerAvatar` reads the
-     * sender's avatar from `From.UserInfo.AvatarId` and writes it via the
-     * `backfillConversationAvatar` callback (the one already wired in
-     * `getOrCreate`). Throttled per remote id so chat-list renders don't
-     * pile up overlapping history requests.
-     */
-    private backfillAvatarOnChatList(namespace: string): void {
-        const candidates = this.options.store.messengers.listConversations(namespace, true)
-            .filter((conversation) => conversation.provider === 'yandex'
-                && conversation.selected
-                && !conversation.avatarDataUrl
-                && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-                    .test(conversation.remoteId))
-        if (candidates.length === 0) return
-        const now = Date.now()
-        for (const conversation of candidates) {
-            const last = this.avatarLazyRefreshAt.get(`yandex-load:${conversation.remoteId}`) ?? 0
-            if (now - last < AVATAR_LAZY_REFRESH_INTERVAL_MS) continue
-            this.avatarLazyRefreshAt.set(`yandex-load:${conversation.remoteId}`, now)
-            this.options.sseManager.broadcast({
-                type: 'external-conversation-updated',
-                namespace,
-                conversationId: conversation.id
-            })
-            void (async () => {
-                try {
-                    const connector = await this.requireConnector(namespace, 'yandex')
-                    await connector.loadMessages(conversation.remoteId, 20)
-                } catch (error) {
-                    console.error(`[Messengers] backfill failed for ${conversation.id}:`, error)
-                }
-            })()
-        }
-    }
-
     async listMessages(
         namespace: string,
         conversationId: string,
-        options: { markRead?: boolean; refresh?: boolean } = {}
+        options: { markRead?: boolean; refresh?: boolean; limit?: number; before?: string } = {}
     ): Promise<ExternalMessage[]> {
         const conversation = this.getAvailableConversation(namespace, conversationId)
         if (!conversation?.selected) throw new Error('Conversation not found')
-        const cached = this.options.store.messengers.listMessages(namespace, conversationId)
+        const cached = this.options.store.messengers.listMessages(namespace, conversationId, options.limit, options.before)
+        if (options.before) return cached
         if (options.markRead !== false) {
             // Always emit SeenMarker when the chat opens — the `unreadCount > 0`
             // gate used to leave a stale counter (e.g. another device already
@@ -374,64 +318,14 @@ export class MessengerManager {
             // matches what's already on the server.
             this.options.store.messengers.setUnreadCount(namespace, conversationId, 0)
             this.options.sseManager.broadcast({ type: 'external-conversation-updated', namespace, conversationId })
-            // chats-web requires `SeenMarker.SeqNo`/`Version` (not a timestamp) for
-            // durable acceptance. Track the highest seqNo/version seen alongside the
-            // provider message id; providers that ignore the cursor fall back to
-            // `maxProviderMessageId` only.
-            let maxProviderMessageId = 0
-            let maxSeqNo: number | undefined
-            let maxVersion: number | undefined
-            for (const message of cached) {
-                const id = Number(message.providerMessageId)
-                if (Number.isSafeInteger(id) && id > maxProviderMessageId) {
-                    maxProviderMessageId = id
-                }
-                if (message.seqNo !== undefined) {
-                    if (maxSeqNo === undefined || message.seqNo > maxSeqNo) {
-                        maxSeqNo = message.seqNo
-                        // Pair the seqNo with the same message's version (1 when
-                        // unedited) so the cursor describes a real ServerMessageInfo.
-                        maxVersion = message.version ?? 1
-                    }
-                }
-            }
-            if (cached.length > 0) {
-                const connector = await this.requireConnector(namespace, conversation.provider)
-                try {
-                    const cursor = maxSeqNo !== undefined && maxVersion !== undefined
-                        ? { seqNo: maxSeqNo, version: maxVersion }
-                        : undefined
-                    if (connector.markReadMessage) {
-                        const latest = cached.reduce((a, b) => b.createdAt > a.createdAt ? b : a)
-                        await connector.markReadMessage(conversation.remoteId, latest)
-                    } else if (maxProviderMessageId > 0) {
-                        await connector.markRead?.(conversation.remoteId, maxProviderMessageId, cursor)
-                    }
-                } catch (error) {
-                    console.error(`[Messengers] Failed to mark ${conversation.id} read:`, error)
-                }
-            }
+            // Remote receipts must not block rendering the local snapshot.
+            void this.markReadForConversation(namespace, conversation, cached)
         }
         const lastSyncAt = this.messageSyncedAt.get(this.key(namespace, conversationId)) ?? 0
         if (options.refresh !== false && (cached.length === 0 || Date.now() - lastSyncAt > 15_000)) {
             void this.refreshMessages(namespace, conversation, 100, true).catch((error) => {
                 console.error(`[Messengers] Failed to refresh ${conversation.id}:`, error)
             })
-        }
-        // Chat view (`/chats/:id`) doesn't go through `listConversations`, so the
-        // chat-list path's `maybeLazyRefreshAvatars` never fires when the user
-        // opens a single conversation. Mirror the same trigger off the messages
-        // endpoint: if the Yandex avatar is missing, kick a throttled
-        // `refreshCandidates` so `backfillAvatarOnChatList` re-derives it.
-        if (conversation.provider === 'yandex' && !conversation.avatarDataUrl) {
-            const key = this.key(namespace, 'yandex')
-            const last = this.avatarLazyRefreshAt.get(key) ?? 0
-            if (Date.now() - last >= AVATAR_LAZY_REFRESH_INTERVAL_MS) {
-                this.avatarLazyRefreshAt.set(key, Date.now())
-                void this.refreshCandidates(namespace, 'yandex').catch((error) => {
-                    console.error('[Messengers] Failed to lazy-refresh Yandex avatars:', error)
-                })
-            }
         }
         return cached
     }
@@ -945,44 +839,33 @@ export class MessengerManager {
  * to the local store. No-op when the chat has no messages yet or when the
  * provider does not implement `markRead`.
  */
- private async markReadForConversation(namespace: string, conversation: ExternalConversation): Promise<void> {
- const cached = this.options.store.messengers.listMessages(namespace, conversation.id)
- if (cached.length === 0) return
- let maxProviderMessageId = 0
- let maxSeqNo: number | undefined
- let maxVersion: number | undefined
- for (const message of cached) {
- const id = Number(message.providerMessageId)
- if (Number.isSafeInteger(id) && id > maxProviderMessageId) {
- maxProviderMessageId = id
- }
- if (message.seqNo !== undefined) {
- if (maxSeqNo === undefined || message.seqNo > maxSeqNo) {
- maxSeqNo = message.seqNo
- maxVersion = message.version ?? 1
- }
- }
- }
- const connector = await this.requireConnector(namespace, conversation.provider)
- if (connector.markReadMessage) {
- try {
- const latest = cached.reduce((a, b) => b.createdAt > a.createdAt ? b : a)
- await connector.markReadMessage(conversation.remoteId, latest)
- } catch (error) {
- console.error(`[Messengers] Failed to mark ${conversation.id} read (real-time):`, error)
- }
- return
- }
- if (maxProviderMessageId <= 0) return
- const cursor = maxSeqNo !== undefined && maxVersion !== undefined
- ? { seqNo: maxSeqNo, version: maxVersion }
- : undefined
- try {
- await connector.markRead?.(conversation.remoteId, maxProviderMessageId, cursor)
- } catch (error) {
- console.error(`[Messengers] Failed to mark ${conversation.id} read (real-time):`, error)
- }
- }
+    private async markReadForConversation(
+        namespace: string,
+        conversation: ExternalConversation,
+        cached = this.options.store.messengers.listMessages(namespace, conversation.id)
+    ): Promise<void> {
+        if (!cached.length) return
+        let maxProviderMessageId = 0
+        let cursor: { seqNo: number; version: number } | undefined
+        for (const message of cached) {
+            const id = Number(message.providerMessageId)
+            if (Number.isSafeInteger(id) && id > maxProviderMessageId) maxProviderMessageId = id
+            // Yandex accepts a SeqNo and Version from the same ServerMessageInfo.
+            if (message.seqNo !== undefined && (!cursor || message.seqNo > cursor.seqNo)) {
+                cursor = { seqNo: message.seqNo, version: message.version ?? 1 }
+            }
+        }
+        try {
+            const connector = await this.requireConnector(namespace, conversation.provider)
+            if (connector.markReadMessage) {
+                await connector.markReadMessage(conversation.remoteId, cached[cached.length - 1])
+            } else if (maxProviderMessageId > 0) {
+                await connector.markRead?.(conversation.remoteId, maxProviderMessageId, cursor)
+            }
+        } catch (error) {
+            console.error(`[Messengers] Failed to mark ${conversation.id} read:`, error)
+        }
+    }
 
  /**
  * Re-derive `deliveryStatus = 'read'` for outgoing messages in the open chat

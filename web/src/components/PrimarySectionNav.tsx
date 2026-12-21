@@ -16,6 +16,7 @@ import {
 } from '@/lib/sessionLastSeen'
 import { useTranslation } from '@/lib/use-translation'
 import { cn } from '@/lib/utils'
+import { SessionWorkingIcon } from '@/components/SessionRowLayout'
 import { prepareSidebarSessions } from '@/components/SessionList'
 
 function AgentIcon() {
@@ -31,21 +32,6 @@ function ChatIcon() {
     return (
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-4 w-4" aria-hidden="true">
             <path d="M5 5h14v11H9l-4 3z" />
-        </svg>
-    )
-}
-
-function WorkingIcon() {
-    return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-3 w-3 animate-spin-slow" aria-hidden="true">
-            <line x1="12" y1="2" x2="12" y2="6" />
-            <line x1="12" y1="18" x2="12" y2="22" />
-            <line x1="4.93" y1="4.93" x2="7.76" y2="7.76" />
-            <line x1="16.24" y1="16.24" x2="19.07" y2="19.07" />
-            <line x1="2" y1="12" x2="6" y2="12" />
-            <line x1="18" y1="12" x2="22" y2="12" />
-            <line x1="4.93" y1="19.07" x2="7.76" y2="16.24" />
-            <line x1="16.24" y1="7.76" x2="19.07" y2="4.93" />
         </svg>
     )
 }
@@ -104,7 +90,7 @@ export function PrimarySectionNav() {
                             title={t('session.item.running')}
                             aria-label={`${t('session.item.running')}: ${workingAgentCount}`}
                         >
-                            <WorkingIcon />
+                            <SessionWorkingIcon compact />
                             {formatBadgeCount(workingAgentCount)}
                         </span>
                     ) : null}

@@ -7,7 +7,19 @@ import { queryKeys } from '@/lib/query-keys'
 import { useExternalMessages } from './useExternalMessages'
 
 describe('useExternalMessages', () => {
-    it('marks a conversation read on mount even when its prefetched snapshot is fresh', async () => {
+    it('reopens at the latest ten even when an expanded snapshot is cached', () => {
+        const client = new QueryClient()
+        const messages = Array.from({ length: 40 }, (_, i) => ({ id: String(i) }))
+        client.setQueryData(queryKeys.externalMessages('chat'), { messages, participants: [], hasOlder: false })
+        const wrapper = ({ children }: PropsWithChildren) => (
+            <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        )
+        const { result } = renderHook(() => useExternalMessages(null, 'chat'), { wrapper })
+        expect(result.current.data?.messages).toEqual(messages.slice(-10))
+        expect(result.current.data?.hasOlder).toBe(true)
+    })
+
+    it('marks a conversation read on mount even when its cached snapshot is fresh', async () => {
         const queryClient = new QueryClient({
             defaultOptions: { queries: { retry: false, staleTime: 5_000 } }
         })

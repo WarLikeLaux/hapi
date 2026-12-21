@@ -762,9 +762,11 @@ export class ApiClient {
 
     async getExternalMessages(
         conversationId: string,
-        options: { markRead?: boolean; refresh?: boolean } = {}
+        options: { markRead?: boolean; refresh?: boolean; limit?: number; before?: string } = {}
     ): Promise<ExternalMessagesResponse> {
         const params = new URLSearchParams()
+        if (options.limit !== undefined) params.set('limit', String(options.limit))
+        if (options.before !== undefined) params.set('before', options.before)
         if (options.markRead === false) params.set('markRead', 'false')
         if (options.refresh === false) params.set('refresh', 'false')
         const query = params.size > 0 ? `?${params.toString()}` : ''
