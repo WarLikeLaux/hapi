@@ -1,7 +1,7 @@
 import { InlinePlayer } from '@/components/InlinePlayer'
 import { EmptyChat } from '@/components/EmptyChat'
 import { useCloseChatOnEscape } from '@/hooks/useCloseChatOnEscape'
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Outlet, useLocation, useNavigate, useParams } from '@tanstack/react-router'
 import type { ExternalConversation, ExternalMedia, ExternalMessage, ExternalMessagesResponse, ExternalParticipant, ExternalReaction, MessengerConnection, SubmitMessengerAuthRequest } from '@hapi/protocol/messengers'
@@ -1369,6 +1369,25 @@ function ChatConversationView(props: { conversationId: string; backTo: '/chats' 
         return () => cancelAnimationFrame(frame)
     }, [messages.data, outbox.entries, chatReady])
 
+    // Keep the small initial request. Fill spare space without treating the
+    // prepend as a scroll gesture, so the newest message stays at the bottom.
+    const lastAutoBefore = useRef<string | null>(null)
+    const fillViewport = useEffectEvent(() => {
+        const viewport = viewportRef.current
+        const before = messages.data?.messages[0]?.providerMessageId
+        if (!viewport || !stickToBottomRef.current || !messages.data?.hasOlder || !before
+            || messages.isFetching || messages.loadingOlder || messages.olderFailed
+            || lastAutoBefore.current === before) return
+        if (viewport.clientHeight > 0 && viewport.scrollHeight <= viewport.clientHeight) {
+            lastAutoBefore.current = before
+            messages.loadOlder()
+        }
+    })
+
+    useEffect(() => {
+        fillViewport()
+    }, [chatReady, messages.data, messages.isFetching, messages.loadingOlder])
+
     useEffect(() => {
         const content = messageContentRef.current
         if (!content || typeof ResizeObserver === 'undefined') return
@@ -1377,6 +1396,7 @@ function ChatConversationView(props: { conversationId: string; backTo: '/chats' 
             if (!viewport) return
             if (stickToBottomRef.current) {
                 viewport.scrollTop = viewport.scrollHeight
+                fillViewport()
                 return
             }
             // The reader is scrolled into history: keep their reading position
@@ -1555,7 +1575,7 @@ function ChatConversationView(props: { conversationId: string; backTo: '/chats' 
                 // nodes, and mixing the two would double-adjust).
                 className="chat-wallpaper min-h-0 flex-1 overflow-y-auto bg-[var(--app-chat-bg,var(--app-bg))] px-3 py-5 [overflow-anchor:none]"
             >
-                <div ref={messageContentRef} className="mx-auto flex w-full max-w-content flex-col gap-2">
+                <div ref={messageContentRef} className="mx-auto flex min-h-full w-full max-w-content flex-col justify-end gap-2">
                     {messages.data?.hasOlder && (
                         <button type="button" disabled={messages.loadingOlder || messages.isFetching} onClick={loadOlder}
                             className="mx-auto rounded-full bg-[var(--app-secondary-bg)] px-3 py-1.5 text-xs text-[var(--app-link)]">
