@@ -1161,3 +1161,43 @@ export function stripNotifySummaryFooter(text: string): string {
 }
 
 export type { RoleWrappedRecord }
+
+// A Codex exec can carry the same large inline payload four times, in
+// command and command_actions on both the start and completion records.
+function codexExecution(content: unknown) {
+    if (!isRoleWrappedRecord(content) || content.role !== 'agent') return null
+    const envelope = content.content
+    if (!isObject(envelope) || envelope.type !== 'codex' || !isObject(envelope.data)) return null
+    const data = envelope.data
+    const field = data.type === 'tool-call' && data.name === 'CodexBash' ? 'input'
+        : data.type === 'tool-call-result' ? 'output' : null
+    if (!field) return null
+    const execution = data[field]
+    if (!isObject(execution) || execution.type !== (field === 'input' ? 'exec_command_begin' : 'exec_command_end')) return null
+    if (typeof execution.command !== 'string') return null
+    return { content, envelope, data, field, execution, command: execution.command }
+}
+
+export function readMessageCommand(content: unknown): string | undefined {
+    return codexExecution(content)?.command
+}
+
+export function referenceMessageCommand<T extends { id: string; content: unknown }>(message: T): T {
+    const exec = codexExecution(message.content)
+    if (!exec || exec.command.length <= 8192) return message
+
+    const { content, envelope, data, field, execution, command } = exec
+    // Copy the prefix so a sliced string cannot retain the full SSE payload.
+    const preview = Array.from(command.slice(0, 256)).join('') + '…'
+    const compact: Record<string, unknown> = { ...execution, command: preview, commandRef: message.id }
+    if (Array.isArray(execution.command_actions)) {
+        compact.command_actions = execution.command_actions.map(action =>
+            isObject(action) && typeof action.command === 'string' && action.command.length > 8192
+                ? { ...action, command: preview } : action
+        )
+    }
+    return {
+        ...message,
+        content: { ...content, content: { ...envelope, data: { ...data, [field]: compact } } }
+    }
+}

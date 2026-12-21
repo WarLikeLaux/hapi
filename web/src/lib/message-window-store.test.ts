@@ -1452,6 +1452,39 @@ describe('message tail synchronization', () => {
 })
 
 describe('history view and older pagination', () => {
+    it('keeps the prompt and all 64 live steps when commands carry large inline data', () => {
+        const id = sessionId('large-command-group')
+        const rows = makeExchange(1, 1)
+        for (let i = 0; i < 64; i++) {
+            const command = `assemble --part ${i} ` + 'x'.repeat(54000)
+            const execution = { command, command_actions: [{ type: 'unknown', command }] }
+            const callId = 'cmd-' + i
+            for (const data of [
+                { type: 'tool-call', callId, name: 'CodexBash', input: { type: 'exec_command_begin', ...execution } },
+                { type: 'tool-call-result', callId, output: { type: 'exec_command_end', ...execution, exit_code: 0 } }
+            ]) {
+                const seq = rows.length + 1
+                rows.push({
+                    id: 'm' + seq, seq, createdAt: seq, localId: null,
+                    content: { role: 'agent', content: { type: 'codex', data } }
+                })
+            }
+        }
+        ingestIncomingMessages(id, rows)
+        const state = getMessageWindowState(id)
+        expect(state.resourceBudgetReached).toBe(false)
+        expect(state.messages).toHaveLength(130)
+        expect(state.messages[0]).toEqual(rows[0])
+        const normalized = state.messages.map(normalizeDecryptedMessage).filter((m): m is NormalizedMessage => m !== null)
+        const { blocks } = reduceChatBlocks(normalized, null)
+        const group = buildVisibleChatBlocks(blocks, { hasMoreMessages: false }).find(b => b.kind === 'tool-group')
+        expect(group?.tools).toHaveLength(64)
+        expect(group?.tools[63]?.tool.input).toMatchObject({ commandRef: 'm129' })
+        expect(normalized.at(-1)).toMatchObject({
+            content: [{ commandExecution: { input: { commandRef: 'm130' } } }]
+        })
+    })
+
     it('bounds the number of small command results even when they form one assistant turn', () => {
         const id = sessionId('raw-record-budget')
         const rows = Array.from({ length: 4200 }, (_, index) => makeCommandResult(index + 1, 'pass'))

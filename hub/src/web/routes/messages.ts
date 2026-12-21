@@ -1,5 +1,5 @@
 import { Hono } from 'hono'
-import { MessageSearchQuerySchema, MessagesQuerySchema, QueuedStateRequestSchema, SendMessageRequestSchema } from '@hapi/protocol'
+import { MessageSearchQuerySchema, MessagesQuerySchema, readMessageCommand, referenceMessageCommand, QueuedStateRequestSchema, SendMessageRequestSchema } from '@hapi/protocol'
 import { MessageSearchUnavailable } from '../../store/messageSearchQueue'
 import type { SyncEngine } from '../../sync/syncEngine'
 import type { WebAppEnv } from '../middleware/auth'
@@ -70,9 +70,29 @@ export function createMessagesRoutes(getSyncEngine: () => SyncEngine | null): Ho
             until,
             epoch: parsed.data.epoch ?? null
         })
-        return c.json(c.req.query('imageRefs') === '1'
-            ? { ...response, messages: response.messages.map(referenceMessageImages) }
-            : response)
+        const imageRefs = c.req.query('imageRefs') === '1'
+        const commandRefs = c.req.query('commandRefs') === '1'
+        if (!imageRefs && !commandRefs) return c.json(response)
+        return c.json({
+            ...response,
+            messages: response.messages.map(message => {
+                const row = commandRefs ? referenceMessageCommand(message) : message
+                return imageRefs ? referenceMessageImages(row) : row
+            })
+        })
+    })
+
+    app.get('/sessions/:id/messages/:messageId/command', (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) return sessionResult
+
+        const content = engine.getMessageContent(sessionResult.sessionId, c.req.param('messageId'))
+        const command = readMessageCommand(content)
+        if (command === undefined) return c.json({ error: 'Command not found' }, 404)
+        c.header('Cache-Control', 'private, no-store')
+        return c.json({ command })
     })
 
     app.get('/sessions/:id/messages/:messageId/images/:index', (c) => {
