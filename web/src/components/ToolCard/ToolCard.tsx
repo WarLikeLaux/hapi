@@ -1,3 +1,5 @@
+import { useQuery } from '@tanstack/react-query'
+import { useHappyChatContext } from '@/components/AssistantChat/context'
 import type { ChatBlock, ChatToolCall, ToolCallBlock } from '@/chat/types'
 import type { ApiClient } from '@/api/client'
 import type { SessionMetadataSummary } from '@/types/api'
@@ -309,6 +311,24 @@ function renderTaskSummary(
     )
 }
 
+function CommandDetails({ messageId }: { messageId: string }) {
+    const { api, sessionId } = useHappyChatContext()
+    const { t } = useTranslation()
+    const command = useQuery({
+        queryKey: ['message-command', sessionId, messageId],
+        queryFn: ({ signal }) => api.getMessageCommand(sessionId, messageId, signal),
+        gcTime: 0,
+        retry: false
+    })
+    if (command.isPending) return <span>{t('common.loading')}</span>
+    if (command.isError) {
+        return <button type="button" onClick={() => void command.refetch()}>{t('button.retry')}</button>
+    }
+    // A single shell line can contain an entire encoded file. Keep copy and
+    // wrapping available without tokenizing the payload on the main thread.
+    return <CodeBlock code={command.data} language="text" title="Command" size="comfortable" scrollY />
+}
+
 function renderToolInput(block: ToolCallBlock, surface: 'inline' | 'dialog' = 'inline'): ReactNode {
     const collapseLongContent = surface === 'inline'
     // The inline surface renders inside a role="button" preview, so the
@@ -333,11 +353,13 @@ function renderToolInput(block: ToolCallBlock, surface: 'inline' | 'dialog' = 'i
 
     const commandArray = isObject(input) && Array.isArray(input.command) ? input.command : null
     if (isTerminalToolBlock(block)) {
+        const commandRef = toolName === 'CodexBash' ? getInputStringAny(input, ['commandRef']) : null
+        if (surface === 'dialog' && commandRef) return <CommandDetails messageId={commandRef} />
         const cmd = Array.isArray(commandArray)
             ? commandArray.filter((part) => typeof part === 'string').join(' ')
             : getInputStringAny(input, ['command', 'cmd'])
         if (cmd) {
-            return <CodeBlock code={cmd} language="bash" title="Command" collapseLongContent={collapseLongContent} {...codeBlockSurfaceProps} />
+            return <CodeBlock code={cmd} language="bash" title="Command" showCopyButton={!commandRef} collapseLongContent={collapseLongContent} {...codeBlockSurfaceProps} />
         }
     }
 

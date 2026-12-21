@@ -1416,7 +1416,7 @@ export function normalizeAgentRecord(
             const duration = command?.duration_ms
             const background = asBackgroundWorkRef(data.background)
             const commandExecution = command ? {
-                input: Object.fromEntries(['command', 'cwd', 'command_actions', 'command_source']
+                input: Object.fromEntries(['command', 'commandRef', 'cwd', 'command_actions', 'command_source']
                     .filter(key => command[key] !== undefined).map(key => [key, command[key]])),
                 ...(typeof duration === 'number' && Number.isFinite(duration) && duration >= 0 ? { durationMs: duration } : {})
             } : undefined

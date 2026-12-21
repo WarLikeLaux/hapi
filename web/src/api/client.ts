@@ -1112,7 +1112,7 @@ export class ApiClient {
             limit?: number
         }
     ): Promise<MessagesResponse> {
-        const params = new URLSearchParams({ imageRefs: '1' })
+        const params = new URLSearchParams({ imageRefs: '1', commandRefs: '1' })
         if (options.beforeAt !== undefined && options.beforeAt !== null) {
             params.set('beforeAt', `${options.beforeAt}`)
         }
@@ -1161,6 +1161,14 @@ export class ApiClient {
         } finally {
             clearTimeout(timeout)
         }
+    }
+
+    async getMessageCommand(sessionId: string, messageId: string, signal?: AbortSignal): Promise<string> {
+        const { command } = await this.request<{ command: string }>(
+            `/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/command`,
+            { signal }
+        )
+        return command
     }
 
     async getMessageContext(sessionId: string, messageId: string): Promise<MessageContextResponse | null> {

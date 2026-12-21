@@ -184,6 +184,40 @@ describe('GET /api/sessions/:id/messages', () => {
         })
     })
 
+    it('projects both copies of a large exec command and retrieves the original from its session', async () => {
+        const command = 'echo ' + 'x'.repeat(54000)
+        const execution = { command, command_actions: [{ type: 'unknown', command }] }
+        const messages = [
+            { type: 'tool-call', name: 'CodexBash', input: { ...execution, type: 'exec_command_begin' } },
+            { type: 'tool-call-result', output: { ...execution, type: 'exec_command_end', stdout: 'done' } }
+        ].map((data, i) => ({
+            id: 'm' + i, seq: i + 1, localId: null, createdAt: i + 1,
+            content: { role: 'agent', content: { type: 'codex', data: { ...data, callId: 'exec-1' } } }
+        }))
+        const { app } = createApp({
+            getMessageContent: (sid, mid) => sid === 'session-1' ? messages.find(m => m.id === mid)?.content : undefined,
+            getMessagesPage: () => ({
+                messages,
+                page: {
+                    direction: 'latest', limit: 50, epoch: 0, reset: false,
+                    nextBeforeSeq: 1, nextBeforeAt: 1, nextAfterSeq: null, nextAfterAt: null,
+                    snapshotHeadSeq: 2, snapshotHeadAt: 2, hasMore: false
+                }
+            })
+        })
+        const path = '/api/sessions/session-1/messages'
+        const compact = await (await app.request(path + '?imageRefs=1&commandRefs=1')).text()
+        expect(compact.length).toBeLessThan(3000)
+        expect(compact).toContain('"stdout":"done"')
+        for (const { id } of messages) {
+            expect(compact).toContain(`"commandRef":"${id}"`)
+            const detail = await app.request(`${path}/${id}/command`)
+            expect(await detail.json()).toEqual({ command })
+        }
+        expect((await app.request(path + '/unknown/command')).status).toBe(404)
+        expect(await (await app.request(path)).text()).toContain(command)
+    })
+
     it('references stored preview bytes on request and serves them only from the scoped message', async () => {
         const inline = 'data:image/png;base64,AAECAw=='
         const content = { role: 'user', content: { type: 'text', text: 'Image', attachments: [{ previewUrl: inline }] } }

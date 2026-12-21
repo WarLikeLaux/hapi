@@ -1,5 +1,5 @@
 import { disposableMessageWindow, trimSessionCaches } from './sessionStorageCache'
-import { getReasoningStreamId } from '@hapi/protocol/messages'
+import { getReasoningStreamId, referenceMessageCommand } from '@hapi/protocol/messages'
 import { ApiError, type ApiClient } from '@/api/client'
 import { normalizeDecryptedMessage } from '@/chat/normalize'
 import type { DecryptedMessage, MessageStatus, MessagesResponse } from '@/types/api'
@@ -1678,8 +1678,11 @@ export function setMessageViewMode(sessionId: string, mode: MessageViewMode): vo
     }, true)
 }
 
-export function ingestIncomingMessages(sessionId: string, incoming: DecryptedMessage[]): void {
-    if (incoming.length === 0) return
+export function ingestIncomingMessages(sessionId: string, messages: DecryptedMessage[]): void {
+    if (messages.length === 0) return
+    // SSE carries the original record. Match the compact REST representation
+    // before counting characters or retaining records for a cached tail.
+    const incoming = messages.map(referenceMessageCommand)
     const previous = getState(sessionId)
     if (previous.viewMode === 'history' || previous.requiresLatestReset) {
         const tail = getCachedTail(sessionId)
@@ -1704,6 +1707,7 @@ export function ingestGlobalMessage(sessionId: string, message: DecryptedMessage
         ingestIncomingMessages(sessionId, [message])
         return
     }
+    message = referenceMessageCommand(message)
     if (!shouldRetainWindowMessage(message)) return
 
     const previous = getState(sessionId)

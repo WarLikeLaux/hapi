@@ -37,7 +37,7 @@ describe('ApiClient error mapping', () => {
         }))
         const pending = new ApiClient('token').getMessages('one', { limit: 50, signal: controller.signal })
         await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
-        expect(fetchMock.mock.calls[0][0]).toMatch(/messages[?]imageRefs=1&limit=50$/)
+        expect(fetchMock.mock.calls[0][0]).toMatch(/messages[?]imageRefs=1&commandRefs=1&limit=50$/)
         controller.abort()
         await expect(pending).rejects.toHaveProperty('name', 'AbortError')
     })

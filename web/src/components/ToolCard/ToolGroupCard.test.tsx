@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -75,6 +76,7 @@ function makeGroup(overrides: Partial<ToolGroupBlock> = {}): ToolGroupBlock {
 }
 
 function renderCard(block: ToolGroupBlock, options?: {
+    getMessageCommand?: () => Promise<string>
     loadOlder?: () => Promise<OlderHistoryLoadResult>
     hasMore?: boolean
     resourceBudgetReached?: boolean
@@ -86,7 +88,7 @@ function renderCard(block: ToolGroupBlock, options?: {
     return render(
         <I18nProvider>
             <HappyChatProvider value={{
-                api: {} as never,
+                api: { getMessageCommand: options?.getMessageCommand } as never,
                 sessionId: 'session-1',
                 metadata: { path: 'repo', host: 'local' },
                 terminalToolDisplayMode: 'detailed',
@@ -99,7 +101,9 @@ function renderCard(block: ToolGroupBlock, options?: {
                 isLoadingMoreMessages: options?.isLoadingMore ?? false,
                 loadOlderMessagesPreservingScroll,
             }}>
-                <ToolGroupCard block={block} metadata={{ path: 'repo', host: 'local' }} />
+                <QueryClientProvider client={new QueryClient()}>
+                    <ToolGroupCard block={block} metadata={{ path: 'repo', host: 'local' }} />
+                </QueryClientProvider>
             </HappyChatProvider>
         </I18nProvider>
     )
@@ -214,6 +218,21 @@ describe('ToolGroupCard', () => {
         expect(within(dialog).getAllByText('Result').length).toBeGreaterThan(0)
         expect(within(dialog).getByRole('heading').parentElement).toHaveClass('text-left')
         expect(within(dialog).getByRole('button', { name: 'Close' })).toHaveClass('top-2')
+    })
+
+    it('fetches only the selected command when opening a long group', async () => {
+        const tools = Array.from({ length: 64 }, (_, i) => makeToolBlock('step-' + i, 'CodexBash', {
+            command: `assemble --part ${i} …`, commandRef: 'message-' + i
+        }))
+        const getMessageCommand = vi.fn(async () => 'assemble --part 63 --full')
+        const view = renderCard(makeGroup({ tools }), { getMessageCommand })
+        fireEvent.click(within(view.container).getByRole('button'))
+        const buttons = within(view.container).getAllByRole('button')
+        expect(buttons).toHaveLength(65)
+        expect(getMessageCommand).not.toHaveBeenCalled()
+        fireEvent.click(buttons[64]!)
+        expect(await screen.findByText('assemble --part 63 --full')).toBeInTheDocument()
+        expect(getMessageCommand).toHaveBeenCalledWith('session-1', 'message-63', expect.any(AbortSignal))
     })
 
     it('shows structured Codex exploration actions by default without a generic action count', () => {
