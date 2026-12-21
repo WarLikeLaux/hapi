@@ -28,12 +28,12 @@ afterEach(() => {
     restoreGeometry = null
 })
 
-function stubScrollGeometry() {
+function stubScrollGeometry(scrollHeight = (_node: HTMLElement) => 5000) {
     const previous: Array<[PropertyKey, PropertyDescriptor | undefined]> = [
         ['scrollHeight', Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight')],
         ['clientHeight', Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')],
     ]
-    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', { configurable: true, get() { return 5000 } })
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', { configurable: true, get() { return scrollHeight(this) } })
     Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get() { return 800 } })
     restoreGeometry = () => {
         for (const [key, descriptor] of previous) {
@@ -97,6 +97,49 @@ function seedMessages(client: QueryClient, conversationId: string, messages: Ext
 }
 
 describe('chats scroll-to-bottom', () => {
+    it('fills a tall viewport with older messages and stays pinned to the newest', async () => {
+        stubScrollGeometry(node => node.querySelectorAll('[data-provider-message-id]').length > 10 ? 1600 : 800)
+        const id = 'telegram:chat:short'
+        context.conversationId = id
+        const rows = Array.from({ length: 40 }, (_, i) => message(String(i + 1), `row-${i + 1}`))
+        const getExternalMessages = vi.fn()
+            .mockResolvedValueOnce({ messages: rows.slice(-10), participants: [], hasOlder: true })
+            .mockResolvedValueOnce({ messages: rows.slice(0, 30), participants: [], hasOlder: true })
+        context.api = baseApi({
+            getExternalConversations: async () => ({ conversations: [conversation(id)] }),
+            getExternalMessages,
+        })
+        const view = renderPane(new QueryClient({ defaultOptions: { queries: { retry: false } } }))
+        await screen.findByText('row-1')
+        await flushFrames()
+        expect(getExternalMessages).toHaveBeenCalledTimes(2)
+        expect(getExternalMessages).toHaveBeenNthCalledWith(2, id, {
+            before: '31', limit: 30, refresh: false, markRead: false,
+        })
+        expect(viewport(view.container).scrollTop).toBe(1600)
+    })
+
+    it('stops filling after a failed page and leaves manual retry available', async () => {
+        stubScrollGeometry(() => 800)
+        const id = 'telegram:chat:retry'
+        context.conversationId = id
+        const getExternalMessages = vi.fn()
+            .mockResolvedValueOnce({ messages: [message('2', 'newest')], participants: [], hasOlder: true })
+            .mockRejectedValueOnce(new Error('offline'))
+            .mockResolvedValueOnce({ messages: [message('1', 'first')], participants: [], hasOlder: false })
+        context.api = baseApi({
+            getExternalConversations: async () => ({ conversations: [conversation(id)] }),
+            getExternalMessages,
+        })
+        renderPane(new QueryClient({ defaultOptions: { queries: { retry: false } } }))
+        const retry = await screen.findByRole('button', { name: 'Retry' })
+        await flushFrames()
+        expect(getExternalMessages).toHaveBeenCalledTimes(2)
+        fireEvent.click(retry)
+        await screen.findByText('first')
+        expect(getExternalMessages).toHaveBeenCalledTimes(3)
+    })
+
     it.each(['telegram', 'yandex'])('prepends older %s messages on upward scroll and retains the expanded window on refresh', async provider => {
         stubScrollGeometry()
         const id = `${provider}:chat:1`
