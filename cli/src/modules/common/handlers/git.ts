@@ -52,7 +52,7 @@ type GitCommandResponse = CommandResponse
 
 // Branch badges need only HEAD. Avoid scanning the index and worktree on
 // every poll, including in an unborn repository with no commit to resolve.
-async function readBranchStatus(cwd: string, timeout?: number): Promise<GitCommandResponse> {
+export async function readBranchStatus(cwd: string, timeout?: number): Promise<GitCommandResponse> {
     const ref = await runGitCommand(['symbolic-ref', '--quiet', 'HEAD'], cwd, timeout, [0, 1])
     if (!ref.success) return ref
     if (ref.exitCode === 0) {

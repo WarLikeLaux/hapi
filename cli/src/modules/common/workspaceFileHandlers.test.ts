@@ -68,6 +68,15 @@ describe('workspace file RPC handlers', () => {
         expect(rpc.hasHandler(RPC_METHODS.WorkspaceRipgrep)).toBe(true)
     })
 
+    it('reads just HEAD for a selected directory and enforces the workspace roots', async () => {
+        await execFileAsync('git', ['init', '-q', '-b', 'feature/preview'], { cwd: rootDir })
+        const branch = (cwd: string) => callWorkspaceHandler(rpc, RPC_METHODS.WorkspaceGitStatus, { cwd, branchOnly: true })
+        expect(await branch(join(rootDir, 'src'))).toMatchObject({
+            success: true, stdout: '# branch.head feature/preview\n',
+        })
+        expect(await branch(tmpdir())).toMatchObject({ success: false, error: 'Path is outside workspace roots' })
+    })
+
     it('lists, reads, and stats files beneath the requested workspace', async () => {
         const list = await callWorkspaceHandler(rpc, RPC_METHODS.WorkspaceListDirectory, {
             cwd: rootDir,

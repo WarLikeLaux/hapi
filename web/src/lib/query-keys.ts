@@ -22,6 +22,7 @@ export const queryKeys = {
     machineCodexModels: (machineId: string) => ['machine-codex-models', machineId] as const,
     machineAgentAvailability: (machineId: string) => ['machine-agent-availability', machineId] as const,
     sessionCodexModels: (sessionId: string) => ['session-codex-models', sessionId] as const,
+    machineGitBranch: (machineId: string | null, path: string) => ['machine-git-branch', machineId, path] as const,
     gitBranch: (scope: string) => ['git-branch', scope] as const,
     gitStatus: (sessionId: string) => ['git-status', sessionId] as const,
     gitDiff: (sessionId: string, comparison: string) => ['git-diff', sessionId, comparison] as const,

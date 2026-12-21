@@ -446,6 +446,7 @@ const secondMachine = {
 } as Machine
 const api = {
     sendMessage: mocks.sendMessage,
+    getMachineGitBranch: async () => ({ success: false }),
     checkMachinePathsExists: mocks.checkProjectPaths,
     getProjectMachineLabels: async () => ({ [secondMachine.id]: 'LENOVO' }),
     getModelPreferences: async () => ({ preferences: mocks.modelPreferences, agentOrder: mocks.agentOrder }),
@@ -976,6 +977,33 @@ describe('NewSession launch preferences', () => {
         mocks.availableAgents = mocks.availableAgents.filter(row => row.agent === 'codex')
         fireEvent.change(screen.getByRole('textbox', { name: 'newSession.directory' }), { target: { value: 'C:\\new-repo' } })
         expect(screen.getByRole('button', { name: 'GPT-6 Sol' })).toHaveAttribute('aria-pressed', 'true')
+    })
+
+    it('shows the selected machine’s live branch before launch and clears it outside Git', async () => {
+        const path = 'C:\\work\\hapi'
+        const plain = 'C:\\work\\plain'
+        mocks.existingProjectPaths = [path, plain]
+        mocks.projectPreferences = [machine, secondMachine].map(({ id }) => ({
+            machineId: id, path, alias: 'HAPI', section: 'work', priority: true, isDefault: false,
+        }))
+        const getMachineGitBranch = vi.spyOn(api, 'getMachineGitBranch').mockImplementation(async (id, cwd) => cwd === plain
+            ? { success: false }
+            : { success: true, stdout: `# branch.head feature/${id}\n` })
+        onTestFinished(() => { getMachineGitBranch.mockRestore() })
+        render(<NewSession api={api} machines={[machine, secondMachine]} initialMachineId={machine.id}
+            initialDirectory={path} onSuccess={mocks.onSuccess} onCancel={() => {}} />)
+
+        const directory = screen.getByRole('textbox', { name: 'newSession.directory' })
+        expect(await screen.findByText('feature/machine-1')).toBeVisible()
+        expect(directory).toHaveAccessibleDescription(/Current machine .*feature\/machine-1/)
+        fireEvent.click(await screen.findByRole('button', { name: `${path} · New machine` }))
+        expect(screen.queryByText('feature/machine-1')).toBeNull()
+        expect(await screen.findByText('feature/machine-2')).toBeVisible()
+        expect(getMachineGitBranch).toHaveBeenCalledWith(secondMachine.id, path)
+        fireEvent.change(directory, { target: { value: plain } })
+        expect(screen.queryByText('feature/machine-2')).toBeNull()
+        await waitFor(() => expect(getMachineGitBranch).toHaveBeenCalledWith(secondMachine.id, plain))
+        expect(directory).toHaveAccessibleDescription('New machine')
     })
 
     it('chooses, browses and launches the project on its machine when both machines have the same path', async () => {

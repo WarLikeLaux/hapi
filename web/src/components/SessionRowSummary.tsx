@@ -21,7 +21,7 @@ import { getWorktreeSessionLabel } from '@/lib/sessionWorktreeLabel'
 import { useMinuteTick } from '@/hooks/useMinuteTick'
 import { attachedJobFraction, formatAttachedJobProgress, isAttachedJobStale } from '@/lib/attachedJob'
 
-function GitBranchIcon() {
+export function GitBranchIcon() {
     return (
         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-3 w-3 shrink-0">
             <line x1="6" y1="3" x2="6" y2="15" />

@@ -20,6 +20,28 @@ function buildApp(engine: Partial<SyncEngine>, dataDir?: string): Hono<WebAppEnv
     return app
 }
 
+describe('Machine Git branch route', () => {
+    it('checks machine access and the path before reading HEAD without a session', async () => {
+        const calls: string[][] = []
+        const app = buildApp({
+            getMachine: id => ({ namespace: id === 'other' ? 'private' : 'default' }) as ReturnType<SyncEngine['getMachine']>,
+            getWorkspaceGitBranch: async (id, path) => {
+                calls.push([id, path])
+                return { success: true, stdout: '# branch.head feature/preview\n? file.txt\n' }
+            },
+        })
+        const request = (id: string, path: string) => app.request(`/api/machines/${id}/git-branch`, {
+            method: 'POST', body: JSON.stringify({ path }),
+        })
+        expect((await request('other', '/repo')).status).toBe(403)
+        expect((await request('runner', '  ')).status).toBe(400)
+        expect(await (await request('runner', ' /repo ')).json()).toEqual({
+            success: true, stdout: '# branch.head feature/preview',
+        })
+        expect(calls).toEqual([['runner', '/repo']])
+    })
+})
+
 describe('Git status route', () => {
     it('uses the active session RPC for a running session', async () => {
         const session = {

@@ -8235,6 +8235,10 @@ export class SyncEngine {
         }
     }
 
+    async getWorkspaceGitBranch(machineId: string, cwd: string): Promise<RpcCommandResponse> {
+        return await this.rpcGateway.getWorkspaceGitStatus(machineId, { cwd, branchOnly: true })
+    }
+
     async getMachineGitStatus(machineId: string, cwd: string, branchOnly = false): Promise<RpcGitStatusResponse> {
         return await this.rpcGateway.getMachineGitStatus(machineId, cwd, branchOnly)
     }

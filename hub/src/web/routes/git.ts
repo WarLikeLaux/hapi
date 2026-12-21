@@ -4,7 +4,7 @@ import { z } from 'zod'
 import type { SyncEngine } from '../../sync/syncEngine'
 import { RpcTargetMissingError } from '../../sync/rpcGateway'
 import type { WebAppEnv } from '../middleware/auth'
-import { requireSessionFromParam, requireSyncEngine } from './guards'
+import { requireMachine, requireSessionFromParam, requireSyncEngine } from './guards'
 import { readStoredGeneratedMedia, writeStoredGeneratedMedia } from '../generatedMediaStorage'
 import { MAX_GENERATED_IMAGE_BYTES } from '../../socket/socketLimits'
 
@@ -224,6 +224,22 @@ export function createGitRoutes(
     options: { dataDir?: string } = {}
 ): Hono<WebAppEnv> {
     const app = new Hono<WebAppEnv>()
+
+    app.post('/machines/:id/git-branch', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+        const machineId = c.req.param('id')
+        const machine = requireMachine(c, engine, machineId)
+        if (machine instanceof Response) return machine
+
+        const parsed = z.object({ path: z.string().trim().min(1).max(4096) }).safeParse(await c.req.json().catch(() => null))
+        if (!parsed.success) return c.json({ error: 'Invalid body' }, 400)
+
+        const result = await runRpc(() => engine.getWorkspaceGitBranch(machineId, parsed.data.path))
+        if (!result.success) return c.json(result)
+        const stdout = result.stdout?.match(/^# branch\.(?:head|oid) .+$/gm)?.join('\n') ?? ''
+        return c.json({ success: true, stdout })
+    })
 
     app.get('/sessions/:id/git-status', async (c) => {
         const engine = requireSyncEngine(c, getSyncEngine)

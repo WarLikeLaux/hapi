@@ -1939,6 +1939,13 @@ export class ApiClient {
         )
     }
 
+    async getMachineGitBranch(machineId: string, path: string): Promise<GitCommandResponse> {
+        return await this.request<GitCommandResponse>(`/api/machines/${encodeURIComponent(machineId)}/git-branch`, {
+            method: 'POST',
+            body: JSON.stringify({ path })
+        })
+    }
+
     async listMachineDirectory(
         machineId: string,
         path: string,

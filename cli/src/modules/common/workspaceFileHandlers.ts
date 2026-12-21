@@ -9,11 +9,12 @@ import type {
     FileReadResponse,
     ListDirectoryResponse,
     StatFilesResponse,
+    WorkspaceGitStatusRequest,
 } from '@hapi/protocol/apiTypes'
 import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
 import type { RpcHandlerManager } from '@/api/rpc/RpcHandlerManager'
 import { resolveThroughDanglingLinks } from '@/api/machinePathPolicy'
-import { runGitCommand } from './handlers/git'
+import { readBranchStatus, runGitCommand } from './handlers/git'
 import { run as runRipgrep, runFileSearch, type FileSearchOptions } from '@/modules/ripgrep/index'
 import { MAX_GENERATED_IMAGE_BYTES, readBoundedRegularFile, readRegularFileRange } from './generatedImages'
 import { recoverDisplayedMedia } from './recoverDisplayedMedia'
@@ -45,11 +46,6 @@ type WorkspaceListDirectoryRequest = {
 type WorkspaceStatFilesRequest = {
     cwd?: unknown
     paths?: unknown
-}
-
-type WorkspaceGitStatusRequest = {
-    cwd?: unknown
-    timeout?: number
 }
 
 type WorkspaceGitDiffNumstatRequest = {
@@ -340,6 +336,9 @@ export function registerWorkspaceFileHandlers(
             }
 
             try {
+                if (data.branchOnly === true) {
+                    return await readBranchStatus(resolved.cwd, data.timeout)
+                }
                 return await runGitCommand(
                     ['status', '--porcelain=v2', '--branch', '--untracked-files=all', '--', '.'],
                     resolved.cwd,

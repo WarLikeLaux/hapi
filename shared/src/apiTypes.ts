@@ -1455,6 +1455,7 @@ export type WorkspaceStatFilesRequest = {
 
 export type WorkspaceGitStatusRequest = {
     cwd: string
+    branchOnly?: boolean
     timeout?: number
 }
 
