@@ -23,6 +23,22 @@ export function shouldKeepPollingGitBranch(active: boolean, error: unknown): boo
     return true
 }
 
+export function useMachineGitBranch(api: ApiClient, machineId: string | null, path: string): string | null {
+    const query = useQuery({
+        queryKey: queryKeys.machineGitBranch(machineId, path),
+        enabled: Boolean(machineId && path),
+        queryFn: async () => {
+            if (!machineId) return null
+            const result = await api.getMachineGitBranch(machineId, path)
+            return result.success ? readDisplayGitBranch(result.stdout ?? '') : null
+        },
+        staleTime: 0,
+        refetchInterval: query => query.state.data ? 30_000 : false,
+        retry: false,
+    })
+    return query.isError ? null : query.data ?? null
+}
+
 function useSessionGitInfo(
     api: ApiClient | null,
     sessionId: string,

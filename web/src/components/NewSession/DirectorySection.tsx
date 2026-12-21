@@ -5,7 +5,7 @@ import type { Suggestion } from '@/hooks/useActiveSuggestions'
 import { Autocomplete } from '@/components/ChatInput/Autocomplete'
 import { FloatingOverlay } from '@/components/ChatInput/FloatingOverlay'
 import { MachineDeviceIcon } from '@/components/MachineDeviceIcon'
-import { getProjectLabelHue } from '@/components/SessionRowSummary'
+import { getProjectLabelHue, GitBranchIcon } from '@/components/SessionRowSummary'
 import type { ProjectPreference } from '@/api/client'
 import { projectName } from '@/lib/sessionProjectLabel'
 import { useTranslation } from '@/lib/use-translation'
@@ -189,6 +189,7 @@ export function DirectoryStatus({ message, tone }: {
 export function DirectorySection(props: {
     label?: string
     machineLabel?: string
+    branch?: string | null
     directory: string
     suggestions: readonly Suggestion[]
     selectedIndex: number
@@ -216,7 +217,7 @@ export function DirectorySection(props: {
 
     return (
         <div className="flex flex-col gap-1.5 px-3 py-3">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <label htmlFor={inputId} className="text-xs font-medium text-[var(--app-hint)]">
                     {props.label ?? t('newSession.directory')}
                 </label>
@@ -224,6 +225,12 @@ export function DirectorySection(props: {
                     className="flex min-w-0 items-center gap-1 border-l border-[var(--app-border)] pl-2 text-xs text-[var(--app-hint)]">
                     <MachineDeviceIcon label={props.machineLabel.toUpperCase()} />
                     <span className="min-w-0 overflow-x-clip text-ellipsis whitespace-nowrap [text-box:trim-both_cap_alphabetic]">{props.machineLabel}</span>
+                </span> : null}
+                {props.branch ? <span id={`${inputId}-branch`} title={props.branch}
+                    className="flex min-w-0 max-w-full items-center gap-1 text-xs text-[var(--app-hint)]">
+                    <GitBranchIcon />
+                    <span className="sr-only">{t('settings.display.sessionHeader.branch')}</span>
+                    <span className="[overflow-wrap:anywhere]">{props.branch}</span>
                 </span> : null}
             </div>
             <div className="flex items-start gap-2">
@@ -234,6 +241,7 @@ export function DirectorySection(props: {
                         aria-label={t('newSession.directory')}
                         aria-describedby={[
                             props.machineLabel ? `${inputId}-machine` : '',
+                            props.branch ? `${inputId}-branch` : '',
                             showShortcutHint ? `${inputId}-hint` : '',
                         ].filter(Boolean).join(' ') || undefined}
                         placeholder={t('newSession.placeholder')}

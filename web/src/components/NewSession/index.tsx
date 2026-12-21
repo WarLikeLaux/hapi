@@ -11,6 +11,7 @@ import { CodexServiceTierSchema } from '@hapi/protocol/schemas'
 import { getCodexSpeedOptions, STANDARD_FAST_SPEEDS } from '@/components/AssistantChat/codexFastMode'
 import { formatCodexReasoningEffortLabel } from '@/components/AssistantChat/codexReasoningEffortOptions'
 import { usePlatform } from '@/hooks/usePlatform'
+import { useMachineGitBranch } from '@/hooks/queries/useSessionGitBranch'
 import { useMachinePathsExists } from '@/hooks/useMachinePathsExists'
 import { useSpawnSession } from '@/hooks/mutations/useSpawnSession'
 import { useCodexModels } from '@/hooks/queries/useCodexModels'
@@ -1047,6 +1048,12 @@ export function NewSession(props: {
     const projectUnverified = isKnownProject && (currentDirectoryExists === false ||
         (currentDirectoryExists !== true && directoryProject?.status !== 'available'))
     const projectBlocked = projectOffline || projectMissing || projectUnverified
+    const directoryBranch = useMachineGitBranch(
+        props.api,
+        !props.editor && !projectManagerOpen && !modelManagerOpen && selectedMachine?.active !== false
+            && currentDirectoryExists && !projectBlocked && !directoryOutsideWorkspaceRoots ? machineId : null,
+        trimmedDirectory
+    )
     const needsDirectoryCreationWarning = !isKnownProject && !directoryOutsideWorkspaceRoots
         && sessionType === 'simple'
         && trimmedDirectory !== ''
@@ -2334,6 +2341,7 @@ export function NewSession(props: {
                 </p> : null}
                 <DirectorySection
                     machineLabel={directoryMachineLabel}
+                    branch={directoryBranch}
                     directory={directory}
                     suggestions={suggestions}
                     selectedIndex={selectedIndex}

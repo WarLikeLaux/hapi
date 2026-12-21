@@ -9,6 +9,7 @@ import { useSessionContextFilter } from '@/hooks/useSessionContextFilter'
 import { useSessionContextHubSync } from '@/hooks/useSessionContextHubSync'
 import { useDirectoryAutocomplete, useDirectorySuggestions } from '@/hooks/useDirectorySuggestions'
 import { useActiveSuggestions } from '@/hooks/useActiveSuggestions'
+import { useMachineGitBranch } from '@/hooks/queries/useSessionGitBranch'
 import { useMachinePathsExists } from '@/hooks/useMachinePathsExists'
 
 /** Shared and per-chat projects use the same recent paths, browsing and keyboard completion. */
@@ -30,12 +31,16 @@ export function ProjectDirectory(props: {
     )
     const allPaths = useMemo(() => [...new Set([...workPaths, ...recentPaths, ...suggestedPaths])]
         .filter(path => !hiddenPaths.has(path)).slice(0, 1000), [workPaths, recentPaths, suggestedPaths, hiddenPaths])
-    const { pathExistence } = useMachinePathsExists(props.api, props.machine?.id ?? null, allPaths)
+    const directory = props.value.trim()
+    const pathsToCheck = directory && !allPaths.includes(directory) ? [directory, ...allPaths].slice(0, 1000) : allPaths
+    const { pathExistence } = useMachinePathsExists(props.api, props.machine?.id ?? null, pathsToCheck)
+    const branch = useMachineGitBranch(props.api,
+        props.machine && props.machine.active !== false && pathExistence[directory] ? props.machine.id : null, directory)
     const verifiedPaths = useMemo(() => allPaths.filter(path => pathExistence[path]), [allPaths, pathExistence])
     const suggest = useDirectoryAutocomplete(props.api, props.machine, verifiedPaths, hiddenPaths, preferences.aliasFor)
     const [suggestions, selectedIndex, up, down, clear] = useActiveSuggestions(focused && !suppressed && !props.disabled ? props.value : null, suggest)
     function select(path: string) { setSuppressed(true); clear(); props.onChange(path) }
-    return <DirectorySection projectForPath={path => preferences.projectFor(props.machine?.id, path)} label={props.label} directory={props.value} suggestions={suggestions} selectedIndex={selectedIndex}
+    return <DirectorySection branch={branch} projectForPath={path => preferences.projectFor(props.machine?.id, path)} label={props.label} directory={props.value} suggestions={suggestions} selectedIndex={selectedIndex}
         isDisabled={props.disabled} workPaths={props.compact ? [] : workPaths.filter(path => pathExistence[path] === true)}
         recentPaths={props.compact ? [] : recentPaths.filter(path => pathExistence[path] === true)}
         showShortcutHint={Boolean(props.machine?.metadata?.workspaceRoots?.length) && !props.compact && !preferences.loading}
