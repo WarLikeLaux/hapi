@@ -389,6 +389,11 @@ describe('ApiSessionClient lazy materialization', () => {
         }))
 
         try {
+            client.emitMessagesConsumed(['old'], { fromHistory: true })
+            expect(socketHarness.sockets[0]?.emitted).toContainEqual(expect.objectContaining({
+                event: 'messages-consumed', args: [expect.objectContaining({ localIds: ['old'] })]
+            }))
+            writeFileSync(join(directory, 'pre-existing.txt'), 'before the live turn\n')
             client.emitMessagesConsumed(['turn-1'])
             writeFileSync(join(directory, 'file.txt'), 'after\n')
             client.sendAgentMessage({ type: 'message', message: 'done' })

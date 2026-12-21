@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -41,6 +41,57 @@ describe('WorkspaceChangesTracker', () => {
         expect(changes?.diff).toContain('diff --git a/new.txt b/new.txt')
         expect(changes?.diff).toContain('diff --git a/tracked.txt b/tracked.txt')
         expect(changes?.diff).not.toContain('existing-dirty.txt')
+    })
+
+    it('never stores oversized files in Git, including during polling and final capture', async () => {
+        const directory = createRepository()
+        const tracker = new WorkspaceChangesTracker()
+        const video = join(directory, 'film [1].mp4')
+        writeFileSync(video, 'initial')
+        truncateSync(video, 5 * 1024 * 1024)
+        const git = (...args: string[]) => execFileSync('git', args, { cwd: directory, encoding: 'utf8' })
+        const initial = git('hash-object', video).trim()
+        expect(tracker.begin(directory)).toBe(true)
+        writeFileSync(video, 'new render')
+        truncateSync(video, 5 * 1024 * 1024)
+        const updated = git('hash-object', video).trim()
+        writeFileSync(join(directory, 'film 1.mp4'), 'keep this one\n')
+        expect(await tracker.currentStats(directory)).toMatchObject({ filesChanged: 1, additions: 1 })
+        expect((await tracker.currentFullDiff(directory))?.diff).toContain('keep this one')
+        expect(tracker.finish(directory)).toMatchObject({ filesChanged: 1, additions: 1 })
+        const objects = git('cat-file', '--batch-all-objects', '--batch-check=%(objectname)')
+        expect(objects).not.toContain(initial)
+        expect(objects).not.toContain(updated)
+        expect(git('diff', '--cached', '--name-only')).toBe('')
+    })
+
+    it('ignores a tracked edit that grows past the limit without hiding other deletions', async () => {
+        const directory = createRepository()
+        const tracker = new WorkspaceChangesTracker()
+        const file = join(directory, 'tracked.txt')
+        writeFileSync(file, 'dirty before turn\n')
+        const removed = join(directory, 'removed.txt')
+        writeFileSync(removed, 'delete me\n')
+        expect(tracker.begin(directory)).toBe(true)
+        truncateSync(file, 5 * 1024 * 1024)
+        rmSync(removed)
+        const changes = await tracker.currentFullDiff(directory)
+        expect(changes).toMatchObject({ filesChanged: 1, additions: 0, deletions: 1 })
+        expect(changes?.diff).toContain('removed.txt')
+        expect(changes?.diff).not.toContain('tracked.txt')
+        expect(tracker.finish(directory)).toEqual(changes)
+    })
+
+    it('returns an empty preview when all changes cross the size limit', async () => {
+        const directory = createRepository()
+        const tracker = new WorkspaceChangesTracker()
+        const path = join(directory, 'render')
+        writeFileSync(path, 'partial')
+        expect(tracker.begin(directory)).toBe(true)
+        truncateSync(path, 5 * 1024 * 1024)
+        expect(await tracker.currentStats(directory)).toBeNull()
+        expect(await tracker.currentFullDiff(directory)).toEqual({ diff: '', filesChanged: 0, additions: 0, deletions: 0 })
+        expect(tracker.finish(directory)).toBeNull()
     })
 
     it('returns no changes when the workspace is unchanged or not a Git repository', () => {

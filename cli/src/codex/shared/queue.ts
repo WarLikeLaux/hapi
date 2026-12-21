@@ -20,7 +20,7 @@ export class SharedCodexQueue {
     private writes = Promise.resolve();
     headId: string | undefined;
     constructor(private readonly client: Pick<CodexAppServerClient, 'request'>, readonly threadId: string,
-        private readonly file: string, private readonly consumed: (ids: string[], steered?: boolean, invokedAt?: number) => void,
+        private readonly file: string, private readonly consumed: (ids: string[], steered?: boolean, invokedAt?: number, fromHistory?: boolean) => void,
         private readonly uncertain: (ids: string[]) => void,
         private readonly mirror?: (id: string, input: QueueInput | null) => void,
         private readonly requeued?: (ids: string[]) => Promise<unknown>) {}
@@ -51,7 +51,7 @@ export class SharedCodexQueue {
     command(id: string, work: () => Promise<string | null>): Promise<string | null> {
         return this.serial(async () => {
             const existing = this.entries[id];
-            if (existing?.state === 'consumed') { this.consumed([id], undefined, existing.invokedAt); return null; }
+            if (existing?.state === 'consumed') { this.consumed([id], undefined, existing.invokedAt, true); return null; }
             if (existing && !['rejected', 'canceled'].includes(existing.state)) {
                 this.uncertain([id]); throw new Error('Previous command outcome is unknown; not replaying');
             }
@@ -64,13 +64,20 @@ export class SharedCodexQueue {
             } catch (error) { this.uncertain([id]); throw error; }
         });
     }
-    async committed(id: string, invokedAt?: number): Promise<void> {
+    async committed(id: string, invokedAt?: number, fromHistory = false): Promise<void> {
         // History may prove acceptance after execution replacement, before hub
         // redelivery. Remember it even when this generation did not enqueue it.
         const entry = this.entries[id] ??= { state: 'consumed', input: [] };
-        entry.state = 'consumed';
-        entry.invokedAt ??= invokedAt ?? Date.now();
-        await this.save(); this.consumed([id], undefined, entry.invokedAt);
+        if (fromHistory && entry.state === 'consumed' && entry.invokedAt !== undefined) {
+            // The ledger may contain large image inputs. Wait for durability without
+            // rewriting the entire file for every receipt in a restored thread.
+            await this.writes.catch(() => this.save());
+        } else {
+            entry.state = 'consumed';
+            entry.invokedAt ??= invokedAt ?? Date.now();
+            await this.save();
+        }
+        this.consumed([id], undefined, entry.invokedAt, fromHistory);
     }
 
     async list(): Promise<Array<z.infer<typeof SubmissionSchema>>> {
@@ -173,7 +180,7 @@ export class SharedCodexQueue {
         return this.serial(async () => {
             const existing = this.entries[id];
             if (existing && !['rejected', 'canceled', 'released'].includes(existing.state)) {
-                if (existing.state === 'consumed') this.consumed([id], undefined, existing.invokedAt);
+                if (existing.state === 'consumed') this.consumed([id], undefined, existing.invokedAt, true);
                 else await this.reconcileNow();
                 return;
             }
