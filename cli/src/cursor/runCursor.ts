@@ -219,7 +219,9 @@ export async function runCursor(opts: {
         const errMsg = error instanceof Error ? error.message : String(error);
         session.sendSessionEvent({
             type: 'message',
-            message: `Cursor Agent failed: ${errMsg}`
+            message: /^Failed to (?:start|resume) Cursor ACP session:/.test(errMsg)
+                ? errMsg
+                : `Cursor Agent failed: ${errMsg}`
         });
         lifecycle.markCrash(error);
         logger.debug('[cursor] Loop error:', error);

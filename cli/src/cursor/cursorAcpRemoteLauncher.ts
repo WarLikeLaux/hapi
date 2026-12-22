@@ -252,6 +252,20 @@ class CursorAcpRemoteLauncher extends RemoteLauncherBase {
         return React.createElement(OpencodeDisplay, { ...context, agentName: 'Cursor' });
     }
 
+    private createBackend(model: string | null | undefined, autoReview: boolean): AcpSdkBackend {
+        const session = this.session;
+        return createCursorAcpBackend({
+            cwd: session.path,
+            // The runner launches in the selected workspace. Cursor checks trust
+            // before session/new or load, independently of tool approvals.
+            trustWorkspace: session.startedBy === 'runner',
+            model,
+            autoReview,
+            worktree: session.cursorWorktree,
+            addDirs: session.cursorAddDirs
+        });
+    }
+
     protected async runMainLoop(): Promise<void> {
         const session = this.session;
         const messageBuffer = this.messageBuffer;
@@ -319,13 +333,7 @@ class CursorAcpRemoteLauncher extends RemoteLauncherBase {
                 this.messageBuffer.addMessage(`[MODEL:${spawnModel}]`, 'system');
             }
 
-            backend = createCursorAcpBackend({
-                cwd: session.path,
-                model: spawnModel,
-                autoReview,
-                worktree: session.cursorWorktree,
-                addDirs: session.cursorAddDirs
-            });
+            backend = this.createBackend(spawnModel, autoReview);
             this.backend = backend;
             registerAcpSessionTitleSync(backend, session.client, titleSync);
             this.recordCursorNativeWorktreeMetadata();
@@ -366,19 +374,9 @@ class CursorAcpRemoteLauncher extends RemoteLauncherBase {
 
                 const modelRejection = extractCannotUseThisModelMessage(errMsg)
                     ?? extractCannotUseThisModelMessage(recentStderrHint);
-                if (modelRejection) {
-                    const fullMsg = classifyCursorAcpLoadError(error, {
-                        recentStderr: recentStderrHint,
-                        action: 'start'
-                    });
-                    const converted = convertAgentMessage({ type: 'error', message: fullMsg });
-                    if (converted) {
-                        session.sendAgentMessage(converted);
-                    }
-                    messageBuffer.addMessage(fullMsg, 'status');
-                    throw new Error(fullMsg);
-                }
-                const fullMsg = `${CURSOR_ACP_REQUIRED_MESSAGE} (${errMsg})`;
+                const fullMsg = modelRejection || INVALID_REQUEST_RE.test(errMsg)
+                    ? classifyCursorAcpLoadError(error, { recentStderr: recentStderrHint, action: 'start' })
+                    : `${CURSOR_ACP_REQUIRED_MESSAGE} (${errMsg})`;
                 const converted = convertAgentMessage({ type: 'error', message: fullMsg });
                 if (converted) {
                     session.sendAgentMessage(converted);
@@ -434,13 +432,7 @@ class CursorAcpRemoteLauncher extends RemoteLauncherBase {
                         this.messageBuffer.addMessage(`[MODEL:${remapped}]`, 'system');
                         await this.disconnectBackend(backend);
                         if (this.shouldExit) return;
-                        backend = createCursorAcpBackend({
-                            cwd: session.path,
-                            model: spawnModel,
-                            autoReview,
-                            worktree: session.cursorWorktree,
-                            addDirs: session.cursorAddDirs
-                        });
+                        backend = this.createBackend(spawnModel, autoReview);
                         this.backend = backend;
                         registerAcpSessionTitleSync(backend, session.client, titleSync);
                         backend.setUsageUpdateListener((message) => this.handleAgentMessage(message));
@@ -492,13 +484,7 @@ class CursorAcpRemoteLauncher extends RemoteLauncherBase {
                         this.messageBuffer.addMessage(`[MODEL:${remapped}]`, 'system');
                         await this.disconnectBackend(backend);
                         if (this.shouldExit) return;
-                        backend = createCursorAcpBackend({
-                            cwd: session.path,
-                            model: spawnModel,
-                            autoReview,
-                            worktree: session.cursorWorktree,
-                            addDirs: session.cursorAddDirs
-                        });
+                        backend = this.createBackend(spawnModel, autoReview);
                         this.backend = backend;
                         registerAcpSessionTitleSync(backend, session.client, titleSync);
                         backend.setUsageUpdateListener((message) => this.handleAgentMessage(message));
@@ -2547,14 +2533,7 @@ class CursorAcpRemoteLauncher extends RemoteLauncherBase {
         autoReview: boolean;
         resumeSessionId: string;
     }): Promise<void> {
-        const session = this.session;
-        const backend = createCursorAcpBackend({
-            cwd: session.path,
-            model: args.spawnModel,
-            autoReview: args.autoReview,
-            worktree: session.cursorWorktree,
-            addDirs: session.cursorAddDirs
-        });
+        const backend = this.createBackend(args.spawnModel, args.autoReview);
         this.replacementBackend = backend;
         try {
             await this.initializeReplacementBackend(backend, args);
@@ -2921,6 +2900,7 @@ class CursorAcpRemoteLauncher extends RemoteLauncherBase {
     }
 }
 
+const INVALID_REQUEST_RE = /^Invalid request(?:\s*:\s*|\.?$)/i;
 const CANNOT_USE_THIS_MODEL_RE = /Cannot use this model:\s*.+/i;
 
 /**
@@ -2961,6 +2941,16 @@ export function classifyCursorAcpLoadError(
     const trimmed = detail.trim() || 'unknown error';
     if (new RegExp(`^${prefix}:`, 'i').test(trimmed)) {
         return trimmed;
+    }
+    if (INVALID_REQUEST_RE.test(trimmed)) {
+        const data = error instanceof Error && 'data' in error ? error.data : null;
+        const reason = trimmed.replace(INVALID_REQUEST_RE, '').trim()
+            || (typeof data === 'string' ? data.trim() : '');
+        const untrusted = reason.match(/^Workspace Trust Required: (.+?) is not trusted\./i);
+        if (untrusted) {
+            return `${prefix}: Cursor does not trust ${untrusted[1]}. Run "agent" in that directory to review workspace trust.`;
+        }
+        return `${prefix}: ${reason || 'Cursor rejected the session request. Check the project directory and selected model, then retry.'}`;
     }
     return `${prefix}: ${trimmed}`;
 }

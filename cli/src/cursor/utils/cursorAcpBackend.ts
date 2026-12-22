@@ -16,6 +16,7 @@ function filterEnv(env: NodeJS.ProcessEnv): Record<string, string> {
 
 export type CursorAcpBackendOptions = {
     cwd: string;
+    trustWorkspace?: boolean;
     model?: string | null;
     /** When true, spawn with `--auto-review` (Cursor Smart Auto). */
     autoReview?: boolean;
@@ -31,6 +32,10 @@ export type CursorAcpBackendOptions = {
 /** Build `agent … acp` argv (global flags before the `acp` subcommand). */
 export function buildCursorAcpArgs(opts: Omit<CursorAcpBackendOptions, 'cwd'>): string[] {
     const args: string[] = [];
+
+    if (opts.trustWorkspace) {
+        args.push('--trust');
+    }
 
     if (opts.autoReview) {
         args.push('--auto-review');
@@ -78,6 +83,7 @@ export function createCursorAcpBackend(opts: CursorAcpBackendOptions): AcpSdkBac
     return new AcpSdkBackend({
         command: getAgentLaunchCommand('cursor'),
         args: buildCursorAcpArgs(opts),
+        spawnCwd: opts.cwd,
         env: filterEnv(process.env),
         flavor: 'cursor',
     });

@@ -123,20 +123,10 @@ vi.mock('./cursorLegacyRemoteLauncher', () => ({
     cursorLegacyRemoteLauncher: legacyLauncher
 }));
 
-vi.mock('./utils/cursorAcpBackend', () => ({
-    CURSOR_ACP_REQUIRED_MESSAGE: 'Cursor ACP mode is required for new Cursor remote sessions.',
-    createCursorAcpBackend: vi.fn((opts?: { model?: string | null; autoReview?: boolean }) => {
-        const args = ['acp'];
-        const model = opts?.model?.trim();
-        const spawn = !model
-            ? null
-            : (model === 'auto' || model === 'default' || model === 'default[]' ? 'auto' : model);
-        if (spawn) {
-            args.unshift('--model', spawn);
-        }
-        if (opts?.autoReview) {
-            args.unshift('--auto-review');
-        }
+vi.mock('./utils/cursorAcpBackend', async (importOriginal) => ({
+    ...await importOriginal<typeof import('./utils/cursorAcpBackend')>(),
+    createCursorAcpBackend: vi.fn((opts: CursorAcpBackendOptions) => {
+        const args = buildCursorAcpArgs(opts);
         harness.spawnAutoReviewFlags.push(Boolean(opts?.autoReview));
         harness.backendArgs = { command: 'agent', args };
         return {
@@ -411,7 +401,7 @@ vi.mock('@/ui/logger', () => ({
 }));
 
 import { classifyCursorAcpLoadError, cursorAcpRemoteLauncher } from './cursorAcpRemoteLauncher';
-import { createCursorAcpBackend } from './utils/cursorAcpBackend';
+import { buildCursorAcpArgs, createCursorAcpBackend, type CursorAcpBackendOptions } from './utils/cursorAcpBackend';
 import { RPC_METHODS } from '@hapi/protocol/rpcMethods';
 import { CursorSession } from './session';
 import { ApiSessionClient } from '@/api/apiSession';
@@ -426,7 +416,7 @@ import {
 import { setAutoBridgeTransientModelErrors } from './cursorModelErrorBridgePrefs';
 import { enqueueCursorUserMessage } from './cursorUserMessageQueue';
 
-function makeSession(sessionId: string | null, opts?: { keepQueueOpen?: boolean }): CursorSession {
+function makeSession(sessionId: string | null, opts?: { keepQueueOpen?: boolean; startedBy?: 'runner' | 'terminal' }): CursorSession {
     const queue = new MessageQueue2<EnhancedMode>(() => 'mode');
     const client = makeClient();
 
@@ -439,7 +429,7 @@ function makeSession(sessionId: string | null, opts?: { keepQueueOpen?: boolean 
         messageQueue: queue,
         onModeChange: vi.fn(),
         mode: 'remote',
-        startedBy: 'runner',
+        startedBy: opts?.startedBy ?? 'runner',
         startingMode: 'remote',
         permissionMode: 'default'
     });
@@ -2291,8 +2281,20 @@ describe('cursorAcpRemoteLauncher', () => {
         await cursorAcpRemoteLauncher(session);
 
         expect(createCursorAcpBackend).toHaveBeenCalled();
-        expect(harness.backendArgs).toEqual({ command: 'agent', args: ['acp'] });
+        expect(harness.backendArgs).toEqual({ command: 'agent', args: ['--trust', 'acp'] });
         expect(legacyLauncher).not.toHaveBeenCalled();
+    });
+
+    it('leaves workspace trust to Cursor for a terminal handoff', async () => {
+        await cursorAcpRemoteLauncher(makeSession(null, { startedBy: 'terminal' }));
+        expect(harness.backendArgs?.args).toEqual(['acp']);
+    });
+
+    it('trusts the selected runner project without forcing tool approval in YOLO mode', async () => {
+        const session = makeSession(null);
+        session.setPermissionMode('yolo');
+        await cursorAcpRemoteLauncher(session);
+        expect(harness.backendArgs?.args).toEqual(['--trust', 'acp']);
     });
 
     it('shares one title-sync controller across backend (re)creation paths', async () => {
@@ -2384,7 +2386,7 @@ describe('cursorAcpRemoteLauncher', () => {
         session.model = 'auto';
         await cursorAcpRemoteLauncher(session);
 
-        expect(harness.backendArgs).toEqual({ command: 'agent', args: ['--model', 'auto', 'acp'] });
+        expect(harness.backendArgs).toEqual({ command: 'agent', args: ['--trust', '--model', 'auto', 'acp'] });
         expect(session.model).toBe('auto');
     });
 
@@ -3418,6 +3420,13 @@ describe('cursorAcpRemoteLauncher', () => {
         await launched;
     });
 
+    it('surfaces the reason behind a rejected session/new request', async () => {
+        harness.newSessionError = new Error('Invalid request: Directory does not exist');
+        await expect(cursorAcpRemoteLauncher(makeSession(null))).rejects.toThrow(
+            'Failed to start Cursor ACP session: Directory does not exist'
+        );
+    });
+
     it('throws on initialize failure without invoking legacy launcher', async () => {
         harness.initializeError = new Error('agent acp not found');
         const session = makeSession(null);
@@ -3526,7 +3535,7 @@ describe('cursorAcpRemoteLauncher', () => {
         const runPromise = cursorAcpRemoteLauncher(session);
         await vi.waitFor(() => expect(harness.newSessionAttempts).toBe(2));
         await vi.waitFor(() => {
-            expect(harness.backendArgs?.args).toEqual(['--model', 'gpt-5.3-codex', 'acp']);
+            expect(harness.backendArgs?.args).toEqual(['--trust', '--model', 'gpt-5.3-codex', 'acp']);
             expect(
                 harness.setConfigOptionCalls.some(
                     (call) =>
@@ -3571,7 +3580,7 @@ describe('cursorAcpRemoteLauncher', () => {
             /Cursor model is not available via ACP: composer-2\.5\[fast=true\]/
         );
         expect(harness.newSessionAttempts).toBe(2);
-        expect(harness.backendArgs?.args).toEqual(['--model', 'composer-2.5', 'acp']);
+        expect(harness.backendArgs?.args).toEqual(['--trust', '--model', 'composer-2.5', 'acp']);
     });
 
     it('spawns bare remap but reapplies original fast=true variant via ACP (#1430)', async () => {
@@ -3615,7 +3624,7 @@ describe('cursorAcpRemoteLauncher', () => {
         const runPromise = cursorAcpRemoteLauncher(session);
         await vi.waitFor(() => expect(harness.newSessionCalled).toBe(true));
         await vi.waitFor(() => {
-            expect(harness.backendArgs?.args).toEqual(['--model', 'composer-2.5', 'acp']);
+            expect(harness.backendArgs?.args).toEqual(['--trust', '--model', 'composer-2.5', 'acp']);
             expect(
                 harness.setConfigOptionCalls.some(
                     (call) => call.configId === 'model-opt' && call.value === 'composer-2.5[fast=true]'
@@ -3742,6 +3751,20 @@ describe('cursorAcpRemoteLauncher', () => {
     });
 
     describe('classifyCursorAcpLoadError', () => {
+        it('explains trust failures without suggesting broader tool permissions', () => {
+            const message = classifyCursorAcpLoadError(new Error(
+                'Invalid request: Workspace Trust Required: /repo with spaces is not trusted. Run with --yolo.'
+            ));
+            expect(message).toContain('Cursor does not trust /repo with spaces');
+            expect(message).not.toMatch(/Invalid request|--yolo/);
+        });
+
+        it('offers a next step when Cursor gives no reason for rejecting a session', () => {
+            const message = classifyCursorAcpLoadError(new Error('Invalid request'), { action: 'start' });
+            expect(message).toContain('Check the project directory and selected model');
+            expect(message).not.toContain('Invalid request');
+        });
+
         it('prefers Cannot use this model text from the underlying error', () => {
             const message = classifyCursorAcpLoadError(
                 new Error('ACP process exited (code=1, signal=null). stderr: Cannot use this model: grok-4.5[fast=true]. Available models: auto, composer-2.5')
@@ -4090,7 +4113,7 @@ describe('cursorAcpRemoteLauncher', () => {
         await vi.waitFor(() => {
             expect(session.model).toBe('auto');
         });
-        expect(harness.backendArgs).toEqual({ command: 'agent', args: ['--model', 'auto', 'acp'] });
+        expect(harness.backendArgs).toEqual({ command: 'agent', args: ['--trust', '--model', 'auto', 'acp'] });
         expect(harness.loadSessionCalled).toBe(true);
         expect(harness.setConfigOptionCalls.filter((call) => call.configId === 'model-opt')).toEqual([]);
 
@@ -4186,7 +4209,7 @@ describe('cursorAcpRemoteLauncher', () => {
         await session.applyModelConfig('auto');
 
         expect(session.model).toBe('auto');
-        expect(harness.backendArgs).toEqual({ command: 'agent', args: ['--model', 'auto', 'acp'] });
+        expect(harness.backendArgs).toEqual({ command: 'agent', args: ['--trust', '--model', 'auto', 'acp'] });
         expect(harness.loadSessionCalled).toBe(true);
         expect(vi.mocked(createCursorAcpBackend).mock.calls.length).toBeGreaterThan(createCallsBefore);
         expect(harness.setConfigOptionCalls.filter((call) => call.configId === 'model-opt')).toEqual([]);
@@ -4762,7 +4785,7 @@ describe('cursorAcpRemoteLauncher', () => {
         await runPromise;
 
         expect(session.model).toBe('auto');
-        expect(harness.backendArgs).toEqual({ command: 'agent', args: ['--model', 'auto', 'acp'] });
+        expect(harness.backendArgs).toEqual({ command: 'agent', args: ['--trust', '--model', 'auto', 'acp'] });
         expect(harness.loadSessionCalled).toBe(true);
         expect(harness.promptCalls).toBeGreaterThanOrEqual(1);
         expect(harness.prompts.at(-1)).toEqual([{ type: 'text', text: 'switch-to-auto-turn' }]);
@@ -4917,7 +4940,7 @@ describe('cursorAcpRemoteLauncher', () => {
 
         await session.applyModelConfig('auto');
         expect(session.model).toBe('auto');
-        expect(harness.backendArgs).toEqual({ command: 'agent', args: ['--model', 'auto', 'acp'] });
+        expect(harness.backendArgs).toEqual({ command: 'agent', args: ['--trust', '--model', 'auto', 'acp'] });
         expect(harness.loadSessionCalled).toBe(true);
 
         queue.close();
@@ -4959,7 +4982,7 @@ describe('cursorAcpRemoteLauncher', () => {
         const runPromise = cursorAcpRemoteLauncher(session);
         await vi.waitFor(() => expect(harness.newSessionCalled).toBe(true));
         await vi.waitFor(() => expect(session.canApplyModelConfig()).toBe(true));
-        expect(harness.backendArgs).toEqual({ command: 'agent', args: ['--model', 'auto', 'acp'] });
+        expect(harness.backendArgs).toEqual({ command: 'agent', args: ['--trust', '--model', 'auto', 'acp'] });
 
         if (partial) {
             harness.modelOptionValues = ['default', 'composer-2.5'];
@@ -5001,7 +5024,7 @@ describe('cursorAcpRemoteLauncher', () => {
 
             await session.applyModelConfig('auto');
             expect(session.model).toBe('auto');
-            expect(harness.backendArgs).toEqual({ command: 'agent', args: ['--model', 'auto', 'acp'] });
+            expect(harness.backendArgs).toEqual({ command: 'agent', args: ['--trust', '--model', 'auto', 'acp'] });
             expect(harness.loadSessionCalled).toBe(true);
             expect(harness.setConfigOptionCalls.filter((call) => call.configId === 'model-opt')).toEqual([]);
         }
