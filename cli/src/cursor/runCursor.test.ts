@@ -122,6 +122,13 @@ describe('runCursor', () => {
         vi.mocked(enqueueCursorUserMessage).mockReset();
     });
 
+    it('shows a classified ACP startup failure only once', async () => {
+        const message = 'Failed to start Cursor ACP session: Directory does not exist';
+        harness.loopError = new Error(message);
+        await runCursor({ startedBy: 'runner' });
+        expect(harness.session.sendSessionEvent).toHaveBeenCalledWith({ type: 'message', message });
+    });
+
     it('surfaces loop-level ACP failures to the web UI before archiving', async () => {
         harness.loopError = new Error('WritableIterable is closed');
 

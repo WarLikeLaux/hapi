@@ -18,6 +18,16 @@ describe('createCursorAcpBackend', () => {
         expect(internal).toBeTruthy();
     });
 
+    it('scopes trust to the selected workspace without forcing command approval', () => {
+        const backend = createCursorAcpBackend({ cwd: '/tmp/my project', trustWorkspace: true });
+        expect(backend).toMatchObject({ options: {
+            spawnCwd: '/tmp/my project',
+            args: ['--trust', 'acp']
+        } });
+        expect(buildCursorAcpArgs({ trustWorkspace: true, autoReview: true, model: 'auto' }))
+            .toEqual(['--trust', '--auto-review', '--model', 'auto', 'acp']);
+    });
+
     it('passes --model before acp when a concrete model is requested', () => {
         expect(
             buildCursorAcpArgs({
