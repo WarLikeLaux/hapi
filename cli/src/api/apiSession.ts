@@ -1688,9 +1688,10 @@ if (isReconnect) {
         }, 'droppable')
     }
 
-    emitMessagesConsumed(localIds: string[], options?: { clearQueuedThinkingGrace?: boolean; steered?: boolean; maintenance?: boolean; invokedAt?: number }): void {
+    emitMessagesConsumed(localIds: string[], options?: { clearQueuedThinkingGrace?: boolean; steered?: boolean; maintenance?: boolean; invokedAt?: number; fromHistory?: boolean }): void {
         if (localIds.length === 0) return
-        if (!options?.clearQueuedThinkingGrace) {
+        // Replayed receipts still need a hub ACK, but never start a new workspace diff.
+        if (!options?.clearQueuedThinkingGrace && !options?.fromHistory) {
             if (this.workspaceChangesTracker.begin(this.metadata?.path)) {
                 this.startWorkspaceChangesPolling()
             }

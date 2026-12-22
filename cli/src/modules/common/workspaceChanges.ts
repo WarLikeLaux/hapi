@@ -1,5 +1,6 @@
 import { execFile, execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { lstatSync, mkdtempSync, rmSync } from 'node:fs'
+import { lstat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -11,6 +12,7 @@ const MAX_DIFF_BYTES = 4 * 1024 * 1024
 type WorkspaceTreeSnapshot = {
     repoRoot: string
     tree: string
+    exclusions: string[]
 }
 
 function runGit(
@@ -48,6 +50,57 @@ async function runGitAsync(
     return stdout
 }
 
+// A temporary index still writes blobs into the real object database. Filter
+// before git add, using the same index and ignore rules as the snapshot.
+const listPaths = ['ls-files', '-z', '--cached', '--others', '--exclude-standard']
+
+function snapshotPaths(output: string): string[] {
+    return output.split('\0').filter(Boolean)
+}
+
+function excludePath(path: string): string {
+    return `:(top,exclude,literal)${path}`
+}
+
+// Deleted files (including a directory replaced with a file) must still be staged.
+function missingFile(error: unknown): false {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') return false
+    throw error
+}
+
+function largeFiles(repoRoot: string, paths: string[]): string[] {
+    return paths.filter(path => {
+        try {
+            const stat = lstatSync(join(repoRoot, path))
+            return stat.isFile() && stat.size > MAX_DIFF_BYTES
+        } catch (error) {
+            return missingFile(error)
+        }
+    }).map(excludePath)
+}
+
+async function largeFilesAsync(repoRoot: string, paths: string[]): Promise<string[]> {
+    const exclusions: string[] = []
+    // Keep polling and on-demand reads off the event loop, with bounded fan-out.
+    for (let i = 0; i < paths.length; i += 64) {
+        await Promise.all(paths.slice(i, i + 64).map(async path => {
+            try {
+                const stat = await lstat(join(repoRoot, path))
+                if (stat.isFile() && stat.size > MAX_DIFF_BYTES) exclusions.push(excludePath(path))
+            } catch (error) {
+                missingFile(error)
+            }
+        }))
+    }
+    return exclusions
+}
+
+// A file crossing the size limit must not appear as a deletion or a revert.
+function diffPaths(before: WorkspaceTreeSnapshot, after: WorkspaceTreeSnapshot): string[] {
+    return ['--', ...new Set([...before.exclusions, ...after.exclusions])]
+}
+
 function captureWorkspaceTree(cwd: string): WorkspaceTreeSnapshot | null {
     let repoRoot: string
     try {
@@ -67,9 +120,10 @@ function captureWorkspaceTree(cwd: string): WorkspaceTreeSnapshot | null {
         } catch {
             runGit(repoRoot, ['read-tree', '--empty'], { env })
         }
-        runGit(repoRoot, ['add', '-A', '--', '.'], { env })
+        const exclusions = largeFiles(repoRoot, snapshotPaths(runGit(repoRoot, listPaths, { env })))
+        runGit(repoRoot, ['add', '-A', '--', '.', ...exclusions], { env })
         const tree = runGit(repoRoot, ['write-tree'], { env }).trim()
-        return tree ? { repoRoot, tree } : null
+        return tree ? { repoRoot, tree, exclusions } : null
     } catch {
         return null
     } finally {
@@ -102,17 +156,19 @@ function compareWorkspaceTrees(
     if (before.repoRoot !== after.repoRoot || before.tree === after.tree) return null
 
     try {
+        const paths = diffPaths(before, after)
         const nameOutput = runGit(after.repoRoot, [
-            'diff', '--name-only', '-z', '--no-ext-diff', '--find-renames', before.tree, after.tree, '--'
+            'diff', '--name-only', '-z', '--no-ext-diff', '--find-renames', before.tree, after.tree, ...paths
         ])
         const filesChanged = nameOutput.split('\0').filter(Boolean).length
+        if (filesChanged === 0) return null
         const stats = parseNumstat(runGit(after.repoRoot, [
-            'diff', '--numstat', '--no-ext-diff', '--find-renames', before.tree, after.tree, '--'
+            'diff', '--numstat', '--no-ext-diff', '--find-renames', before.tree, after.tree, ...paths
         ]))
 
         try {
             const diff = runGit(after.repoRoot, [
-                'diff', '--no-ext-diff', '--find-renames', before.tree, after.tree, '--'
+                'diff', '--no-ext-diff', '--find-renames', before.tree, after.tree, ...paths
             ], { maxBuffer: MAX_DIFF_BYTES })
             return { diff, filesChanged, ...stats }
         } catch (error) {
@@ -143,9 +199,10 @@ async function captureWorkspaceTreeAsync(cwd: string): Promise<WorkspaceTreeSnap
         } catch {
             await runGitAsync(repoRoot, ['read-tree', '--empty'], { env })
         }
-        await runGitAsync(repoRoot, ['add', '-A', '--', '.'], { env })
+        const exclusions = await largeFilesAsync(repoRoot, snapshotPaths(await runGitAsync(repoRoot, listPaths, { env })))
+        await runGitAsync(repoRoot, ['add', '-A', '--', '.', ...exclusions], { env })
         const tree = (await runGitAsync(repoRoot, ['write-tree'], { env })).trim()
-        return tree ? { repoRoot, tree } : null
+        return tree ? { repoRoot, tree, exclusions } : null
     } catch {
         return null
     } finally {
@@ -163,12 +220,16 @@ async function compareTreesAsync(
     if (before.repoRoot !== after.repoRoot || before.tree === after.tree) return null
 
     try {
+        const paths = diffPaths(before, after)
         const nameOutput = await runGitAsync(after.repoRoot, [
-            'diff', '--name-only', '-z', '--no-ext-diff', '--find-renames', before.tree, after.tree, '--'
+            'diff', '--name-only', '-z', '--no-ext-diff', '--find-renames', before.tree, after.tree, ...paths
         ])
         const filesChanged = nameOutput.split('\0').filter(Boolean).length
+        if (filesChanged === 0) {
+            return options.includeDiff ? { diff: '', filesChanged: 0, additions: 0, deletions: 0 } : null
+        }
         const stats = parseNumstat(await runGitAsync(after.repoRoot, [
-            'diff', '--numstat', '--no-ext-diff', '--find-renames', before.tree, after.tree, '--'
+            'diff', '--numstat', '--no-ext-diff', '--find-renames', before.tree, after.tree, ...paths
         ]))
 
         if (!options.includeDiff) {
@@ -177,7 +238,7 @@ async function compareTreesAsync(
 
         try {
             const diff = await runGitAsync(after.repoRoot, [
-                'diff', '--no-ext-diff', '--find-renames', before.tree, after.tree, '--'
+                'diff', '--no-ext-diff', '--find-renames', before.tree, after.tree, ...paths
             ], { maxBuffer: MAX_DIFF_BYTES })
             return { diff, filesChanged, ...stats }
         } catch (error) {

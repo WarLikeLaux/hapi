@@ -77,7 +77,7 @@ export class SharedCodexProjection {
     private readonly terminalChildTurns = new Map<string, string>();
     private summaryThread: unknown;
     constructor(private readonly session: ApiSessionClient, readonly threadId: string,
-        private readonly committed: (id: string, invokedAt?: number) => Promise<void>, private readonly parentThreadId?: string,
+        private readonly committed: (id: string, invokedAt: number | undefined, fromHistory: boolean) => Promise<void>, private readonly parentThreadId?: string,
         private readonly acceptedAsyncAnswer: (questionId: string) => Record<string, { answers: string[] }> | undefined = () => undefined,
         private readonly readSummaryThread?: () => Promise<unknown>) {
         this.rollout = new CodexRolloutLookup(threadId);
@@ -292,7 +292,7 @@ export class SharedCodexProjection {
             const id = string(item.clientId ?? item.clientUserMessageId) ?? (itemId ? `codex:${this.threadId}:user:${itemId}` : undefined);
             if (id) {
                 if (turnId) this.turns.set(id, turnId);
-                if (publish) await this.committed(id, typeof item.startedAtMs === 'number' ? item.startedAtMs : undefined);
+                if (publish) await this.committed(id, typeof item.startedAtMs === 'number' ? item.startedAtMs : undefined, fromHistory);
                 const text = inputText(item.content);
                 const answer = parseAsyncQuestionAnswer(text);
                 if (answer && id === asyncQuestionAnswerId(answer.questionId) && publish) {

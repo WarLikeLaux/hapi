@@ -320,7 +320,10 @@ describe('shared history projection', () => {
         await projection.history({ turns: [{ id: 'turn', status: 'completed', items: [
             { id: 'user', type: 'userMessage', clientId: 'prompt', startedAtMs: 1234, content: [{ type: 'text', text: 'hello' }] }
         ] }] });
-        expect(committed).toHaveBeenCalledWith('prompt', 1234);
+        expect(committed).toHaveBeenCalledWith('prompt', 1234, true);
+        await projection.notification('item/started', { threadId: 'thread', turnId: 'live',
+            item: { id: 'next', type: 'userMessage', clientId: 'next', startedAtMs: 2345, content: [] } });
+        expect(committed).toHaveBeenLastCalledWith('next', 2345, false);
     });
 
     it('primes existing history without publishing it, then emits only new events', async () => {

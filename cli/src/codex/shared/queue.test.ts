@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, stat, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SharedCodexQueue } from './queue';
@@ -65,14 +65,20 @@ describe('shared native queue', () => {
         const restarted = new SharedCodexQueue(client, 'thread', join(dir, 'ledger.json'), consumed, uncertain); await restarted.load();
         await restarted.command('clear', create);
         await expect(restarted.command('unknown', create)).rejects.toThrow('not replaying');
-        expect(create).toHaveBeenCalledOnce(); expect(consumed).toHaveBeenCalledWith(['clear'], undefined, expect.any(Number));
+        expect(create).toHaveBeenCalledOnce(); expect(consumed).toHaveBeenCalledWith(['clear'], undefined, expect.any(Number), true);
     });
     it('remembers cold-history acceptance before redelivery from the hub', async () => {
         const { queue, rpc, client, dir, consumed, uncertain } = await fixture();
-        await queue.committed('history-only', 1234);
+        await queue.committed('history-only', 1234, true);
+        expect(consumed).toHaveBeenCalledWith(['history-only'], undefined, 1234, true);
         const restarted = new SharedCodexQueue(client, 'thread', join(dir, 'ledger.json'), consumed, uncertain); await restarted.load();
+        const file = join(dir, 'ledger.json');
+        await utimes(file, 1000, 1000);
+        await restarted.committed('history-only', 5678, true);
+        expect((await stat(file)).mtimeMs).toBe(1000000);
+        expect(consumed).toHaveBeenLastCalledWith(['history-only'], undefined, 1234, true);
         await restarted.enqueue('history-only', input);
-        expect(rpc).not.toHaveBeenCalled(); expect(consumed).toHaveBeenLastCalledWith(['history-only'], undefined, 1234);
+        expect(rpc).not.toHaveBeenCalled(); expect(consumed).toHaveBeenLastCalledWith(['history-only'], undefined, 1234, true);
     });
     it('adopts native queued input, mirrors edits and withdraws only after a proven native delete', async () => {
         const { rpc, client, dir, consumed, uncertain } = await fixture(); const mirror = vi.fn();
@@ -99,7 +105,7 @@ describe('shared native queue', () => {
         const { queue, rpc, consumed } = await fixture();
         rpc.mockImplementation(async () => { await queue.committed('local'); return { queuedSubmission: { id: 'native', input, clientUserMessageId: 'local' } }; });
         await queue.enqueue('local', input);
-        expect(queue.state('local')).toBe('consumed'); expect(consumed).toHaveBeenCalledWith(['local'], undefined, expect.any(Number));
+        expect(queue.state('local')).toBe('consumed'); expect(consumed).toHaveBeenCalledWith(['local'], undefined, expect.any(Number), false);
     });
     it('persists uncertainty before dispatch and never blindly re-enqueues after a crash', async () => {
         const { queue, rpc, client, dir, consumed, uncertain } = await fixture();
