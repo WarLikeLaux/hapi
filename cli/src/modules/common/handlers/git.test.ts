@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { GitComparisonResponse } from '@hapi/protocol/apiTypes'
 import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
-import { buildGitLabCreateMergeRequestUrl, parseGitNameStatus, parseGitNumstat, registerGitHandlers } from './git'
+import { getReviewTarget } from './gitReview'
+import { parseGitNameStatus, parseGitNumstat, registerGitHandlers } from './git'
 
 const temporaryDirectories: string[] = []
 
@@ -23,11 +24,11 @@ async function createRepository(initialBranch = 'develop'): Promise<string> {
     return directory
 }
 
-function gitHandlers(directory: string) {
+function gitHandlers(directory: string, githubEnabled?: () => boolean) {
     const handlers = new Map<string, (payload: any) => Promise<any>>()
     registerGitHandlers({
         registerHandler: (method: string, handler: (payload: any) => Promise<any>) => handlers.set(method, handler)
-    } as never, directory)
+    } as never, directory, githubEnabled)
     return handlers
 }
 
@@ -41,10 +42,10 @@ afterEach(async () => {
     await Promise.all(temporaryDirectories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })))
 })
 
-async function installGitLabFixture(directory: string) {
-    const responsePath = join(directory, 'gitlab-response.json')
-    const callsPath = join(directory, 'gitlab-calls.jsonl')
-    const executablePath = join(directory, 'glab')
+async function installReviewFixture(directory: string, executable = 'glab') {
+    const responsePath = join(directory, 'review-response.json')
+    const callsPath = join(directory, 'review-calls.jsonl')
+    const executablePath = join(directory, executable)
     await writeFile(responsePath, '[]')
     await writeFile(callsPath, '')
     await writeFile(executablePath, `#!${process.execPath}
@@ -78,23 +79,32 @@ describe('Git comparison parsing', () => {
 
 describe('GitLab merge request links', () => {
     it('builds credential-free create links for HTTPS and SSH remotes', () => {
-        expect(buildGitLabCreateMergeRequestUrl(
+        expect(getReviewTarget(
             'https://oauth2:secret@gitlab.example.test/group/project.git',
-            'feature/review'
-        )).toBe(
+            'feature/review', false
+        )?.createUrl).toBe(
             'https://gitlab.example.test/group/project/-/merge_requests/new?merge_request%5Bsource_branch%5D=feature%2Freview'
         )
-        expect(buildGitLabCreateMergeRequestUrl(
+        expect(getReviewTarget(
             'git@gitlab.example.test:group/subgroup/project.git',
-            'feature/review'
-        )).toBe(
+            'feature/review', false
+        )?.createUrl).toBe(
             'https://gitlab.example.test/group/subgroup/project/-/merge_requests/new?merge_request%5Bsource_branch%5D=feature%2Freview'
         )
     })
 
     it('does not offer GitHub or local-path remotes as GitLab links', () => {
-        expect(buildGitLabCreateMergeRequestUrl('git@github.com:owner/project.git', 'feature')).toBeNull()
-        expect(buildGitLabCreateMergeRequestUrl('/tmp/project.git', 'feature')).toBeNull()
+        expect(getReviewTarget('git@github.com:owner/project.git', 'feature', false)).toBeNull()
+        expect(getReviewTarget('/tmp/project.git', 'feature', false)).toBeNull()
+    })
+
+    it('detects GitLab.com and self-managed GitLab without enabling GitHub', () => {
+        expect(getReviewTarget('git@gitlab.com:group/api.git', 'feature', false)).toMatchObject({
+            forge: 'gitlab', projectPath: 'group/api', branch: 'feature',
+        })
+        expect(getReviewTarget('https://code.example.org:8443/group/sub/api.git', 'feature', true)).toMatchObject({
+            forge: 'gitlab', createUrl: 'https://code.example.org:8443/group/sub/api/-/merge_requests/new?merge_request%5Bsource_branch%5D=feature',
+        })
     })
 
     it('reads HEAD without file entries and preserves unborn and detached branches', async () => {
@@ -112,7 +122,7 @@ describe('GitLab merge request links', () => {
 
     it('adds the current branch create link to Git status', async () => {
         const directory = await createRepository('feature/review')
-        await installGitLabFixture(directory)
+        await installReviewFixture(directory)
         git(directory, 'remote', 'add', 'origin', 'git@gitlab.example.test:group/project.git')
 
         const result = await gitHandlers(directory).get(RPC_METHODS.GitStatus)!({})
@@ -127,7 +137,7 @@ describe('GitLab merge request links', () => {
     it('discovers an open MR, shares cached polls, follows branch changes and refreshes after closure or API failure', async () => {
         const directory = await createRepository('feature/review')
         git(directory, 'remote', 'add', 'origin', 'git@gitlab.example.test:group/project.git')
-        const api = await installGitLabFixture(directory)
+        const api = await installReviewFixture(directory)
         const review = {
             state: 'opened', source_branch: 'feature/review', project_id: 1, source_project_id: 1,
             web_url: 'https://gitlab.example.test/group/project/-/merge_requests/7',
@@ -172,7 +182,7 @@ describe('GitLab merge request links', () => {
     it('rejects unsafe or mismatched MR responses and skips discovery for detached HEAD', async () => {
         const directory = await createRepository('feature')
         git(directory, 'remote', 'add', 'origin', 'git@gitlab.example.test:group/project.git')
-        const api = await installGitLabFixture(directory)
+        const api = await installReviewFixture(directory)
         await api.respond([
             { state: 'opened', source_branch: 'feature', project_id: 1, source_project_id: 1, web_url: 'https://evil.test/group/project/-/merge_requests/1' },
             { state: 'closed', source_branch: 'feature', project_id: 1, source_project_id: 1, web_url: 'https://gitlab.example.test/group/project/-/merge_requests/2' },
@@ -186,6 +196,51 @@ describe('GitLab merge request links', () => {
         git(directory, 'checkout', '--detach')
         expect(await status({})).toMatchObject({ success: true, mergeRequestUrl: null, createMergeRequestUrl: null })
         expect(await api.calls()).toHaveLength(1)
+    })
+})
+
+describe('GitHub pull request links', () => {
+    it.each([
+        'git@github.com:org/repo.git',
+        'ssh://git@ssh.github.com:443/org/repo.git',
+        'https://token@github.com/org/repo.git',
+    ])('detects %s only when enabled', remote => {
+        expect(getReviewTarget(remote, 'feature/review', false)).toBeNull()
+        expect(getReviewTarget(remote, 'feature/review', true)).toEqual({
+            forge: 'github', projectPath: 'org/repo', branch: 'feature/review',
+            createUrl: 'https://github.com/org/repo/compare/feature%2Freview?expand=1',
+        })
+    })
+
+    it('discovers only open same-repo PRs for the branch and respects live opt-out', async () => {
+        const directory = await createRepository('feature/review')
+        git(directory, 'remote', 'add', 'origin', 'git@github.com:org/repo.git')
+        const api = await installReviewFixture(directory, 'gh')
+        let enabled = false
+        const status = gitHandlers(directory, () => enabled).get(RPC_METHODS.GitStatus)!
+        const poll = () => status({ branchOnly: true })
+        expect(await poll()).toMatchObject({ mergeRequestUrl: null, createMergeRequestUrl: null })
+        expect(await api.calls()).toHaveLength(0)
+        enabled = true
+        const head = { ref: 'feature/review', repo: { full_name: 'Org/Repo' } }
+        await api.respond([
+            { number: 1, state: 'closed', head },
+            { number: 2, state: 'open', head: { ...head, ref: 'other' } },
+            { number: 3, state: 'open', head: { ...head, repo: { full_name: 'fork/repo' } } },
+            { number: 4, state: 'open', head },
+        ])
+        expect((await poll()).mergeRequestUrl).toBe('https://github.com/org/repo/pull/4')
+        expect(await api.calls()).toEqual([[
+            'api', 'repos/org/repo/pulls?state=open&head=org%3Afeature%2Freview&sort=updated&direction=desc',
+            '--hostname', 'github.com',
+        ]])
+        enabled = false
+        expect((await poll()).mergeRequestUrl).toBeNull()
+        enabled = true
+        git(directory, 'symbolic-ref', 'HEAD', 'refs/heads/another')
+        expect(await poll()).toMatchObject({
+            mergeRequestUrl: null, createMergeRequestUrl: 'https://github.com/org/repo/compare/another?expand=1',
+        })
     })
 })
 

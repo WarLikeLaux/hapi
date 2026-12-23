@@ -192,6 +192,7 @@ export class ApiMachineClient {
     private connectFailureStreak = 0
     private failoverAfter = DEFAULT_FAILOVER_AFTER
     private primaryEntryRetryTimer: ReturnType<typeof setTimeout> | null = null
+    private githubPrAwareness = false
     private rpcHandlerManager: RpcHandlerManager
     private quotaReporter: QuotaReporter | null = null
     private readonly usageQueryService: UsageQueryService
@@ -216,7 +217,7 @@ export class ApiMachineClient {
             settingsFile: join(configuration.happyHomeDir, 'usage-query.json')
         })
 
-        registerCommonHandlers(this.rpcHandlerManager, getInvokedCwd())
+        registerCommonHandlers(this.rpcHandlerManager, getInvokedCwd(), () => this.githubPrAwareness)
         registerWorkspaceFileHandlers(this.rpcHandlerManager, {
             resolveForCheck: (path) => this.pathPolicy.resolveForCheck(path),
             isWithinBrowseRoots: (path) => this.pathPolicy.isWithinBrowseRoots(path),
@@ -914,7 +915,11 @@ export class ApiMachineClient {
             this.quotaReporter.start()
         })
 
+        this.socket.on('github-pr-awareness', enabled => {
+            this.githubPrAwareness = enabled === true
+        })
         this.socket.on('disconnect', () => {
+            this.githubPrAwareness = false
             logger.debug('[API MACHINE] Disconnected from bot')
             this.rpcHandlerManager.onSocketDisconnect()
             this.stopKeepAlive()

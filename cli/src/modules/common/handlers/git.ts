@@ -11,7 +11,7 @@ import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
 import type { RpcHandlerManager } from '@/api/rpc/RpcHandlerManager'
 import { validatePath } from '../pathSecurity'
 import { rpcError } from '../rpcResponses'
-import { createGitLabMergeRequestLookup } from './gitLabMergeRequest'
+import { createReviewLookup, getReviewTarget } from './gitReview'
 
 const execFileAsync = promisify(execFile)
 const MAX_GIT_OUTPUT_BYTES = 16 * 1024 * 1024
@@ -68,46 +68,6 @@ function currentBranchFromStatus(statusOutput: string): string | null {
     const match = statusOutput.match(/^# branch\.head (.+)$/m)
     const branch = match?.[1]?.trim()
     return branch && branch !== '(detached)' ? branch : null
-}
-
-export function buildGitLabCreateMergeRequestUrl(remoteUrl: string, branch: string): string | null {
-    const trimmedRemote = remoteUrl.trim()
-    const trimmedBranch = branch.trim()
-    if (!trimmedRemote || !trimmedBranch) return null
-
-    let hostname: string
-    let port = ''
-    let projectPath: string
-    let protocol = 'https:'
-
-    const scpMatch = trimmedRemote.match(/^(?:[^@/\s]+@)?([^:/\s]+):(.+)$/)
-    if (scpMatch && !trimmedRemote.includes('://')) {
-        hostname = scpMatch[1]
-        projectPath = scpMatch[2]
-    } else {
-        try {
-            const parsed = new URL(trimmedRemote)
-            if (!['http:', 'https:', 'ssh:', 'git:'].includes(parsed.protocol)) return null
-            hostname = parsed.hostname
-            projectPath = parsed.pathname
-            if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-                protocol = parsed.protocol
-                port = parsed.port ? `:${parsed.port}` : ''
-            }
-        } catch {
-            return null
-        }
-    }
-
-    const normalizedHost = hostname.toLowerCase()
-    if (normalizedHost === 'github.com' || normalizedHost === 'ssh.github.com') return null
-
-    const normalizedPath = projectPath.replace(/^\/+/, '').replace(/\/+$/, '').replace(/\.git$/i, '')
-    if (!normalizedPath || normalizedPath.split('/').some((segment) => !segment)) return null
-
-    const url = new URL(`${protocol}//${hostname}${port}/${normalizedPath}/-/merge_requests/new`)
-    url.searchParams.set('merge_request[source_branch]', trimmedBranch)
-    return url.toString()
 }
 
 function resolveCwd(requestedCwd: string | undefined, workingDirectory: string): { cwd: string; error?: string } {
@@ -467,8 +427,12 @@ async function gitComparison(
     }
 }
 
-export function registerGitHandlers(rpcHandlerManager: RpcHandlerManager, workingDirectory: string): void {
-    const findMergeRequest = createGitLabMergeRequestLookup()
+export function registerGitHandlers(
+    rpcHandlerManager: RpcHandlerManager,
+    workingDirectory: string,
+    githubEnabled: () => boolean = () => false
+): void {
+    const findReview = createReviewLookup()
     rpcHandlerManager.registerHandler<GitStatusRequest, GitStatusResponse>(RPC_METHODS.GitStatus, async (data) => {
         const resolved = resolveCwd(data.cwd, workingDirectory)
         if (resolved.error) {
@@ -487,15 +451,13 @@ export function registerGitHandlers(rpcHandlerManager: RpcHandlerManager, workin
         if (!branch) return { ...status, createMergeRequestUrl: null, mergeRequestUrl: null }
 
         const remote = await runGitCommand(['remote', 'get-url', 'origin'], resolved.cwd, data.timeout)
-        const createMergeRequestUrl = remote.success
-            ? buildGitLabCreateMergeRequestUrl(remote.stdout ?? '', branch)
+        const target = remote.success
+            ? getReviewTarget(remote.stdout ?? '', branch, githubEnabled())
             : null
         return {
             ...status,
-            createMergeRequestUrl,
-            mergeRequestUrl: createMergeRequestUrl
-                ? await findMergeRequest(createMergeRequestUrl, resolved.cwd)
-                : null,
+            createMergeRequestUrl: target?.createUrl ?? null,
+            mergeRequestUrl: target ? await findReview(target, resolved.cwd) : null,
         }
     })
 

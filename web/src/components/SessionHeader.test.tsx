@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { buildGithubPrExternalRef } from '@hapi/protocol'
 import type { Session } from '@/types/api'
 import type { ApiClient } from '@/api/client'
 import { queryKeys } from '@/lib/query-keys'
@@ -200,7 +201,10 @@ describe('SessionHeader', () => {
             'href', 'https://gitlab.example.test/group/project/-/merge_requests/7'
         )
         fireEvent.click(screen.getByRole('button', { name: /More/ }))
-        expect(screen.queryByRole('menuitem', { name: 'Open PR' })).toBeNull()
+        expect(screen.getByRole('menuitem', { name: 'Open PR' })).toHaveAttribute(
+            'href', 'https://gitlab.example.test/group/project/-/merge_requests/7'
+        )
+        expect(screen.queryByRole('menuitem', { name: 'Create PR' })).toBeNull()
 
         expect(getGitStatus).toHaveBeenCalledWith(expect.any(String), true)
         getGitStatus.mockResolvedValue({
@@ -213,6 +217,47 @@ describe('SessionHeader', () => {
         expect(screen.getByRole('menuitem', { name: 'Create PR' })).toHaveAttribute(
             'href', 'https://gitlab.example.test/group/project/-/merge_requests/new'
         )
+    })
+
+    it('shows a discovered GitHub PR without a manual link and hides cached links on opt-out', async () => {
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        const url = 'https://github.com/org/repo/pull/4'
+        const api = {
+            getGitStatus: vi.fn().mockResolvedValue({
+                success: true, stdout: '# branch.head feature',
+                mergeRequestUrl: url, createMergeRequestUrl: 'https://github.com/org/repo/compare/feature?expand=1',
+            }),
+            getFeatures: vi.fn().mockResolvedValue({ githubPrAwareness: { enabled: true } }),
+            getMachines: vi.fn().mockResolvedValue({ machines: [] }),
+            getScratchlist: vi.fn().mockResolvedValue({ entries: [] }),
+        } as unknown as ApiClient
+        renderHeaderWithApi(baseSession(), api, client)
+        expect(await screen.findByRole('link', { name: 'Open PR' })).toHaveAttribute('href', url)
+        fireEvent.click(screen.getByRole('button', { name: /More/ }))
+        expect(screen.getByRole('menuitem', { name: 'Open PR' })).toHaveAttribute('href', url)
+        expect(screen.queryByRole('menuitem', { name: 'Create PR' })).toBeNull()
+        act(() => { client.setQueryData(queryKeys.features, { githubPrAwareness: { enabled: false } }) })
+        await waitFor(() => expect(screen.queryByRole('menuitem', { name: 'Open PR' })).toBeNull())
+        expect(screen.queryByRole('link', { name: 'Open PR' })).toBeNull()
+        expect(screen.queryByRole('menuitem', { name: 'Create PR' })).toBeNull()
+    })
+
+    it('keeps the existing linked PR menu entry without duplicating a discovered GitHub link', async () => {
+        const client = new QueryClient()
+        const ref = buildGithubPrExternalRef({ repo: 'Org/Repo', number: 4 })
+        client.setQueryData(queryKeys.features, { githubPrAwareness: { enabled: true } })
+        client.setQueryData(queryKeys.gitBranch('session-1:/repo'), {
+            branch: 'feature', mergeRequestUrl: ref.url.toLowerCase(),
+            createMergeRequestUrl: 'https://github.com/org/repo/compare/feature?expand=1',
+        })
+        renderHeaderWithApi(baseSession({ metadata: {
+            path: '/repo', host: 'machine', externalRefs: [ref],
+        } }), null, client)
+        expect(screen.getByRole('link', { name: 'Open PR' })).toHaveAttribute('href', ref.url.toLowerCase())
+        fireEvent.click(screen.getByRole('button', { name: /More/ }))
+        expect(within(screen.getByTestId('session-action-menu-linked-pr')).getByRole('link')).toHaveAttribute('href', ref.url)
+        expect(screen.queryByRole('menuitem', { name: 'Open PR' })).toBeNull()
+        expect(screen.queryByRole('menuitem', { name: 'Create PR' })).toBeNull()
     })
 
     it('links directly to GitLab merge request creation without messaging the agent', async () => {

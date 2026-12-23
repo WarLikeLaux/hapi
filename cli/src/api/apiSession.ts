@@ -327,7 +327,7 @@ export class ApiSessionClient extends EventEmitter {
         })
 
         if (this.metadata?.path) {
-            registerCommonHandlers(this.rpcHandlerManager, this.metadata.path)
+            registerCommonHandlers(this.rpcHandlerManager, this.metadata.path, () => this.githubPrAwareness === true)
 
             // Turn-scoped diff for the web's on-demand "code changes" fetch.
             // Lives here (not in registerCommonHandlers) because the before-tree

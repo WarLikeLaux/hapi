@@ -18,7 +18,7 @@ import { safeCopyToClipboard } from '@/lib/clipboard'
 import { buildSessionReferenceText } from '@/lib/sessionReference'
 import { usePlatform } from '@/hooks/usePlatform'
 import { useAnchoredMenu } from '@/hooks/useAnchoredMenu'
-import { CodeIcon, CopyIcon, ForkIcon, GitLabIcon } from '@/components/icons'
+import { CodeIcon, CopyIcon, ForkIcon, ReviewIcon } from '@/components/icons'
 import { SESSION_CONTEXTS, type SessionContextId } from '@/lib/sessionContexts'
 import { buildSessionWindowPath } from '@/lib/sessionNavigation'
 
@@ -120,7 +120,6 @@ type SessionActionMenuProps = {
     externalReviewUrl?: string | null
     codeOpenUrl?: string | null
     hideCodeOnDesktop?: boolean
-    hideReviewInMenu?: boolean
     createExternalReviewUrl?: string | null
     onContinueInFolder?: () => void
     onRestart?: () => void
@@ -317,7 +316,6 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
         externalReviewUrl,
         codeOpenUrl,
         hideCodeOnDesktop = false,
-        hideReviewInMenu = false,
         createExternalReviewUrl,
         onContinueInFolder,
         onRestart,
@@ -693,7 +691,7 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
                     </a>
                 ) : null}
 
-                {externalReviewUrl && !hideReviewInMenu ? (
+                {externalReviewUrl ? (
                     <a
                         href={externalReviewUrl}
                         target="_blank"
@@ -702,10 +700,10 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
                         className={`${baseItemClassName} hover:bg-[var(--app-subtle-bg)]`}
                         onClick={onClose}
                     >
-                        <GitLabIcon className="h-[18px] w-[18px] text-[var(--app-hint)]" />
+                        <ReviewIcon url={externalReviewUrl} className="h-[18px] w-[18px] text-[var(--app-hint)]" />
                         {t('session.action.openExternalReview')}
                     </a>
-                ) : !externalReviewUrl && createExternalReviewUrl ? (
+                ) : createExternalReviewUrl ? (
                     <a
                         href={createExternalReviewUrl}
                         target="_blank"
@@ -714,7 +712,7 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
                         className={`${baseItemClassName} hover:bg-[var(--app-subtle-bg)]`}
                         onClick={onClose}
                     >
-                        <GitLabIcon className="h-[18px] w-[18px] text-[var(--app-hint)]" />
+                        <ReviewIcon url={createExternalReviewUrl} className="h-[18px] w-[18px] text-[var(--app-hint)]" />
                         {t('session.action.createExternalReview')}
                     </a>
                 ) : null}
