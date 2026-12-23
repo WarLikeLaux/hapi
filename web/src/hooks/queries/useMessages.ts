@@ -19,6 +19,7 @@ export const EMPTY_STATE: MessageWindowState = {
     messages: [],
     hasMore: false,
     resourceBudgetReached: false,
+    requiresLatestReset: false,
     oldestSeq: null,
     newestSeq: null,
     epoch: null,
@@ -50,6 +51,7 @@ export function useMessages(api: ApiClient | null, sessionId: string | null): {
     isLoadingMore: boolean
     hasMore: boolean
     resourceBudgetReached: boolean
+    hasNewerMessages: boolean
     viewMode: MessageViewMode
     messagesVersion: number
     historyVersion: number
@@ -117,6 +119,7 @@ export function useMessages(api: ApiClient | null, sessionId: string | null): {
         isLoadingMore: state.isLoadingMore,
         hasMore: state.hasMore,
         resourceBudgetReached: state.resourceBudgetReached,
+        hasNewerMessages: state.viewMode === 'history' && state.requiresLatestReset,
         viewMode: state.viewMode,
         messagesVersion: state.messagesVersion,
         historyVersion: state.historyVersion,

@@ -2061,10 +2061,9 @@ describe('history view and older pagination', () => {
                 ]).flat(),
                 { epoch: 1, hasMore: true, nextBeforeAt: 100, nextBeforeSeq: 100 }
             ))
-            // After the prepend drops the newest tail rows, fetchOlderMessages
-            // refills the latest page so the next tail sync will not see
-            // requiresLatestReset=true and wipe the loaded history.
+            // The latest response cannot fit beside this page of history.
             .mockResolvedValueOnce(latestResponse(tail, { epoch: 1, hasMore: true, nextBeforeAt: 1_000, nextBeforeSeq: 1_000 }))
+            .mockResolvedValueOnce(latestResponse([...tail, makeAgentMessage({ id: 'live', seq: 1080, at: 1080 })], { epoch: 1 }))
         const api = createApi(getMessages)
         await syncTailMessages(api, id)
         expect(getMessageWindowState(id).messages.some((message) => message.id === 'u-39')).toBe(true)
@@ -2077,15 +2076,19 @@ describe('history view and older pagination', () => {
         // nothing because the refill drops the new rows as fast as the
         // prepend adds them.
         expect(after.some((message) => message.id === 'hist-u-0')).toBe(true)
-        // A subsequent tail sync must not wipe what was loaded: the dangling
-        // requiresLatestReset flag is the regression we are guarding against.
-        expect((getMessageWindowState(id) as MessageWindowState & { requiresLatestReset: boolean }).requiresLatestReset).toBe(false)
-        // The refill must advance the newest cursor to the actual latest so
-        // the next sync runs as an incremental tail catch-up rather than
-        // triggering the cold path that replaces the window.
-        const state = getMessageWindowState(id) as MessageWindowState & { newestPositionAt: number | null; newestPositionSeq: number | null }
-        expect(state.newestPositionAt).not.toBeNull()
-        expect(state.newestPositionSeq).not.toBeNull()
+        expect(after.some(message => message.id === 'a-39')).toBe(false)
+        expect(getMessageWindowState(id)).toMatchObject({ viewMode: 'history', requiresLatestReset: true })
+        await syncTailMessages(api, id)
+        expect(getMessageWindowState(id).messages).toEqual(after)
+        expect(getMessages).toHaveBeenCalledTimes(3)
+
+        ingestIncomingMessages(id, [makeAgentMessage({ id: 'live', seq: 1080, at: 1080 })])
+        expect(getMessageWindowState(id).messages).toEqual(after)
+        setMessageViewMode(id, 'tail')
+        await syncTailMessages(api, id)
+        expect(getMessages).toHaveBeenLastCalledWith(id, { signal: expect.any(AbortSignal), limit: 50 })
+        expect(getMessageWindowState(id).messages.slice(-2).map(message => message.id)).toEqual(['a-39', 'live'])
+        expect(getMessageWindowState(id).requiresLatestReset).toBe(false)
     })
 
     it('protects regular conversation rows from an agent-run flood', () => {

@@ -351,13 +351,13 @@ export function shouldLoadOlderForViewport(params: {
 
 const SCROLL_TO_BOTTOM_BUTTON_CLASS = 'absolute bottom-0 right-2 z-10 h-6 w-6 rounded-full border-[var(--app-border)] bg-[var(--app-secondary-bg)] px-0 text-[var(--app-fg)] hover:bg-[var(--app-bg)]'
 
-function ScrollToBottomButton(props: { onClick: () => void; count?: number }) {
+function ScrollToBottomButton(props: { onClick: () => void; count?: number; hasNewerMessages?: boolean }) {
     const { t } = useTranslation()
     const hasCount = typeof props.count === 'number'
     const label = hasCount
-        ? `${t('misc.newMessage', { n: props.count! })} — ${t('misc.scrollToBottom')}`
+        ? `${t('misc.newMessage', { n: props.count!, s: props.count === 1 ? '' : 's' })} — ${t('misc.scrollToBottom')}`
         : t('misc.scrollToBottom')
-    const buttonClass = hasCount
+    const buttonClass = hasCount || props.hasNewerMessages
         ? 'absolute bottom-0 right-2 z-10 h-6 w-6 rounded-full border-[var(--app-button)] bg-[var(--app-button)] px-0 text-[var(--app-button-text)] hover:opacity-90'
         : SCROLL_TO_BOTTOM_BUTTON_CLASS
 
@@ -625,6 +625,8 @@ export function HappyThread(props: {
     onLoadMore: (onBeforeApply?: (historyVersion: number) => boolean) => Promise<OlderLoadOutcome>
     onCancelLoadMore: () => void
     unseenCount: number
+    readingHistory?: boolean
+    hasNewerMessages?: boolean
     rawMessagesCount: number
     normalizedMessagesCount: number
     messagesVersion: number
@@ -973,7 +975,7 @@ export function HappyThread(props: {
             }
 
             const needsCoverage = needsViewportCoverageRef.current()
-            if (!needsCoverage) {
+            if (!needsCoverage || intent.isNearBottom || intent.isScrollingDown) {
                 // Older pages retain the oldest side of the bounded window.
                 // Once the user reverses toward newer history, applying this
                 // request could evict their new anchor. Invalidate it instead;
@@ -1035,7 +1037,7 @@ export function HappyThread(props: {
             // network does not get hammered by idle browse-throughs.
             if (explicitUpwardIntent) {
                 void requestOlderRef.current('user')
-            } else if (needsCoverage) {
+            } else if (needsCoverage && !intent.isNearBottom && !intent.isScrollingDown && !tailScrollInProgressRef.current) {
                 void requestOlderRef.current('coverage')
             }
 
@@ -1379,6 +1381,7 @@ export function HappyThread(props: {
     // Scroll to bottom handler for the indicator button
     const scrollToBottom = useCallback(() => {
         const viewport = viewportRef.current
+        cancelActiveHistoryLoad()
         restoredHistoryAnchorRef.current = null
         setShowScrollToBottom(false)
         if (viewport) {
@@ -1391,11 +1394,13 @@ export function HappyThread(props: {
             scrollToBottomSmooth()
             lastScrollTopRef.current = viewport.scrollTop
         }
-        if (!atBottomRef.current) {
+        // The store can evict the tail even if the whole history page fits
+        // in the viewport. In that case no native scroll event will fire.
+        if (!atBottomRef.current || props.readingHistory) {
             atBottomRef.current = true
             onViewModeChangeRef.current('tail')
         }
-    }, [scrollToBottomSmooth])
+    }, [cancelActiveHistoryLoad, props.readingHistory, scrollToBottomSmooth])
 
     // Reset state when session changes
     useLayoutEffect(() => {
@@ -1568,7 +1573,8 @@ export function HappyThread(props: {
             scrollHeight: viewport.scrollHeight,
             targetHistoryVersion: null
         }
-        autoScrollEnabledRef.current = false
+        // pendingScrollRef already suspends following. A cancelled request
+        // or a page adding no height must not permanently disable it.
         historyLoaderRef.current = { ...state, phase: 'loading' }
 
         void (async () => {
@@ -2046,6 +2052,13 @@ export function HappyThread(props: {
             }
             lastScrollTopRef.current = viewport.scrollTop
             restoredHistoryAnchorRef.current = restoredByAnchor ? pending.anchor : null
+            if (props.readingHistory || viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop > AUTO_SCROLL_RESUME_THRESHOLD_PX) {
+                autoScrollEnabledRef.current = false
+                if (atBottomRef.current) {
+                    atBottomRef.current = false
+                    onViewModeChangeRef.current('history')
+                }
+            }
             pendingScrollRef.current = null
             clearFailureRetryTimer()
             historyLoaderRef.current = {
@@ -2064,6 +2077,7 @@ export function HappyThread(props: {
     }, [
         appliedMessagesVersion,
         appliedHistoryVersion,
+        props.readingHistory,
         scrollToBottomInstant,
         settlePendingLoad,
         clearFailureRetryTimer
@@ -2172,6 +2186,7 @@ export function HappyThread(props: {
         onShareTurn: stableCallbacks.onShareTurn,
         hasMoreMessages: props.hasMoreMessages,
         messagesResourceBudgetReached: props.messagesResourceBudgetReached,
+        readingHistory: props.readingHistory,
         isSyncingTail: props.isSyncingTail,
         isLoadingMoreMessages: props.isLoadingMoreMessages,
         onNestedScrollFollowChange: stableCallbacks.onNestedScrollFollowChange,
@@ -2182,7 +2197,7 @@ export function HappyThread(props: {
         Boolean(props.onContinuePlan), Boolean(props.onRetryMessage), props.historyActionPending,
         props.allowInactiveFork, Boolean(props.onForkConversation),
         Boolean(props.onRewindConversation), props.isLatestCompletedBoundary, props.assistantForkPoints,
-        props.hasMoreMessages, props.messagesResourceBudgetReached, props.isSyncingTail, props.isLoadingMoreMessages
+        props.hasMoreMessages, props.messagesResourceBudgetReached, props.readingHistory, props.isSyncingTail, props.isLoadingMoreMessages
     ])
 
     return (
@@ -2276,8 +2291,8 @@ export function HappyThread(props: {
                     onComment={props.onCommentOnSelection}
                 />}
                 <NewMessagesIndicator count={props.unseenCount} onClick={scrollToBottom} />
-                {shouldRenderScrollToBottomButton(showScrollToBottom, props.unseenCount) ? (
-                    <ScrollToBottomButton onClick={scrollToBottom} />
+                {shouldRenderScrollToBottomButton(showScrollToBottom || !!props.hasNewerMessages, props.unseenCount) ? (
+                    <ScrollToBottomButton onClick={scrollToBottom} hasNewerMessages={props.hasNewerMessages} />
                 ) : null}
                 {props.outlineOpen ? (
                     <>

@@ -16,7 +16,8 @@ import { isQueuedForInvocation } from '../src/lib/messages'
 import { useHappyRuntime } from '../src/lib/assistant-runtime'
 import { HappyThread } from '../src/components/AssistantChat/HappyThread'
 import type { ChatBlock } from '../src/chat/types'
-import { getMessageWindowState } from '../src/lib/message-window-store'
+import { useUnseenBlockCount } from '../src/hooks/useUnseenBlockCount'
+import { getMessageWindowState, ingestIncomingMessages } from '../src/lib/message-window-store'
 import { buildConversationOutline } from '../src/chat/outline'
 
 // Drives the real message-window store + chat pipeline + HappyThread against a
@@ -35,6 +36,7 @@ type Probe = {
     requests: { sessionId?: string; direction: string; beforeSeq: number | null; limit: number | undefined; at: number }[]
     loadMore: () => Promise<unknown>
     refetch: () => Promise<void>
+    appendResponse: (text: string, phase: 'commentary' | 'final_answer') => void
     releaseLatest: () => void
     holdBefore: () => void
     releaseBefore: () => void
@@ -64,6 +66,14 @@ window.__probe = {
     requests: [],
     loadMore: async () => {},
     refetch: async () => {},
+    appendResponse: (message, phase) => {
+        const row = createFixtureMessage(allMessages.length + 1, {
+            role: 'agent', content: { type: 'codex', data: { type: 'message', message, phase } }
+        })
+        allMessages.push(row)
+        sessionStorage.setItem('fixture-live-tail', JSON.stringify(allMessages.slice(TOTAL_MESSAGES)))
+        ingestIncomingMessages(currentActiveSessionId, [row])
+    },
     releaseLatest: () => releaseLatestResponse(),
     holdBefore: () => {
         beforeResponseGate = new Promise<void>((resolve) => {
@@ -310,6 +320,8 @@ const allMessages: DecryptedMessage[] = Array.from({ length: TOTAL_MESSAGES }, (
     } as DecryptedMessage
 })
 
+allMessages.push(...JSON.parse(sessionStorage.getItem('fixture-live-tail') ?? '[]'))
+
 if (cachedReentry) {
     const cachedMessages = allMessages.slice(-200)
     const cachedOldest = cachedMessages[0]
@@ -437,8 +449,8 @@ const fakeApi = {
                     nextBeforeAt: null,
                     nextAfterSeq: newest?.seq ?? query.afterSeq ?? null,
                     nextAfterAt: newest ? positionOf(newest).at : query.afterAt ?? null,
-                    snapshotHeadSeq: TOTAL_MESSAGES,
-                    snapshotHeadAt: BASE_AT + TOTAL_MESSAGES
+                    snapshotHeadSeq: sourceMessages.length,
+                    snapshotHeadAt: BASE_AT + sourceMessages.length
                 })
             }
         }
@@ -488,6 +500,8 @@ function FixtureThreadSession({ activeSessionId, switchSession }: { activeSessio
         isSyncingTail,
         isLoadingMore,
         hasMore,
+        hasNewerMessages,
+        viewMode,
         messagesVersion,
         historyVersion,
         loadMore,
@@ -522,6 +536,7 @@ function FixtureThreadSession({ activeSessionId, switchSession }: { activeSessio
         [reconciled.blocks, hasMore]
     )
 
+    const unseenCount = useUnseenBlockCount(viewMode, visibleBlocks)
     const activeSession = useMemo(() => ({ ...fakeSession, id: activeSessionId }), [activeSessionId])
     const runtime = useHappyRuntime({
         session: activeSession,
@@ -566,9 +581,9 @@ function FixtureThreadSession({ activeSessionId, switchSession }: { activeSessio
                         isLoadingMoreMessages={isLoadingMore}
                         onLoadMore={loadMore}
                         onCancelLoadMore={cancelLoadMore}
-                        // This fixture drives HappyThread directly, bypassing the
-                        // SessionChat block reduction that computes the real count.
-                        unseenCount={0}
+                        readingHistory={viewMode === 'history'}
+                        hasNewerMessages={hasNewerMessages}
+                        unseenCount={unseenCount}
                         rawMessagesCount={messages.length}
                         normalizedMessagesCount={normalizedMessages.length}
                         messagesVersion={messagesVersion}

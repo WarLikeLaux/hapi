@@ -694,6 +694,7 @@ type SessionChatProps = {
     messagesWarning: string | null
     hasMoreMessages: boolean
     messagesResourceBudgetReached?: boolean
+    hasNewerMessages?: boolean
     isSyncingTail: boolean
     /** Cached re-entry: the authoritative latest-page fetch is still in flight. */
     isCatchingUpFromCache: boolean
@@ -2527,6 +2528,8 @@ function SessionChatInner(props: SessionChatProps) {
                         isLoadingMoreMessages={props.isLoadingMoreMessages}
                         onLoadMore={props.onLoadMore}
                         onCancelLoadMore={props.onCancelLoadMore}
+                        readingHistory={props.viewMode === 'history'}
+                        hasNewerMessages={props.hasNewerMessages}
                         unseenCount={unseenCount}
                         rawMessagesCount={visibleMessages.length}
                         normalizedMessagesCount={normalizedMessages.length}
