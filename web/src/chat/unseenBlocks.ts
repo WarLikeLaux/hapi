@@ -69,7 +69,9 @@ function isKnownBlock(block: VisibleChatBlock, watermark: UnseenWatermark): bool
  */
 function countRenderedRowsAfter(blocks: readonly VisibleChatBlock[], anchor: number): number {
     let rows = 0
-    let previousRole = visibleBlockRole(blocks[anchor])
+    // A final answer can extend the very card the reader left. Count that
+    // continuation once, even though its first block predates the watermark.
+    let previousRole: ReturnType<typeof visibleBlockRole> | null = null
     for (let index = anchor + 1; index < blocks.length; index += 1) {
         const role = visibleBlockRole(blocks[index])
         // A new row starts unless this block joins the assistant card above it.
@@ -95,9 +97,8 @@ function countRenderedRowsAfter(blocks: readonly VisibleChatBlock[], anchor: num
  * Only counts blocks that are actually in the window. When the user scrolls far
  * enough back that the history window fills up (HISTORY_UNIT_BUDGET), incoming
  * messages are trimmed off the tail by mergeIntoWindow and never reach the
- * reducer, so this reports 0. That is intentional: under-reporting beats the
- * old behaviour of counting raw messages, and entering tail mode force-refetches
- * the latest page anyway.
+ * reducer. The thread offers a jump to the latest page without guessing a
+ * count for rows outside the window.
  */
 export function countUnseenBlocks(
     blocks: readonly VisibleChatBlock[],

@@ -228,6 +228,13 @@ describe('countUnseenBlocks', () => {
         expect(countUnseenBlocks(blocks, watermark)).toBe(1)
     })
 
+    it('signals a final answer appended to the response being read, once for the whole card', () => {
+        const seed = [agentText('a1', 'progress', BASE_AT)]
+        const watermark = createUnseenWatermark(visible(seed))
+        const continued = visible([...seed, agentText('a2', 'update', BASE_AT + 1), agentText('a3', 'final', BASE_AT + 2)])
+        expect(countUnseenBlocks(continued, watermark)).toBe(1)
+    })
+
     it('does not bump the count when a response grows another assistant block', () => {
         const seed = [userMsg('u1', 'go', BASE_AT)]
         const watermark = createUnseenWatermark(visible(seed))

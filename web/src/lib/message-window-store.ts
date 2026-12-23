@@ -39,6 +39,7 @@ export type MessageWindowState = {
     messages: DecryptedMessage[]
     hasMore: boolean
     resourceBudgetReached: boolean
+    requiresLatestReset: boolean
     oldestSeq: number | null
     newestSeq: number | null
     epoch: number | null
@@ -82,7 +83,6 @@ type InternalState = MessageWindowState & {
     oldestPositionSeq: number | null
     newestPositionAt: number | null
     newestPositionSeq: number | null
-    requiresLatestReset: boolean
     syncGeneration: number
     olderGeneration: number
 }
@@ -1100,7 +1100,9 @@ function applyLatestResponse(
         newestPositionAt: snapshotHead?.at ?? null,
         newestPositionSeq: snapshotHead?.seq ?? null,
         tailRevision: bumpTailRevision ? previous.tailRevision + 1 : previous.tailRevision,
-        requiresLatestReset: trimMode === 'prepend' && resourceBudgetReached,
+        // A refill can itself be trimmed by the conversation limit. Its
+        // snapshot cursor must never certify a tail missing from this window.
+        requiresLatestReset: trimMode === 'prepend' && dropped.length > 0,
         resourceBudgetReached,
         isLoadingMore: options.replaceServerRows ? false : previous.isLoadingMore,
         olderGeneration: options.replaceServerRows
@@ -1468,7 +1470,7 @@ export function syncTailMessages(
     options: { ensureAfterCurrent?: boolean } = {}
 ): Promise<void> {
     const state = getState(sessionId)
-    if (state.viewMode === 'history' && state.requiresLatestReset && state.resourceBudgetReached) {
+    if (state.viewMode === 'history' && state.requiresLatestReset && state.epoch !== null) {
         // The newest page cannot fit beside this history. A reconnect must
         // not replace the reader's window. Returning to the tail loads it.
         return Promise.resolve()
@@ -1600,7 +1602,7 @@ export async function fetchOlderMessages(
                 hasMore: lastPageHasMore,
                 historyVersion,
                 epoch: lastEpoch,
-                viewMode: merged.requiresLatestReset && merged.resourceBudgetReached ? 'history' : previous.viewMode,
+                viewMode: merged.requiresLatestReset ? 'history' : previous.viewMode,
                 oldestPositionAt: cursor?.at ?? null,
                 oldestPositionSeq: cursor?.seq ?? null,
                 isLoadingMore: true,
@@ -1692,6 +1694,16 @@ export function ingestIncomingMessages(sessionId: string, messages: DecryptedMes
     }
     // Live events can arrive after a missed interval or ahead of a REST page. Display them immediately, but only REST can certify a covered cursor.
     updateState(sessionId, (previous) => {
+        // Past a gap, a small live record can still fit even though its
+        // preceding prompt did not. Joining it to an unrelated historical
+        // answer would change what the reader sees. The warm tail above
+        // receives the full stream. Still reconcile echoes and queued rows.
+        if (previous.viewMode === 'history' && previous.requiresLatestReset && previous.epoch !== null) {
+            const updates = incoming.filter(row => isProtectedWindowMessage(row) || previous.messages.some(
+                existing => existing.id === row.id || (row.localId && existing.localId === row.localId)
+            ))
+            return buildState(mergeIntoWindow(previous, updates), { tailRevision: previous.tailRevision + 1 })
+        }
         const merged = mergeIntoWindow(previous, incoming, { advanceTailRevision: true })
         if (merged.epoch === null || merged.requiresLatestReset) return merged
         return buildState(merged, {

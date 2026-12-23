@@ -216,12 +216,25 @@ export function HappyAssistantMessage() {
     const messageStatus = useAuiState((s) => s.message.status)
     const isLastMessage = useAuiState((s) => s.message.isLast)
     const threadIsRunning = useAuiState((s) => s.thread.isRunning)
+    // Finishing a long turn folds progress into Show work. Keep the parts
+    // being read in place until the reader returns to the tail. Store only
+    // source IDs, since prepending history can renumber the parts.
+    const [readingLayout, setReadingLayout] = useState<ReadonlySet<string> | 'expanded' | null>(null)
     const compactParts = useMemo(
-        () => shouldCompactResponse(messageStatus?.type, isLastMessage, threadIsRunning)
-            ? partitionCompletedResponseParts(messageParts)
+        () => readingLayout !== 'expanded' && shouldCompactResponse(messageStatus?.type, isLastMessage, threadIsRunning)
+            ? partitionCompletedResponseParts(messageParts, readingLayout ?? undefined)
             : null,
-        [isLastMessage, messageParts, messageStatus?.type, threadIsRunning]
+        [isLastMessage, messageParts, messageStatus?.type, threadIsRunning, readingLayout]
     )
+    if (!ctx.readingHistory && readingLayout !== null) {
+        setReadingLayout(null)
+    } else if (ctx.readingHistory && isLastMessage && readingLayout === null) {
+        setReadingLayout(compactParts ? new Set(compactParts.visibleIndices.flatMap(index => {
+            const part = messageParts[index]
+            const id = part.type === 'text' ? getExternalStoreMessages<ThreadMessageLike>(part)[0]?.id : undefined
+            return id ? [id] : []
+        })) : 'expanded')
+    }
     const visiblePartsGrouping = useMemo(
         () => () => {
             const visibleIndices = compactParts?.visibleIndices ?? messageParts.flatMap((part, index) => isAgentImageInspection(part) ? [] : [index])

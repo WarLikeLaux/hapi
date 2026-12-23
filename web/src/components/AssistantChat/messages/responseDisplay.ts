@@ -72,13 +72,16 @@ function isUserFacingPart(part: ThreadAssistantMessagePart): boolean {
  */
 export function partitionCompletedResponseParts(
     parts: readonly ThreadAssistantMessagePart[],
+    keepVisible?: ReadonlySet<string>,
 ): ResponsePartPartition | null {
     const visibleIndices: number[] = []
     const detailIndices: number[] = []
     const phases = parts.map(part => {
         if (part.type !== 'text') return undefined
         const source = getExternalStoreMessages<ThreadMessageLike>(part)[0]
-        return (source?.metadata?.custom as { phase?: string } | undefined)?.phase
+        const phase = (source?.metadata?.custom as { phase?: string } | undefined)?.phase
+        if (phase === 'commentary' && source?.id && keepVisible?.has(source.id)) return undefined
+        return phase
     })
     parts.forEach((part, index) => {
         const completedCommentary = phases[index] === 'commentary' && phases.slice(index + 1).includes('final_answer')

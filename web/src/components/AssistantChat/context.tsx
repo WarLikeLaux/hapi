@@ -38,6 +38,7 @@ export type HappyChatContextValue = {
     ) => void
     hasMoreMessages: boolean
     messagesResourceBudgetReached?: boolean
+    readingHistory?: boolean
     isSyncingTail: boolean
     isLoadingMoreMessages: boolean
     onNestedScrollFollowChange?: (followLatest: boolean) => void
