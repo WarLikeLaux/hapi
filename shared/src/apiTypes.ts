@@ -1288,9 +1288,9 @@ export type CommandResponse = {
 export type GitCommandResponse = CommandResponse
 
 export type GitStatusResponse = GitCommandResponse & {
-    /** Credential-free GitLab form URL for opening an MR from the current branch, when available. */
+    /** Credential-free URL to create a GitLab MR or GitHub PR for the current branch. */
     createMergeRequestUrl?: string | null
-    /** Open GitLab MR for the current repository and branch, discovered with local glab credentials. */
+    /** Open GitLab MR or GitHub PR for this repository and branch, discovered via glab or gh. */
     mergeRequestUrl?: string | null
 }
 

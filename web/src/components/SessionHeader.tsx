@@ -54,8 +54,8 @@ import { selectMobileSessionHeaderSecondary } from '@/lib/sessionHeaderMobileMet
 import { markSessionUnread } from '@/lib/sessionLastSeen'
 import { usePlatform } from '@/hooks/usePlatform'
 import { useNavigate } from '@tanstack/react-router'
-import { useSessionGitBranch, useSessionGitLabCreateMergeRequestUrl, useSessionGitLabMergeRequestUrl } from '@/hooks/queries/useSessionGitBranch'
-import { CodeIcon, GitLabIcon } from '@/components/icons'
+import { useSessionGitInfo } from '@/hooks/queries/useSessionGitBranch'
+import { CodeIcon, ReviewIcon } from '@/components/icons'
 import { buildExternalEditorFolderUrl } from '@/lib/external-editor-url'
 
 function GitBranchIcon() {
@@ -266,18 +266,10 @@ export function SessionHeader(props: {
     }, [title, projectLabel, project?.avatarDataUrl, headerMetadata.project])
     const worktreeBranch = session.metadata?.worktree?.branch?.trim() || null
     const gitBranchScope = `${session.metadata?.machineId ?? session.id}:${session.metadata?.path ?? session.id}`
-    const liveGitBranch = useSessionGitBranch(api, session.id, session.active, Boolean(api), gitBranchScope)
-    const createMergeRequestUrl = useSessionGitLabCreateMergeRequestUrl(
-        api,
-        session.id,
-        session.active,
-        Boolean(api),
-        gitBranchScope
-    )
+    const gitInfo = useSessionGitInfo(api, session.id, session.active, Boolean(api), gitBranchScope)
     const gitBranch = session.active
-        ? liveGitBranch ?? worktreeBranch
-        : worktreeBranch ?? liveGitBranch
-    const externalReviewUrl = useSessionGitLabMergeRequestUrl(api, session.id, session.active, Boolean(api), gitBranchScope)
+        ? gitInfo?.branch ?? worktreeBranch
+        : worktreeBranch ?? gitInfo?.branch
     const codeOpenUrl = useMemo(() => {
         if (!session.metadata?.path) return null
         const baseUrl = (import.meta.env.VITE_CODE_SERVER_URL || 'https://code.local').replace(/\/+$/, '')
@@ -370,6 +362,10 @@ export function SessionHeader(props: {
     const [isSyncingPi, setIsSyncingPi] = useState(false)
     const { features } = useFeatures(api)
     const githubPrAwarenessEnabled = Boolean(features?.githubPrAwareness.enabled)
+    const reviewUrl = gitInfo?.mergeRequestUrl ?? gitInfo?.createMergeRequestUrl
+    const showReview = githubPrAwarenessEnabled || !reviewUrl?.startsWith('https://github.com/')
+    const externalReviewUrl = showReview ? gitInfo?.mergeRequestUrl : null
+    const createMergeRequestUrl = showReview ? gitInfo?.createMergeRequestUrl : null
     const prChipDisplay = features?.prChipDisplay
     const primaryPrRef = getPrimaryGithubPrRef(session.metadata?.externalRefs)
     const prClockTick = useMinuteTick(githubPrAwarenessEnabled && Boolean(primaryPrRef))
@@ -728,7 +724,7 @@ export function SessionHeader(props: {
                                 aria-label={t('session.action.openExternalReview')}
                                 data-testid="session-header-open-external-review"
                             >
-                                <GitLabIcon className="h-[20px] w-[20px]" />
+                                <ReviewIcon url={externalReviewUrl} className="h-[20px] w-[20px]" />
                             </a>
                         ) : null}
 
@@ -805,10 +801,9 @@ export function SessionHeader(props: {
                 onExport={() => setExportOpen(true)}
                 onSyncCodex={api && codexSessionId && !session.active ? handleSyncCodex : undefined}
                 onSyncPi={api && piSessionId && !session.active ? handleSyncPi : undefined}
-                externalReviewUrl={externalReviewUrl}
+                externalReviewUrl={linkedPr?.href.toLowerCase() === externalReviewUrl?.toLowerCase() ? null : externalReviewUrl}
                 codeOpenUrl={codeOpenUrl}
                 hideCodeOnDesktop
-                hideReviewInMenu={!isTouch}
                 createExternalReviewUrl={!externalReviewUrl ? createMergeRequestUrl : null}
                 onContinueInFolder={() => navigate({
                     to: '/browse',

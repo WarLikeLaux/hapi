@@ -39,7 +39,7 @@ export function useMachineGitBranch(api: ApiClient, machineId: string | null, pa
     return query.isError ? null : query.data ?? null
 }
 
-function useSessionGitInfo(
+export function useSessionGitInfo(
     api: ApiClient | null,
     sessionId: string,
     active: boolean,
@@ -82,26 +82,4 @@ export function useSessionGitBranch(
     const info = useSessionGitInfo(api, sessionId, active, enabled, cacheScope)
 
     return info?.branch ?? null
-}
-
-export function useSessionGitLabCreateMergeRequestUrl(
-    api: ApiClient | null,
-    sessionId: string,
-    active: boolean,
-    enabled = true,
-    cacheScope = sessionId
-): string | null {
-    const info = useSessionGitInfo(api, sessionId, active, enabled, cacheScope)
-
-    return info?.createMergeRequestUrl ?? null
-}
-
-export function useSessionGitLabMergeRequestUrl(
-    api: ApiClient | null,
-    sessionId: string,
-    active: boolean,
-    enabled = true,
-    cacheScope = sessionId
-): string | null {
-    return useSessionGitInfo(api, sessionId, active, enabled, cacheScope)?.mergeRequestUrl ?? null
 }

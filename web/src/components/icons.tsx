@@ -1,4 +1,5 @@
 import type { ReactNode, Ref } from 'react'
+import { CopilotIcon as GitHubIcon } from './icons/CopilotIcon'
 import { cn } from '@/lib/utils'
 
 type IconProps = {
@@ -30,6 +31,12 @@ export function CloseIcon(props: IconProps) {
         props,
         2
     )
+}
+
+export function ReviewIcon({ url, className }: { url: string; className: string }) {
+    return url.startsWith('https://github.com/')
+        ? <GitHubIcon className={className} />
+        : <GitLabIcon className={className} />
 }
 
 /** Official GitLab tanuki mark (brand colors) — external review (PR) button. */
