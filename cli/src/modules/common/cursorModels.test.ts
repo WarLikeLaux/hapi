@@ -363,23 +363,104 @@ describe('listCursorModels', () => {
         expect(acpProbeMock.runCursorAcpModelProbe.mock.calls.length).toBe(0);
     });
 
-    test('refreshes an expired disk catalog without reviving its removed variants', async () => {
-        writeSharedCursorModelsCache({
+    test('serves an expired disk catalog immediately and replaces it after revalidation', async () => {
+        const stale = {
             success: true, parameterized: true, currentModelId: null,
             availableModels: [{ modelId: 'old' }, { modelId: 'live' }],
             cliModelSkus: [{ modelId: 'live-low' }]
-        });
+        };
+        writeSharedCursorModelsCache(stale);
         utimesSync(join(testHapiHome, 'cache', 'cursor-models.json'), 1, 1);
-        acpProbeMock.runCursorAcpModelProbe.mockResolvedValue({
+        let resolveProbe: (value: unknown) => void = () => undefined;
+        acpProbeMock.runCursorAcpModelProbe.mockImplementation(
+            () => new Promise((resolve) => { resolveProbe = resolve; })
+        );
+        spawnMock.mockImplementation(() => { throw new Error('CLI unavailable'); });
+
+        const shown = await listCursorModels();
+        expect(shown).toEqual(stale);
+        expect(acpProbeMock.runCursorAcpModelProbe).toHaveBeenCalledTimes(1);
+
+        resolveProbe({
             success: true, parameterized: true, currentModelId: null,
             availableModels: [{ modelId: 'live' }]
         });
+        await vi.waitFor(() => {
+            expect(readSharedCursorModelsCache()?.availableModels).toEqual([{ modelId: 'live' }]);
+        });
+        expect(readSharedCursorModelsCache()?.cliModelSkus).toBeUndefined();
+        expect(await listCursorModels()).toEqual(readSharedCursorModelsCache());
+        expect(acpProbeMock.runCursorAcpModelProbe).toHaveBeenCalledTimes(1);
+    });
+
+    test('keeps the last good catalog when a stale revalidation fails', async () => {
+        const stale = {
+            success: true as const,
+            availableModels: [{ modelId: 'composer-2.5[fast=true]', name: 'composer-2.5' }],
+            currentModelId: 'composer-2.5[fast=true]'
+        };
+        writeSharedCursorModelsCache(stale);
+        utimesSync(join(testHapiHome, 'cache', 'cursor-models.json'), 1, 1);
+        acpProbeMock.runCursorAcpModelProbe.mockResolvedValue({ success: false, error: 'probe down' });
         spawnMock.mockImplementation(() => { throw new Error('CLI unavailable'); });
 
-        const result = await listCursorModels();
-        expect(result.availableModels).toEqual([{ modelId: 'live' }]);
-        expect(result.cliModelSkus).toBeUndefined();
-        expect(readSharedCursorModelsCache()).toEqual(result);
+        expect(await listCursorModels()).toEqual(stale);
+        await vi.waitFor(() => expect(acpProbeMock.runCursorAcpModelProbe).toHaveBeenCalled());
+        expect(readSharedCursorModelsCache()).toEqual(stale);
+        expect(await listCursorModels()).toEqual(stale);
+    });
+
+    test('re-probes a fresh catalog when refresh is requested', async () => {
+        writeSharedCursorModelsCache({
+            success: true,
+            availableModels: [{ modelId: 'composer-2.5[fast=false]', name: 'composer-2.5' }],
+            currentModelId: 'composer-2.5[fast=false]'
+        });
+        acpProbeMock.runCursorAcpModelProbe.mockResolvedValue({
+            success: true,
+            availableModels: [{ modelId: 'grok-4.7[fast=false]', name: 'grok-4.7' }],
+            currentModelId: 'grok-4.7[fast=false]'
+        });
+        spawnMock.mockImplementation(() => { throw new Error('CLI unavailable'); });
+
+        expect((await listCursorModels()).currentModelId).toBe('composer-2.5[fast=false]');
+        expect(acpProbeMock.runCursorAcpModelProbe).not.toHaveBeenCalled();
+
+        const refreshed = await listCursorModels({ refresh: true });
+        expect(refreshed.currentModelId).toBe('grok-4.7[fast=false]');
+        expect(acpProbeMock.runCursorAcpModelProbe).toHaveBeenCalledTimes(1);
+    });
+
+    test('keeps catalogs for different homes apart', async () => {
+        const otherHome = mkdtempSync(join(tmpdir(), 'hapi-cursor-models-other-'));
+        const thirdHome = mkdtempSync(join(tmpdir(), 'hapi-cursor-models-third-'));
+        try {
+            writeSharedCursorModelsCache({
+                success: true,
+                availableModels: [{ modelId: 'composer-2.5[fast=false]', name: 'composer-2.5' }],
+                currentModelId: 'composer-2.5[fast=false]'
+            });
+            process.env.HAPI_HOME = otherHome;
+            _resetCursorModelsCacheForTests();
+            acpProbeMock.runCursorAcpModelProbe.mockResolvedValue({
+                success: true,
+                availableModels: [{ modelId: 'grok-4.7[fast=false]', name: 'grok-4.7' }],
+                currentModelId: 'grok-4.7[fast=false]'
+            });
+            spawnMock.mockImplementation(() => { throw new Error('CLI unavailable'); });
+
+            expect((await listCursorModels()).currentModelId).toBe('grok-4.7[fast=false]');
+
+            process.env.HAPI_HOME = thirdHome;
+            _resetCursorModelsCacheForTests();
+            process.env.HAPI_HOME = testHapiHome;
+            expect((await listCursorModels()).currentModelId).toBe('composer-2.5[fast=false]');
+            expect(acpProbeMock.runCursorAcpModelProbe).toHaveBeenCalledTimes(1);
+        } finally {
+            process.env.HAPI_HOME = testHapiHome;
+            rmSync(otherHome, { recursive: true, force: true });
+            rmSync(thirdHome, { recursive: true, force: true });
+        }
     });
 
     test('prefers ACP wire probe over CLI slug probe when cache is empty', async () => {

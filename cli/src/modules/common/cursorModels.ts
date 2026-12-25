@@ -163,7 +163,10 @@ interface CacheEntry {
     response: ListCursorModelsResponse;
 }
 
-const CACHE_TTL_MS = 5 * 60_000;
+// Cursor's ACP catalog changes with CLI/account releases, not between picker
+// opens. Keep a successful discovery for a day, matching Codex, and serve the
+// last good listing immediately while a stale entry revalidates in the background.
+const CACHE_TTL_MS = 24 * 60 * 60_000;
 const PROBE_TIMEOUT_MS = 30_000;
 const cache: CacheEntry = {
     expiresAt: 0,
@@ -310,30 +313,41 @@ async function listCursorModelsWhileAcpActive(): Promise<ListCursorModelsRespons
     return { success: true, availableModels: [], currentModelId: null };
 }
 
-export async function listCursorModels(): Promise<ListCursorModelsResponse> {
-    if (isAgentAcpTransportActive()) {
-        return listCursorModelsWhileAcpActive();
-    }
-
-    const acp = getCursorAcpModelsSnapshot();
-    if (acp && acp.availableModels.length > 0) {
-        return applyInMemoryCache({ success: true, ...acp });
-    }
-
+function freshCursorModelsCache(): ListCursorModelsResponse | null {
     if (cache.expiresAt > Date.now() && (cache.response.availableModels?.length ?? 0) > 0) {
         return cache.response;
     }
+    return readSharedCursorModelsCache(CACHE_TTL_MS);
+}
 
-    const shared = readSharedCursorModelsCache(CACHE_TTL_MS);
+function staleCursorModelsCache(): ListCursorModelsResponse | null {
+    const shared = readSharedCursorModelsCache();
     if (shared) {
         return shared;
     }
+    if (cache.response.success && (cache.response.availableModels?.length ?? 0) > 0) {
+        return cache.response;
+    }
+    return null;
+}
 
+function keepLastGoodCatalog(
+    result: ListCursorModelsResponse,
+    cached: ListCursorModelsResponse | null
+): ListCursorModelsResponse {
+    if (result.success && (result.availableModels?.length ?? 0) > 0) {
+        return result;
+    }
+    return cached ?? result;
+}
+
+function startCursorModelsDiscovery(): Promise<ListCursorModelsResponse> {
     if (inflight) {
         return inflight;
     }
 
     inflight = (async () => {
+        const cached = staleCursorModelsCache();
         try {
             const acpResponse = await runCursorAcpModelProbe();
             if (cursorProbeResponseHasWireCatalog(acpResponse)) {
@@ -351,18 +365,48 @@ export async function listCursorModels(): Promise<ListCursorModelsResponse> {
 
             // CLI `--list-models` returns slug ids without bracket params; never cache
             // those for the web picker (New Session would show only Default + current slug).
-            return acpResponse;
+            return keepLastGoodCatalog(acpResponse, cached);
         } catch (error) {
-            return {
+            return keepLastGoodCatalog({
                 success: false,
                 error: getErrorMessage(error, 'Failed to discover Cursor models')
-            };
+            }, cached);
         } finally {
             inflight = null;
         }
     })();
 
     return inflight;
+}
+
+export async function listCursorModels(options?: { refresh?: boolean }): Promise<ListCursorModelsResponse> {
+    if (isAgentAcpTransportActive()) {
+        return listCursorModelsWhileAcpActive();
+    }
+
+    const acp = getCursorAcpModelsSnapshot();
+    if (acp && acp.availableModels.length > 0) {
+        return applyInMemoryCache({ success: true, ...acp });
+    }
+
+    const refresh = options?.refresh === true;
+    if (refresh && inflight) {
+        await inflight.catch(() => undefined);
+    }
+
+    const fresh = freshCursorModelsCache();
+    if (!refresh && fresh) {
+        return fresh;
+    }
+
+    const cached = staleCursorModelsCache();
+
+    if (!refresh && cached) {
+        void startCursorModelsDiscovery();
+        return cached;
+    }
+
+    return keepLastGoodCatalog(await startCursorModelsDiscovery(), cached);
 }
 
 export function seedCursorModelsCache(response: ListCursorModelsResponse): void {

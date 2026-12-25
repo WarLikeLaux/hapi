@@ -765,7 +765,9 @@ export function createMachinesRoutes(
         }
 
         try {
-            const result = await engine.listCursorModelsForMachine(machineId)
+            const result = await engine.listCursorModelsForMachine(machineId, {
+                refresh: c.req.query('refresh') === 'true'
+            })
             return c.json(result)
         } catch (error) {
             return c.json({

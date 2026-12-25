@@ -1220,6 +1220,27 @@ describe('machines routes', () => {
         })
     })
 
+    it('forwards an explicit Cursor model refresh and defaults to the cached catalog', async () => {
+        const machine = createMachine()
+        const calls: Array<{ refresh?: boolean } | undefined> = []
+        const engine = {
+            getMachine: () => machine,
+            getMachineByNamespace: () => machine,
+            listCursorModelsForMachine: (_machineId: string, options?: { refresh?: boolean }) => {
+                calls.push(options)
+                return Promise.resolve({ success: true, availableModels: [{ modelId: 'grok-4.7' }] })
+            }
+        } as unknown as Partial<SyncEngine>
+
+        const app = new Hono<WebAppEnv>()
+        app.use('*', async (c, next) => { c.set('namespace', 'default'); await next() })
+        app.route('/api', createMachinesRoutes(() => engine as SyncEngine))
+
+        expect((await app.request('/api/machines/machine-1/cursor-models')).status).toBe(200)
+        expect((await app.request('/api/machines/machine-1/cursor-models?refresh=true')).status).toBe(200)
+        expect(calls).toEqual([{ refresh: false }, { refresh: true }])
+    })
+
     describe('PATCH /machines/:id', () => {
         function createApp(engine: Partial<SyncEngine>) {
             const app = new Hono<WebAppEnv>()
