@@ -2095,9 +2095,13 @@ export class ApiClient {
         )
     }
 
-    async getMachineCursorModels(machineId: string): Promise<CursorModelsResponse> {
+    async getMachineCursorModels(
+        machineId: string,
+        options?: { refresh?: boolean }
+    ): Promise<CursorModelsResponse> {
+        const query = options?.refresh ? '?refresh=true' : ''
         return await this.request<CursorModelsResponse>(
-            `/api/machines/${encodeURIComponent(machineId)}/cursor-models`
+            `/api/machines/${encodeURIComponent(machineId)}/cursor-models${query}`
         )
     }
 

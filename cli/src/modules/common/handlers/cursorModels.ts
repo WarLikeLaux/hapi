@@ -8,13 +8,13 @@ import {
 import { getErrorMessage, rpcError } from '../rpcResponses';
 
 export function registerCursorModelHandlers(rpcHandlerManager: RpcHandlerManager): void {
-    rpcHandlerManager.registerHandler<Record<string, never>, ListCursorModelsResponse>(
+    rpcHandlerManager.registerHandler<{ refresh?: boolean } | null, ListCursorModelsResponse>(
         RPC_METHODS.ListCursorModels,
-        async () => {
+        async (params) => {
             logger.debug('List Cursor models request');
 
             try {
-                return await listCursorModels();
+                return await listCursorModels({ refresh: params?.refresh === true });
             } catch (error) {
                 logger.debug('Failed to list Cursor models:', error);
                 return rpcError(getErrorMessage(error, 'Failed to list Cursor models'));
