@@ -16,7 +16,55 @@ import type { AttachmentDraftHandoff } from '@/lib/composer-draft-transfer'
 export const MAX_UPLOAD_BYTES = MAX_CONFIGURABLE_UPLOAD_BYTES
 /** Files above 8 MiB stream in chunks instead of buffering base64 in browser memory. */
 export const CHUNKED_UPLOAD_THRESHOLD_BYTES = UPLOAD_CHUNK_MAX_BYTES
-const MAX_PREVIEW_BYTES = 5 * 1024 * 1024
+const MAX_INLINE_ORIGINAL_BYTES = 5 * 1024 * 1024
+const MAX_PREVIEW_INPUT_BYTES = 32 * 1024 * 1024
+const COMPACT_PREVIEW_BYTES = 512 * 1024
+// Bound each photo request on slow mobile connections, including photos below 8 MiB.
+const IMAGE_CHUNK_BYTES = 512 * 1024
+const IMAGE_REQUEST_TIMEOUT_MS = 20_000
+
+async function uploadImageChunk(
+    api: ApiClient, sessionId: string, uploadId: string, index: number, chunk: Blob, signal: AbortSignal
+) {
+    for (let attempt = 0; ; attempt++) {
+        signal.throwIfAborted()
+        const timeout = AbortSignal.timeout(IMAGE_REQUEST_TIMEOUT_MS)
+        try {
+            return await api.uploadFileChunk(sessionId, uploadId, index, chunk, {
+                signal: AbortSignal.any([signal, timeout])
+            })
+        } catch (error) {
+            const transient = timeout.aborted || error instanceof TypeError
+                || (error instanceof ApiError && [408, 502, 503, 504].includes(error.status))
+            if (signal.aborted || !transient || attempt >= 2) throw error
+            await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)))
+        }
+    }
+}
+
+// Message previews travel with the message and are stored independently of the original upload.
+async function compactImagePreview(file: File): Promise<string | undefined> {
+    if (file.size > MAX_PREVIEW_INPUT_BYTES || !/^image\/(jpeg|png|webp|avif)$/.test(file.type)) return
+    const bitmap = await createImageBitmap(file)
+    try {
+        const canvas = document.createElement('canvas')
+        const context = canvas.getContext('2d')
+        if (!context) return
+        // Detailed photos can exceed the target even after resizing once.
+        for (const edge of [1600, 1000, 640]) {
+            const scale = Math.min(1, edge / Math.max(bitmap.width, bitmap.height))
+            canvas.width = Math.max(1, Math.round(bitmap.width * scale))
+            canvas.height = Math.max(1, Math.round(bitmap.height * scale))
+            context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+            const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/webp', 0.85))
+            if (!blob?.size) return
+            if (blob.size <= COMPACT_PREVIEW_BYTES) return await fileToDataUrl(blob)
+        }
+        return undefined
+    } finally {
+        bitmap.close()
+    }
+}
 
 type ActiveUploadEntry = {
     chunkController: AbortController
@@ -121,17 +169,20 @@ export function createAttachmentAdapter(
                 retryable,
             } as PendingUploadAttachment)
 
+            const isImage = isImageMimeType(contentType)
+            const chunkSizeLimit = isImage ? IMAGE_CHUNK_BYTES : CHUNKED_UPLOAD_THRESHOLD_BYTES
+            let originalDataUrl: string | undefined
             let previewUrl: string | undefined
             let activeEntry: ActiveUploadEntry | undefined
             let finalized = false
 
             try {
-                if (isImageMimeType(contentType) && file.size <= MAX_PREVIEW_BYTES) {
-                    try {
-                        previewUrl = await fileToDataUrl(file)
-                    } catch {
-                        // Preview generation is optional; retry the read for the upload payload below.
-                    }
+                if (isImage && file.size > IMAGE_CHUNK_BYTES) {
+                    previewUrl = await compactImagePreview(file).catch(() => undefined)
+                }
+                if (isImage && !previewUrl && file.size <= MAX_INLINE_ORIGINAL_BYTES) {
+                    originalDataUrl = await fileToDataUrl(file).catch(() => undefined)
+                    previewUrl = originalDataUrl
                 }
 
                 yield {
@@ -170,7 +221,7 @@ export function createAttachmentAdapter(
                     return
                 }
 
-                let useLegacySingleUpload = file.size <= CHUNKED_UPLOAD_THRESHOLD_BYTES
+                let useLegacySingleUpload = file.size <= chunkSizeLimit
 
                 if (!useLegacySingleUpload) {
                     const chunkController = new AbortController()
@@ -228,7 +279,7 @@ export function createAttachmentAdapter(
                         const uploadId = initResult.uploadId
                         const chunkSize = Math.min(
                             Math.max(1, initResult.chunkSize ?? DEFAULT_UPLOAD_CHUNK_BYTES),
-                            UPLOAD_CHUNK_MAX_BYTES
+                            chunkSizeLimit
                         )
                         const totalChunks = Math.ceil(file.size / chunkSize)
 
@@ -239,13 +290,10 @@ export function createAttachmentAdapter(
                             }
                             const start = index * chunkSize
                             const end = Math.min(start + chunkSize, file.size)
-                            const chunkRes = await api.uploadFileChunk(
-                                uploadSessionId,
-                                uploadId,
-                                index,
-                                file.slice(start, end),
-                                { signal: chunkController.signal }
-                            )
+                            const chunk = file.slice(start, end)
+                            const chunkRes = isImage
+                                ? await uploadImageChunk(api, uploadSessionId, uploadId, index, chunk, chunkController.signal)
+                                : await api.uploadFileChunk(uploadSessionId, uploadId, index, chunk, { signal: chunkController.signal })
                             if (cancelledAttachmentIds.has(id)) {
                                 abortActiveChunkedUpload(activeEntry)
                                 return
@@ -309,8 +357,8 @@ export function createAttachmentAdapter(
                 }
 
                 if (useLegacySingleUpload) {
-                    const content = previewUrl
-                        ? base64FromDataUrl(previewUrl)
+                    const content = originalDataUrl
+                        ? base64FromDataUrl(originalDataUrl)
                         : await fileToBase64(file)
 
                     if (cancelledAttachmentIds.has(id)) {
@@ -422,7 +470,7 @@ function base64FromDataUrl(dataUrl: string): string {
     return base64
 }
 
-async function fileToDataUrl(file: File): Promise<string> {
+async function fileToDataUrl(file: Blob): Promise<string> {
     return new Promise((resolve, reject) => {
         const reader = new FileReader()
         reader.onload = () => {

@@ -1,5 +1,5 @@
 import { logger } from '@/ui/logger'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, open, rename, rm, type FileHandle } from 'fs/promises'
 import { extname, join, resolve, sep } from 'path'
 import { rmSync } from 'node:fs'
@@ -66,6 +66,7 @@ interface ActiveChunkedUpload {
     totalBytes: number
     receivedBytes: number
     nextIndex: number
+    lastChunkDigest?: string
     handle: FileHandle
     busy: boolean
     inflightOp: Promise<void> | null
@@ -471,7 +472,7 @@ export function registerUploadHandlers(
         if (state.busy) {
             return rpcUploadError('Upload operation already in progress', 'upload_conflict')
         }
-        if (typeof data.index !== 'number' || !Number.isSafeInteger(data.index) || data.index !== state.nextIndex) {
+        if (!Number.isSafeInteger(data.index) || data.index < 0 || data.index < state.nextIndex - 1 || data.index > state.nextIndex) {
             return rpcUploadError(`Expected chunk index ${state.nextIndex}, got ${String(data.index)}`, 'upload_invalid_chunk')
         }
         if (typeof data.content !== 'string' || data.content.length === 0) {
@@ -487,6 +488,15 @@ export function registerUploadHandlers(
         }
         if (buffer.length > UPLOAD_CHUNK_MAX_BYTES) {
             return rpcUploadError('Chunk exceeds maximum size (8MB)', 'upload_chunk_too_large')
+        }
+        // The last write may have succeeded even if the client lost its HTTP response.
+        // Only acknowledge the exact same bytes, without appending them twice.
+        const digest = createHash('sha256').update(buffer).digest('hex')
+        if (data.index === state.nextIndex - 1) {
+            if (digest !== state.lastChunkDigest) {
+                return rpcUploadError('Chunk differs from the previous write', 'upload_invalid_chunk')
+            }
+            return { success: true, receivedBytes: state.receivedBytes }
         }
         if (state.receivedBytes + buffer.length > state.totalBytes) {
             await abortActiveUpload(state.uploadId)
@@ -514,6 +524,7 @@ export function registerUploadHandlers(
                 return rpcUploadError('Upload aborted', 'upload_not_found')
             }
             state.receivedBytes += buffer.length
+            state.lastChunkDigest = digest
             state.nextIndex += 1
             return { success: true, receivedBytes: state.receivedBytes }
         } catch (error) {
