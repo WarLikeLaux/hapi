@@ -1,7 +1,7 @@
 import { ForkPreviewDialog } from '@/components/AssistantChat/ForkPreviewDialog'
 import { useForkFlow } from '@/hooks/useForkFlow'
 import { useGroupPin } from '@/hooks/useGroupPin'
-import { isSessionBusy } from '@hapi/protocol'
+import { getArchivedFork, getSessionListFork, isSessionBusy } from '@hapi/protocol'
 import { useIsMutating } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '@/api/client'
@@ -166,9 +166,9 @@ export function SessionListItemActions(props: SessionItemActionsProps & { isArch
         threshold: 500
     })
 
-    const supportsCurrentFork = s.active && s.metadata?.flavor === 'codex'
+    const supportsCurrentFork = s.active && getSessionListFork(s.metadata?.flavor) === 'current'
         && s.metadata?.conversationHistory?.forkCurrent === true
-    const supportsArchivedFork = !s.active && s.metadata?.flavor === 'codex'
+    const supportsArchivedFork = !s.active && getArchivedFork(s.metadata?.flavor) === 'codex-runner'
         && s.metadata?.lifecycleState === 'archived'
         && Boolean(s.metadata.agentSessionId && s.metadata.machineId)
     const supportsCompletedFork = s.metadata?.conversationHistory?.forkLatestCompleted === true

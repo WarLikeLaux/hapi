@@ -1,3 +1,4 @@
+import { gitEnv } from '@/utils/git'
 import { execFileSync } from 'node:child_process'
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -11,7 +12,7 @@ import { parseGitNameStatus, parseGitNumstat, registerGitHandlers } from './git'
 const temporaryDirectories: string[] = []
 
 function git(cwd: string, ...args: string[]): string {
-    return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+    return execFileSync('git', args, { cwd, encoding: 'utf8', env: gitEnv() }).trim()
 }
 
 async function createRepository(initialBranch = 'develop'): Promise<string> {
@@ -345,5 +346,31 @@ describe('Git comparison handler', () => {
             success: false,
             error: 'Default branch unavailable: origin/HEAD is not configured'
         })
+    })
+})
+
+describe('git RPC handlers', () => {
+    it('reports non-ASCII file names unescaped', async () => {
+        const rootDir = await createRepository()
+        const handlers = gitHandlers(rootDir)
+        const call = (method: string, params = {}) => handlers.get(method)!(params)
+        await writeFile(join(rootDir, '中文.txt'), 'one\n')
+        git(rootDir, 'add', '.')
+        git(rootDir, 'commit', '-qm', 'init')
+        await writeFile(join(rootDir, '中文.txt'), 'one\ntwo\n')
+        await writeFile(join(rootDir, 'é.txt'), 'new\n')
+
+        const unrelated = await createRepository()
+        vi.stubEnv('GIT_DIR', join(unrelated, '.git'))
+        vi.stubEnv('GIT_WORK_TREE', unrelated)
+        const status = await call(RPC_METHODS.GitStatus)
+        expect(status.stdout).toMatch(/^1 \.M .+ 中文\.txt$/m)
+        expect(status.stdout).toMatch(/^\? é\.txt$/m)
+
+        const numstat = await call(RPC_METHODS.GitDiffNumstat)
+        expect(numstat.stdout).toBe('1\t0\t中文.txt\n')
+
+        const diff = await call(RPC_METHODS.GitDiffFile, { filePath: '中文.txt' })
+        expect(diff.stdout).toContain('+++ b/中文.txt')
     })
 })

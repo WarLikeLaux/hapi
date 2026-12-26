@@ -222,8 +222,13 @@ export function addMessageWithStatus(
         })
 
         if (hasUnreadMessageContent(content)) {
-            prepareCached(db, 'UPDATE sessions SET content_revision = content_revision + 1 WHERE id = ?').run(sessionId)
-            prepareCached(db, 'UPDATE messages SET content_revision = (SELECT content_revision FROM sessions WHERE id = ?) WHERE id = ?').run(sessionId, id)
+            const snapshotRevision = getReplacedSnapshotRevision(db, sessionId, content, msgSeq)
+            if (snapshotRevision !== null) {
+                prepareCached(db, 'UPDATE messages SET content_revision = ? WHERE id = ?').run(snapshotRevision, id)
+            } else {
+                prepareCached(db, 'UPDATE sessions SET content_revision = content_revision + 1 WHERE id = ?').run(sessionId)
+                prepareCached(db, 'UPDATE messages SET content_revision = (SELECT content_revision FROM sessions WHERE id = ?) WHERE id = ?').run(sessionId, id)
+            }
         }
         recordUserMessage(db, sessionId, content, stampedAt)
         const positionAt = invokedAt ?? stampedAt
@@ -247,6 +252,28 @@ export function addMessage(
     receivedAt?: number
 ): StoredMessage {
     return addMessageWithStatus(db, sessionId, content, localId, scheduledAt, createdAt, receivedAt).message
+}
+
+/**
+ * Revision of the live snapshot that `content` replaces, or `null` when it does
+ * not continue a live text stream. Matches the rows deleteLiveTextSnapshots
+ * removes once `content` is stored: same stream, same window of stored rows.
+ *
+ * A growing reply is one new message, not one per snapshot. Counting every
+ * snapshot made each of them patch the session on every client and made every
+ * open chat acknowledge it.
+ */
+function getReplacedSnapshotRevision(db: Database, sessionId: string, content: unknown, beforeSeq: number): number | null {
+    const streamId = getTextLiveStreamId(content)
+    if (streamId === null) return null
+    const rows = prepareCached(db, `
+        SELECT content, content_revision FROM messages
+        WHERE session_id = ? AND seq < ?
+        ORDER BY seq DESC
+        LIMIT ?
+    `).all(sessionId, beforeSeq, REASONING_SNAPSHOT_LOOKBACK - 1) as Array<Pick<DbMessageRow, 'content' | 'content_revision'>>
+    return rows.find((row) => row.content_revision > 0
+        && getTextLiveStreamId(decodeMessageContent(row.content)) === streamId)?.content_revision ?? null
 }
 
 /**

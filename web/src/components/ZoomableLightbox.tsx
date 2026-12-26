@@ -389,6 +389,8 @@ export function ZoomableLightbox(props: ZoomableLightboxProps) {
         if (!open) return
 
         const handleKeyDown = (event: KeyboardEvent) => {
+            // Modified keys belong to the browser, such as Ctrl/Cmd +/-/0 page zoom.
+            if (event.ctrlKey || event.metaKey) return
             if (event.key === '0') {
                 resetView()
             }
@@ -428,6 +430,7 @@ export function ZoomableLightbox(props: ZoomableLightboxProps) {
                         ref={viewportRef}
                         className="absolute inset-x-0 bottom-0 cursor-grab touch-none overflow-hidden active:cursor-grabbing"
                         style={{ top: `${toolbarHeight}px` }}
+                        data-wheel-zoom
                         onWheel={handleWheel}
                         onPointerDown={handlePointerDown}
                         onPointerMove={handlePointerMove}

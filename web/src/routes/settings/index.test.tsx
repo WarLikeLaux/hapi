@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { I18nProvider } from '@/lib/i18n-context'
 import { CHAT_SHORTCUTS_STORAGE_KEY } from '@/lib/chatShortcuts'
+import SettingsUsagePage from './usage'
 import SettingsHubPage from './index'
 import SettingsGeneralPage from './general'
 import SettingsDisplayPage from './display'
@@ -14,7 +15,7 @@ import SettingsVoiceVoicesPage from './voice-voices'
 import SettingsVoiceAdvancedPage from './voice-advanced'
 
 const { context, navigate, setAppearance, setColorTheme, setFontScale, setTerminalFontSize, setComposerEnterBehavior, setCodexExplorationCollapsed, setVoice, setSessionHeaderMetadata, setAppBadgeEnabled } = vi.hoisted(() => ({
-    context: { token: '' },
+    context: { token: '', baseUrl: '' },
     navigate: vi.fn(),
     setAppearance: vi.fn(),
     setColorTheme: vi.fn(),
@@ -226,8 +227,8 @@ vi.mock('@/hooks/useChatSurfaceColors', () => ({
 
 vi.mock('@/lib/app-context', () => ({
     useAppContext: () => ({
-        api: { getHubSettings, updateHubSettings },
-        baseUrl: 'http://127.0.0.1:3006',
+        api: { getHubSettings, updateHubSettings, getUsageSummary },
+        baseUrl: context.baseUrl,
         token: context.token,
     }),
 }))
@@ -269,8 +270,11 @@ vi.mock('./useVoiceSettings', () => ({
     }),
 }))
 
-function renderPage(page: React.ReactElement) {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function createQueryClient() {
+    return new QueryClient({ defaultOptions: { queries: { retry: false } } })
+}
+
+function renderPage(page: React.ReactElement, queryClient = createQueryClient()) {
     return render(
         <QueryClientProvider client={queryClient}>
             <I18nProvider>{page}</I18nProvider>
@@ -285,6 +289,7 @@ describe('responsive settings pages', () => {
         getHubSettings.mockResolvedValue({ sessionSummaryContract: false, sessionSummaryInChat: false, claudeBrandedAsGlm: false })
         updateHubSettings.mockResolvedValue({ sessionSummaryContract: true, sessionSummaryInChat: false, claudeBrandedAsGlm: false })
         context.token = `x.${btoa(JSON.stringify({ ns: 'default' }))}.x`
+        context.baseUrl = 'http://127.0.0.1:3006'
     })
 
     it('renders the mobile hub categories with current summaries', () => {
@@ -589,5 +594,26 @@ describe('responsive settings pages', () => {
         expect(screen.getByText('Persona controls')).toBeInTheDocument()
         expect(screen.getByText('Sound controls')).toBeInTheDocument()
         expect(screen.getByText('Diagnostics controls')).toBeInTheDocument()
+    })
+
+    it('isolates cached token totals when switching accounts and hubs in one tab', async () => {
+        const queryClient = createQueryClient()
+        const ownerPage = renderPage(<SettingsUsagePage />, queryClient)
+        expect(await screen.findByText('1.2K')).toBeInTheDocument()
+        ownerPage.unmount()
+
+        context.token = `x.${btoa(JSON.stringify({ ns: 'tenant' }))}.x`
+        const tenantPage = renderPage(<SettingsUsagePage />, queryClient)
+        expect(screen.queryByText('1.2K')).toBeNull()
+        expect(screen.getByText('Only the hub owner can view this page.')).toBeInTheDocument()
+        expect(getUsageSummary).toHaveBeenCalledTimes(1)
+        tenantPage.unmount()
+
+        context.token = `x.${btoa(JSON.stringify({ ns: 'default' }))}.x`
+        context.baseUrl = 'http://other-hub.local'
+        renderPage(<SettingsUsagePage />, queryClient)
+        expect(screen.queryByText('1.2K')).toBeNull()
+        expect(await screen.findByText('1.2K')).toBeInTheDocument()
+        expect(getUsageSummary).toHaveBeenCalledTimes(2)
     })
 })

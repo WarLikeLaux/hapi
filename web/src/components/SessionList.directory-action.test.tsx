@@ -1062,6 +1062,63 @@ describe('SessionList collapse behavior', () => {
         expect(workingPanel()?.getAttribute('data-open')).toBe('true')
     })
 
+    it.each([false, true])('keeps search collapse temporary when Pinned starts collapsed=%s', (collapsed) => {
+        const sessions = [
+            makeSession({
+                id: 'global-pin-match', active: true,
+                globalPinned: true,
+                updatedAt: 100,
+                metadata: { path: '/work/hapi', name: 'Matching pinned task', flavor: 'unknown' },
+            }),
+        ]
+        renderWithProviders(
+            <SessionList
+                sessions={sessions}
+                selectedSessionId={null}
+                onSelect={vi.fn()}
+                onNewSession={vi.fn()}
+                onRefresh={vi.fn()}
+                isLoading={false}
+                api={null}
+            />
+        )
+
+        const header = screen.getByTitle('Pinned sessions')
+        const panel = header.nextElementSibling
+        expect(panel?.getAttribute('data-open')).toBe('true')
+
+        if (collapsed) {
+            fireEvent.click(header)
+            fireEvent.transitionEnd(panel!)
+        }
+        fireEvent.click(screen.getByRole('button', { name: SEARCH_LABEL }))
+        fireEvent.change(screen.getByPlaceholderText(SEARCH_PLACEHOLDER), {
+            target: { value: 'Matching' },
+        })
+        expect(panel?.getAttribute('data-open')).toBe('true')
+        const row = screen.getByRole('button', { name: /Matching pinned task/ })
+        expect(row.closest('[inert]')).toBeNull()
+        header.focus()
+        fireEvent.keyDown(header, { key: 'Enter' })
+        expect(header).toHaveFocus()
+        expect(row).toBeInTheDocument()
+        expect(row.closest('[inert]')).not.toBeNull()
+        expect(panel?.getAttribute('data-open')).toBeNull()
+        expect(header.getAttribute('aria-expanded')).toBe('false')
+        fireEvent.transitionEnd(panel!)
+        expect(screen.queryByRole('button', { name: /Matching pinned task/ })).toBeNull()
+
+        fireEvent.click(screen.getByRole('button', { name: `${SEARCH_LABEL}: Matching` }))
+        fireEvent.change(screen.getByPlaceholderText(SEARCH_PLACEHOLDER), {
+            target: { value: '' },
+        })
+        expect(header.getAttribute('aria-expanded')).toBe(String(!collapsed))
+        fireEvent.transitionEnd(panel!)
+        expect(Boolean(screen.queryByRole('button', { name: /Matching pinned task/ }))).toBe(!collapsed)
+        fireEvent.change(screen.getByPlaceholderText(SEARCH_PLACEHOLDER), { target: { value: 'Matching' } })
+        expect(panel?.getAttribute('data-open')).toBe('true')
+    })
+
     it('reveals recent inactive sessions newest-first in batches of five', () => {
         const sessions = Array.from({ length: 7 }, (_, index) => makeSession({
             id: `recent-${index + 1}`,

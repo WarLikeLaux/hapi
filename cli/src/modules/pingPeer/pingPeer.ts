@@ -21,7 +21,7 @@ import {
     SESSION_AGENT_CLOSE_PROTECTED,
     type MessageDeliveryMode,
 } from '@hapi/protocol'
-import { normalizeSessionIdPrefix } from '@hapi/protocol/sessionCitation'
+import { extractSessionCitationIds, normalizeSessionIdPrefix } from '@hapi/protocol/sessionCitation'
 import { configuration } from '@/configuration'
 import { isPeerToolsDisabled } from '@/modules/common/peerTools'
 import { normalizeDisplayedPeerTitle, stripTerminalControls } from '@hapi/protocol/peerDisplayTitle'
@@ -97,6 +97,8 @@ export type PingPeerOptions = {
     sessionId?: string
     message: string
     localId?: string
+    /** The sending session, when known. A message whose `From:` line names another session is refused. */
+    callerSessionId?: string
     deliveryMode?: PeerDeliveryMode
     /**
      * Resume an inactive target before sending. Default false: inactive
@@ -927,6 +929,25 @@ function getSteeringUnavailableReason(session: PingPeerSessionSummary): string |
     return ineligibility === null ? null : EXPLICIT_STEER_REFUSAL[ineligibility]
 }
 
+// `From: /sessions/<id>` or `From: [title](/sessions/<id>)` opening the message. Titles may hold escaped brackets.
+const FROM_SESSION_LINE = /^\s*From:\s*(?:\[(?:\\.|[^\]\\\n])*\]\()?(\/sessions\/[^\s)]+)/i
+
+/**
+ * Recipients reply to the session a `From:` line names. Agents sometimes put a
+ * transcript or editor id there, so the reply goes nowhere (#3066). Only the
+ * caller's full id passes: a shortened one can match several sessions.
+ */
+function assertFromLineNamesCaller(message: string, callerSessionId: string | undefined): void {
+    const caller = callerSessionId?.trim()
+    const citation = FROM_SESSION_LINE.exec(message)?.[1]
+    if (!caller || !citation || extractSessionCitationIds(citation)[0] === caller) return
+    throw new PingPeerError(
+        'bad_args',
+        `message says From: ${citation}, but this session is /sessions/${caller}; replies may not reach you, no message sent. `
+        + `Use From: /sessions/${caller} or leave the line out`
+    )
+}
+
 export async function pingPeer(options: PingPeerOptions): Promise<PingPeerResult> {
     assertPeerToolsEnabled()
     const knownSessionId = (options.sessionId ?? '').trim()
@@ -938,6 +959,7 @@ export async function pingPeer(options: PingPeerOptions): Promise<PingPeerResult
     if (!message) {
         throw new PingPeerError('bad_args', 'message is required')
     }
+    assertFromLineNamesCaller(message, options.callerSessionId)
     const parsedDeliveryMode = PeerDeliveryModeSchema.safeParse(options.deliveryMode ?? 'auto')
     if (!parsedDeliveryMode.success) {
         throw new PingPeerError('bad_args', 'deliveryMode must be auto, queue or steer')

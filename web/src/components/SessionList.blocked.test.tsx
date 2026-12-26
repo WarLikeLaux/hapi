@@ -566,6 +566,37 @@ describe('SessionList blocked chrome (#1717)', () => {
         expect(screen.queryByTestId('blocked-search-controls')).toBeNull()
     })
 
+    it('keeps pins folded when jumping to a matching blocker in search', () => {
+        Element.prototype.scrollIntoView = vi.fn()
+        renderList([
+            makeSession({ id: 'matching-pin', globalPinned: true, active: true }),
+            blocked('matching-blocker', { active: true })
+        ])
+        fireEvent.click(within(screen.getByTestId('session-list-search')).getAllByRole('button')[0]!)
+        fireEvent.change(screen.getByPlaceholderText(/^Search title/), { target: { value: 'matching' } })
+        const header = screen.getByTitle('Pinned sessions')
+        fireEvent.click(header)
+        fireEvent.transitionEnd(header.nextElementSibling!)
+        fireEvent.click(screen.getByTestId('blocked-jump-pill'), { detail: 0 })
+        expect(header).toHaveAttribute('aria-expanded', 'false')
+        expect(document.activeElement).toHaveAttribute('data-session-id', 'matching-blocker')
+    })
+
+    it('opens a folded pinned blocker within the current machine filter on jump', () => {
+        Element.prototype.scrollIntoView = vi.fn()
+        localStorage.setItem('hapi-session-list-machine-filter', 'machine-a')
+        const sessions = filteredMachines()
+        renderList([{ ...sessions[0]!, globalPinned: true }, sessions[1]!])
+        const header = screen.getByTitle('Pinned sessions')
+        fireEvent.click(header)
+        fireEvent.transitionEnd(header.nextElementSibling!)
+        expect(header).toHaveAttribute('aria-expanded', 'false')
+        fireEvent.click(screen.getByTestId('blocked-jump-pill'), { detail: 0 })
+        expect(header).toHaveAttribute('aria-expanded', 'true')
+        expect(document.activeElement).toHaveAttribute('data-session-id', 'stuck-one')
+        expect(localStorage.getItem('hapi-session-list-machine-filter')).toBe('machine-a')
+    })
+
     it('does not let the selected session escape the machine filter', () => {
         // The machine filter had no selected-session exception before the
         // blocked jump, and must not gain one: with a machine-A session open,

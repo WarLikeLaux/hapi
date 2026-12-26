@@ -1,3 +1,9 @@
+const DAY_MS = 24 * 60 * 60_000
+/** Approximates a calendar year; ignores leap days, so the cutover can land a day early in a leap year. */
+const YEAR_MS = 365 * DAY_MS
+/** Prefer "almost 1y ago" once roughly eleven months have passed. */
+const ALMOST_YEAR_MS = 330 * DAY_MS
+
 export function formatSessionListDate(date: Date): string {
     const year = String(date.getFullYear())
     const month = String(date.getMonth() + 1).padStart(2, '0')
@@ -8,6 +14,16 @@ export function formatSessionListDate(date: Date): string {
 /**
  * Formats an epoch ms / s value as a localised "Nm ago" / "Nh ago" / date label.
  * Accepts both ms and seconds; values smaller than 1e12 are treated as seconds.
+ *
+ * Buckets:
+ *   < 1 min    -> "just now"
+ *   < 1 hour   -> "Nm ago"
+ *   < 1 day    -> "Nh ago"
+ *   < 14 days  -> "Nd ago"
+ *   < 60 days  -> "Nw ago"
+ *   < 330 days -> "Nmo ago"
+ *   < 1 year   -> "almost 1y ago"
+ *   else       -> absolute locale date
  *
  * Returns `null` when the input is not finite.
  */
@@ -24,7 +40,14 @@ export function formatRelativeTime(
     const hours = Math.floor(minutes / 60)
     if (hours < 24) return t('session.time.hoursAgo', { n: hours })
     const days = Math.floor(hours / 24)
-    if (days < 7) return t('session.time.daysAgo', { n: days })
+    if (days < 14) return t('session.time.daysAgo', { n: days })
+    if (delta < 60 * DAY_MS) {
+        return t('session.time.weeksAgo', { n: Math.floor(days / 7) })
+    }
+    if (delta < ALMOST_YEAR_MS) {
+        return t('session.time.monthsAgo', { n: Math.floor(days / 30) })
+    }
+    if (delta < YEAR_MS) return t('session.time.almostOneYearAgo')
     return formatSessionListDate(new Date(ms))
 }
 

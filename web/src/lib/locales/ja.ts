@@ -301,6 +301,9 @@ export default {
   'session.time.minutesAgo': '{n}分前',
   'session.time.hoursAgo': '{n}時間前',
   'session.time.daysAgo': '{n}日前',
+  'session.time.weeksAgo': '{n}週間前',
+  'session.time.monthsAgo': '{n}ヶ月前',
+  'session.time.almostOneYearAgo': '1年近く前',
   'session.time.inLessThanMinute': '1分以内',
   'session.time.inMinutes': '{n}分後',
   'session.time.inHours': '{n}時間後',
@@ -1039,6 +1042,7 @@ export default {
   // 設定ページ
   'common.back': '戻る',
   'settings.title': '設定',
+  'settings.ownerOnly': 'このページを表示できるのは Hub のオーナーのみです。',
   'settings.hub.description': 'カテゴリを選んで、HAPI をワークフローに合わせて調整します。',
   'settings.hub.voice.summary': '音声、言語、動作',
   'settings.general.title': '一般',
