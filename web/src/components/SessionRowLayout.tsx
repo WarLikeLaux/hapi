@@ -25,7 +25,7 @@ export function SessionRowLayout(props: {
                 <div className={`grid grid-cols-[minmax(0,1fr)_minmax(0,max-content)] items-center gap-2 ${!props.active ? 'opacity-50' : ''}`}>
                     <div className="flex min-w-0 items-center gap-2">
                         <div className="flex min-w-0 flex-1 items-center gap-2">
-                            <div className={`min-w-0 truncate text-sm font-medium ${titleColor}`} title={props.title}>
+                            <div className={`min-w-0 truncate text-sm font-medium ${titleColor}`} data-testid="session-row-title" title={props.title}>
                                 {props.title}
                             </div>
                             {props.titleIndicator}

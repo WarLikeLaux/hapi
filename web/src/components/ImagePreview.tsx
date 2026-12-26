@@ -399,6 +399,8 @@ function ImageViewer(props: { selection: PreviewSelection; onClose: () => void; 
 
     useEffect(() => {
         const handleKeyDown = (event: KeyboardEvent) => {
+            // Modified keys belong to the browser, such as Ctrl/Cmd +/-/0 page zoom.
+            if (event.ctrlKey || event.metaKey) return
             if (event.key === 'Escape') {
                 closeViewer()
             }
@@ -522,6 +524,7 @@ function ImageViewer(props: { selection: PreviewSelection; onClose: () => void; 
                     <div
                         className="relative min-h-0 flex-1 cursor-grab touch-none overflow-hidden active:cursor-grabbing"
                         ref={attachWheelHandler}
+                        data-wheel-zoom
                         onPointerDown={handlePointerDown}
                         onPointerMove={handlePointerMove}
                         onPointerUp={handlePointerUp}

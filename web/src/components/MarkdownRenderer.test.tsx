@@ -103,4 +103,12 @@ E = mc^2
         expect(writeText.mock.calls[0]?.[0]).not.toContain('Before')
         expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument()
     })
+
+    it('shows added text at once', () => {
+        const view = (content: string) => <I18nProvider><MarkdownRenderer content={content} /></I18nProvider>
+        const { container, rerender } = render(view('The tide'))
+        rerender(view('The tide rises twice a day'))
+
+        expect(container.textContent).toBe('The tide rises twice a day')
+    })
 })

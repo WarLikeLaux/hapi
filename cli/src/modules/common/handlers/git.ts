@@ -1,3 +1,4 @@
+import { gitEnv } from '@/utils/git'
 import { execFile, type ExecFileOptions } from 'child_process'
 import { promisify } from 'util'
 import type {
@@ -95,11 +96,12 @@ export async function runGitCommand(
 ): Promise<GitCommandResponse> {
     try {
         const options: ExecFileOptions = {
+            env: gitEnv(),
             cwd,
             timeout: timeout ?? 10_000,
             maxBuffer: MAX_GIT_OUTPUT_BYTES
         }
-        const { stdout, stderr } = await execFileAsync('git', args, options)
+        const { stdout, stderr } = await execFileAsync('git', ['-c', 'core.quotePath=false', ...args], options)
         return {
             success: true,
             stdout: stdout ? stdout.toString() : '',

@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import type { UsageSummaryBucket } from '@hapi/protocol/apiTypes'
 import { SettingsPageContent, SettingsRow, SettingsSection } from '@/components/settings/SettingsPrimitives'
 import { useAppContext } from '@/lib/app-context'
+import { getNamespaceFromToken } from '@/components/settings/SettingsNav'
 import { queryKeys } from '@/lib/query-keys'
 import { useTranslation } from '@/lib/use-translation'
 
@@ -44,17 +45,19 @@ function UsageBarList(props: { rows: UsageSummaryBucket[]; empty: string }) {
 }
 
 export default function SettingsUsagePage() {
-    const { api } = useAppContext()
+    const { api, token, baseUrl } = useAppContext()
     const { t } = useTranslation()
+    const namespace = getNamespaceFromToken(token)
+    const isOwner = namespace === 'default'
     const [range, setRange] = useState<UsageRange>('7d')
     const [timeZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
     const query = useQuery({
-        queryKey: queryKeys.usageSummary(range, timeZone),
+        queryKey: [...queryKeys.usageSummary(range, timeZone), namespace, baseUrl],
         queryFn: async () => {
             if (!api) throw new Error('API unavailable')
             return await api.getUsageSummary(range, timeZone)
         },
-        enabled: Boolean(api),
+        enabled: Boolean(api) && isOwner,
         staleTime: 30_000,
         refetchOnWindowFocus: false,
         retry: false
@@ -63,6 +66,14 @@ export default function SettingsUsagePage() {
     const cacheHitRate = query.data && query.data.totals.inputTokens > 0
         ? `${((query.data.totals.cacheReadTokens / query.data.totals.inputTokens) * 100).toFixed(1)}%`
         : '0%'
+
+    if (!isOwner) {
+        return (
+            <SettingsPageContent description={t('settings.usage.description')}>
+                <SettingsSection><SettingsRow label={t('settings.ownerOnly')} /></SettingsSection>
+            </SettingsPageContent>
+        )
+    }
 
     return (
         <SettingsPageContent description={t('settings.usage.description')}>

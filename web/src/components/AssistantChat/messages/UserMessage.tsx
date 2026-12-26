@@ -2,6 +2,7 @@ import { ReferencedMedia } from './ReferencedMedia'
 import { playableMimeType } from '@/lib/generatedInlineMedia'
 import { textMedia } from '@/lib/messageMedia'
 import { useState } from 'react'
+import { getForkWhileRunning } from '@hapi/protocol'
 import { MessagePrimitive, useAuiState, type TextMessagePart } from '@assistant-ui/react'
 import { useHappyChatContext } from '@/components/AssistantChat/context'
 import type { HappyChatMessageMetadata } from '@/lib/assistant-runtime'
@@ -109,18 +110,19 @@ export function HappyUserMessage() {
     const forkEnabled = isForkBoundary && (!ctx.disabled || ctx.allowInactiveFork === true)
     // A user-only finished turn can be the latest completed boundary while
     // another turn runs. Branch before that user turn, never from the live tail.
-    const runningCodex = threadIsRunning && ctx.metadata?.flavor === 'codex'
+    const forksCompletedTurnsWhileRunning = getForkWhileRunning(ctx.metadata?.flavor) === 'codex-shared-turns'
+    const runningForkAtCompletedTurn = threadIsRunning && forksCompletedTurnsWhileRunning
     const showCurrentFork = Boolean(
         history?.forkCurrent
         && isLatestBoundary
-        && !runningCodex
+        && !runningForkAtCompletedTurn
         && forkEnabled
         && ctx.onForkConversation
     )
     const showHistoricalFork = Boolean(
         history?.forkAtMessage
         && hasNativePoint
-        && (!isLatestBoundary || runningCodex)
+        && (!isLatestBoundary || runningForkAtCompletedTurn)
         && forkEnabled
         && ctx.onForkConversation
     )
@@ -215,7 +217,7 @@ export function HappyUserMessage() {
                 copyText={hasText ? (isTranslated ? visibleText : text) : undefined}
                 messageElementId={elementId}
                 showFork={showFork}
-                allowForkWhileRunning={showHistoricalFork && ctx.metadata?.flavor === 'codex'}
+                allowForkWhileRunning={showHistoricalFork && forksCompletedTurnsWhileRunning}
                 showRewind={showRewind}
                 historyActionPending={ctx.historyActionPending}
                 onFork={showCurrentFork

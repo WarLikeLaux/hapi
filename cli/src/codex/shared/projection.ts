@@ -2,6 +2,7 @@ import { CodexGenerationLedger } from '../utils/codexGenerationLedger';
 import { CodexRoundDuration } from '../utils/roundDuration';
 import { createHash } from 'node:crypto';
 import type { ApiSessionClient } from '@/api/apiSession';
+import type { Metadata } from '@/api/types';
 import { applySessionDisplayRename, normalizeSessionDisplayTitle } from '@/agent/sessionDisplayRename';
 import { registerGeneratedImageFromPath } from '@/modules/common/generatedImages';
 import { AppServerEventConverter } from '../utils/appServerEventConverter';
@@ -56,6 +57,9 @@ export class SharedCodexProjection {
     private generation = new CodexGenerationLedger();
     private readonly emitted = new Set<string>();
     private readonly turns = new Map<string, string>();
+    private readonly firstUserByTurn = new Map<string, string>();
+    private readonly historyPoints = new Set<string>();
+    private historyUpdateQueued = false;
     private readonly turnModels = new Map<string, string>();
     private readonly turnServiceTiers = new Map<string, string>();
     // Unlike transcript emission, title side effects survive reset/replay.
@@ -75,13 +79,22 @@ export class SharedCodexProjection {
     private latestChildTurnId?: string;
     private readonly supersededChildTurns = new Set<string>();
     private readonly terminalChildTurns = new Map<string, string>();
-    private summaryThread: unknown;
+    private summaryThread?: { id: string | undefined; path: string | undefined };
     constructor(private readonly session: ApiSessionClient, readonly threadId: string,
         private readonly committed: (id: string, invokedAt: number | undefined, fromHistory: boolean) => Promise<void>, private readonly parentThreadId?: string,
         private readonly acceptedAsyncAnswer: (questionId: string) => Record<string, { answers: string[] }> | undefined = () => undefined,
         private readonly readSummaryThread?: () => Promise<unknown>) {
         this.rollout = new CodexRolloutLookup(threadId);
-        if (!parentThreadId) for (const [id, turn] of Object.entries(session.getMetadata()?.conversationHistoryTurns ?? {})) this.turns.set(id, turn);
+        if (!parentThreadId) {
+            const metadata = session.getMetadata();
+            for (const [id, turn] of Object.entries(metadata?.conversationHistoryTurns ?? {})) {
+                this.turns.set(id, turn);
+                if (!this.firstUserByTurn.has(turn)) this.firstUserByTurn.set(turn, id);
+            }
+            for (const [id, enabled] of Object.entries(metadata?.conversationHistoryPoints ?? {})) {
+                if (enabled) this.historyPoints.add(id);
+            }
+        }
     }
 
     turnFor(id: string): string | undefined { return this.turns.get(id); }
@@ -142,6 +155,45 @@ export class SharedCodexProjection {
     invalidateGeneration(): void { this.generation = new CodexGenerationLedger(); }
 
     reset(): void { this.converter = new AppServerEventConverter(); this.emitted.clear(); }
+
+    private hasUnpublishedHistory(metadata: Metadata | null): boolean {
+        for (const [id, turn] of this.turns) {
+            if (metadata?.conversationHistoryTurns?.[id] !== turn) return true;
+        }
+        for (const id of this.historyPoints) {
+            if (metadata?.conversationHistoryPoints?.[id] !== true) return true;
+        }
+        return false;
+    }
+
+    private publishHistoryMetadata(knownUnpublished = false): void {
+        if (this.historyUpdateQueued || (!knownUnpublished && !this.hasUnpublishedHistory(this.session.getMetadata()))) return;
+
+        // Fold new mappings into one updater while it is waiting for the metadata lock.
+        this.historyUpdateQueued = true;
+        let started = false;
+        this.session.updateMetadata(current => {
+            if (!started) {
+                this.historyUpdateQueued = false;
+                started = true;
+            }
+            if (!this.hasUnpublishedHistory(current)) return current;
+            return {
+                ...current,
+                conversationHistoryTurns: { ...current.conversationHistoryTurns, ...Object.fromEntries(this.turns) },
+                conversationHistoryPoints: {
+                    ...current.conversationHistoryPoints,
+                    ...Object.fromEntries([...this.historyPoints].map(id => [id, true as const]))
+                }
+            };
+        }, { skipUnchanged: true });
+    }
+
+    private setSummaryThread(thread: unknown): void {
+        const { id, path } = record(thread);
+        this.summaryThread = { id: string(id), path: string(path) };
+    }
+
     private send(body: Record<string, unknown>, key: string, publish = true): void {
         if (this.emitted.has(key)) return;
         this.emitted.add(key);
@@ -234,7 +286,7 @@ export class SharedCodexProjection {
             let timing;
             if (duration) {
                 if (!string(record(this.summaryThread).path) && this.readSummaryThread) {
-                    try { this.summaryThread = await this.readSummaryThread(); } catch { this.summaryThread = undefined; }
+                    try { this.setSummaryThread(await this.readSummaryThread()); } catch { this.summaryThread = undefined; }
                 }
                 timing = await this.rollout.turnTiming(this.summaryThread, duration.turn_id);
             }
@@ -246,29 +298,7 @@ export class SharedCodexProjection {
         }
     }
 
-    // A snapshot projects both start and completion for every message. Derive
-    // rewind points in one pass, including turns already present before replay.
-    private saveHistory(ids: Set<string>): void {
-        if (!ids.size) return;
-        this.session.updateMetadata(metadata => {
-            const seen = new Set<string>();
-            const points = new Map<string, true>();
-            for (const [id, turn] of this.turns) {
-                if (!seen.has(turn) && ids.has(id)) points.set(id, true);
-                seen.add(turn);
-            }
-            return {
-                ...metadata,
-                conversationHistoryTurns: Object.fromEntries(this.turns),
-                ...(points.size ? { conversationHistoryPoints: {
-                    ...metadata.conversationHistoryPoints, ...Object.fromEntries(points)
-                } } : {})
-            };
-        });
-    }
-
-    private async project(method: string, params: unknown, modelAtReceipt?: string, publish = true, replayIds?: Set<string>, tierAtReceipt?: string, receivedAt?: number): Promise<void> {
-        const fromHistory = replayIds !== undefined;
+    private async project(method: string, params: unknown, modelAtReceipt?: string, publish = true, fromHistory = false, tierAtReceipt?: string, receivedAt?: number): Promise<void> {
         if (method.startsWith('codex/event/')) return;
         const p = record(params);
         const item = record(p.item);
@@ -291,17 +321,25 @@ export class SharedCodexProjection {
         if (!this.parentThreadId && (method === 'item/started' || method === 'item/completed') && item.type === 'userMessage') {
             const id = string(item.clientId ?? item.clientUserMessageId) ?? (itemId ? `codex:${this.threadId}:user:${itemId}` : undefined);
             if (id) {
-                if (turnId) this.turns.set(id, turnId);
                 if (publish) await this.committed(id, typeof item.startedAtMs === 'number' ? item.startedAtMs : undefined, fromHistory);
                 const text = inputText(item.content);
                 const answer = parseAsyncQuestionAnswer(text);
                 if (answer && id === asyncQuestionAnswerId(answer.questionId) && publish) {
                     this.answerAsyncQuestion(answer.questionId, answer.answers);
                 }
-                if (publish) {
-                    if (text) this.session.sendUserMessage(answer ? asyncQuestionAnswerDisplay(text) : text, undefined, id);
-                    if (replayIds) replayIds.add(id);
-                    else this.saveHistory(new Set([id]));
+                if (publish && text) this.session.sendUserMessage(answer ? asyncQuestionAnswerDisplay(text) : text, undefined, id);
+                if (turnId) {
+                    if (!this.firstUserByTurn.has(turnId)) this.firstUserByTurn.set(turnId, id);
+                    this.turns.set(id, turnId);
+                    if (publish) {
+                        const isPoint = this.firstUserByTurn.get(turnId) === id;
+                        if (isPoint) this.historyPoints.add(id);
+                        const metadata = this.session.getMetadata();
+                        if (metadata?.conversationHistoryTurns?.[id] !== turnId
+                            || (isPoint && metadata?.conversationHistoryPoints?.[id] !== true)) {
+                            this.publishHistoryMetadata(true);
+                        }
+                    }
                 }
             }
         }
@@ -376,7 +414,7 @@ export class SharedCodexProjection {
                 }
             } else if (event.type === 'context_compacted') {
                 if (!fromHistory && this.readSummaryThread) {
-                    try { this.summaryThread = await this.readSummaryThread(); } catch { this.summaryThread = undefined; }
+                    try { this.setSummaryThread(await this.readSummaryThread()); } catch { this.summaryThread = undefined; }
                 }
                 const compact = turnId && itemId ? await this.rollout.find(this.summaryThread, turnId, itemId, fromHistory ? { attempts: 1 } : undefined) : null;
                 if (compact) {
@@ -464,7 +502,7 @@ export class SharedCodexProjection {
     }
 
     async history(thread: unknown, publish = true, replayChildLifecycle = true): Promise<void> {
-        if (record(thread).id === this.threadId) this.summaryThread = thread;
+        if (record(thread).id === this.threadId) this.setSummaryThread(thread);
         const turns = record(thread).turns;
         if (!Array.isArray(turns)) return;
         if (!this.parentThreadId) {
@@ -518,7 +556,6 @@ export class SharedCodexProjection {
         // Until bind captures the legacy turns, any replay (e.g. a hub reconnect) would re-insert them (#2086).
         if (legacy && !legacy[this.parentThreadId ?? this.threadId]) return;
         const stored = legacy?.[this.threadId];
-        const replayIds = new Set<string>();
         try {
             for (const value of turns) {
                 const turn = record(value);
@@ -532,7 +569,7 @@ export class SharedCodexProjection {
                     if (!this.parentThreadId && string(record(item).id) && pendingTitle && !this.completedTitles.has(titleKey)) {
                         this.pendingTitles.set(titleKey, pendingTitle);
                     }
-                    await this.project('item/started', params, undefined, publish, replayIds);
+                    await this.project('item/started', params, undefined, publish, true);
                     // Active snapshots can contain partial assistant text. Do not
                     // settle it under the final stable id and suppress completion.
                     if (turn.status !== 'inProgress' || record(item).status === 'completed' || record(item).type === 'userMessage'
@@ -545,12 +582,12 @@ export class SharedCodexProjection {
                             }
                             this.pendingTitles.delete(titleKey);
                         }
-                        await this.project('item/completed', params, undefined, publish, replayIds);
+                        await this.project('item/completed', params, undefined, publish, true);
                     }
                 }
             }
         } finally {
-            this.saveHistory(replayIds);
+            if (publish) this.publishHistoryMetadata();
         }
         // Trace replay creates an agent card even when its engine is unloaded.
         // Restore the latest active/terminal state without overriding newer live events.
@@ -567,7 +604,7 @@ export class SharedCodexProjection {
                     if (id) this.supersededChildTurns.add(id);
                 }
                 await this.project(last.status === 'inProgress' ? 'turn/started' : 'turn/completed',
-                    { threadId: this.threadId, turn: last }, undefined, true, replayIds);
+                    { threadId: this.threadId, turn: last }, undefined, true, true);
             }
         }
         // Repair sessions created while remote title projection was missing.
