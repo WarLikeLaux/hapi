@@ -13,7 +13,7 @@ import type { AbortChunkedUploadResponse, CopilotReasoningEffortResponse, InitCh
 import type { InterruptQueuedMessageResponse, SessionProcessIdentity, SteerQueuedMessageResponse } from '@hapi/protocol/schemas'
 import type { ImplementCodexPlanResult } from '@hapi/protocol/apiTypes'
 import type { AnswerCodexAsyncQuestionRequest } from '@hapi/protocol'
-import type { LaunchSessionRequest, LaunchSessionResult } from '@hapi/protocol'
+import { DEFAULT_UPLOAD_CHUNK_BYTES, UPLOAD_CHUNK_MAX_BYTES, type InitialImage, type LaunchSessionRequest, type LaunchSessionResult } from '@hapi/protocol'
 import { BLOCKED_NOTIFY_STALE_MS, getArchivedFork, getFlavorLabel, getForkChild, getForkPreviewCut, getForkWhileRunning, getNativeChatStore, getNativeIdDedupPolicy, getNativeIdRecoverySource, getNativeSessionId, getNativeSessionIdField, NativeIdRecovery, type NativeIdRecoverySource, isSameNativeIdDedupIdentity, resolveNativeIdDedupIdentity, type NativeSessionIdField } from '@hapi/protocol'
 import type { AgentFlavor, BackgroundTask, CodexCollaborationMode, CopilotAgentMode, DecryptedMessage, ExternalRef, PermissionMode, Session, SyncEvent } from '@hapi/protocol/types'
 import type { MachineQuotaSnapshot, QuotaUnavailable, QuotaWindow } from '@hapi/protocol/quotas'
@@ -5856,6 +5856,32 @@ export class SyncEngine {
         try { return await task } finally { this.sessionLaunches.delete(key) }
     }
 
+    private async uploadLaunchImage(sessionId: string, image: InitialImage): Promise<RpcUploadFileResponse> {
+        const { filename, mimeType, content } = image
+        const size = initialImageBytes(image)
+        if (size <= UPLOAD_CHUNK_MAX_BYTES) return this.uploadFile(sessionId, filename, content, mimeType)
+
+        const init = await this.initChunkedUpload(sessionId, { filename, mimeType, size })
+        if (!init.success || !init.uploadId) throw new Error(init.error ?? 'Could not start image upload')
+        const uploadId = init.uploadId
+        try {
+            // Split on base64 quartets so each chunk decodes independently without copying the entire file.
+            const chunkBytes = Math.min(init.chunkSize ?? DEFAULT_UPLOAD_CHUNK_BYTES, UPLOAD_CHUNK_MAX_BYTES)
+            const chars = Math.floor(chunkBytes / 3) * 4
+            if (!(chars > 0)) throw new Error('Invalid upload chunk size')
+            for (let offset = 0, index = 0; offset < content.length; offset += chars, index++) {
+                const result = await this.uploadFileChunk(sessionId, uploadId, index, content.slice(offset, offset + chars))
+                if (!result.success) throw new Error(result.error ?? 'Could not upload image chunk')
+            }
+            const result = await this.finalizeChunkedUpload(sessionId, uploadId)
+            if (!result.success || !result.path) throw new Error(result.error ?? 'Could not finish image upload')
+            return result
+        } catch (error) {
+            await this.abortChunkedUpload(sessionId, uploadId).catch(() => {})
+            throw error
+        }
+    }
+
     private async deliverLaunchImages(namespace: string, input: LaunchSessionRequest, sessionId: string): Promise<LaunchSessionResult> {
         const localId = `launch:${input.requestId}`
         // The durable message is the delivery receipt if the hub stopped after enqueueing.
@@ -5866,12 +5892,14 @@ export class SyncEngine {
         }
         const attachments = []
         try {
+            // Do not embed the full originals again in an oversized Socket.IO message.
+            const inlinePreviews = (input.initialImages ?? []).reduce((n, image) => n + image.content.length, 0) <= 40 * 1024 * 1024
             for (const [index, image] of (input.initialImages ?? []).entries()) {
-                const upload = await this.uploadFile(sessionId, image.filename, image.content, image.mimeType)
+                const upload = await this.uploadLaunchImage(sessionId, image)
                 if (!upload.success || !upload.path) throw new Error(`${image.filename}: ${upload.error ?? 'Upload failed'}`)
                 attachments.push({ id: `${input.requestId}:${index}`, filename: image.filename,
                     mimeType: image.mimeType, size: initialImageBytes(image), path: upload.path,
-                    previewUrl: `data:${image.mimeType};base64,${image.content}` })
+                    ...(inlinePreviews ? { previewUrl: `data:${image.mimeType};base64,${image.content}` } : {}) })
             }
             // Text and images enter the ordinary chat pipeline together, only after
             // the new CLI has written and authorized every upload for this session.

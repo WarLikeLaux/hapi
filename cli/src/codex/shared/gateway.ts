@@ -3,7 +3,7 @@ import { chmod, unlink } from 'node:fs/promises';
 import { timingSafeEqual, randomUUID } from 'node:crypto';
 import WebSocket, { WebSocketServer } from 'ws';
 import { z } from 'zod';
-import { CODEX_WEBSOCKET_MAX_PAYLOAD } from '../websocketLimits';
+import { CODEX_WEBSOCKET_MAX_PAYLOAD, sendCodexMessage } from '../websocketLimits';
 
 export const EnvelopeSchema = z.object({
     id: z.union([z.string(), z.number()]).optional(),
@@ -69,7 +69,7 @@ export async function startCodexGateway(options: {
         };
         const drained = () => { if (detached && processing === 0 && pending.size === 0) finish(); };
         const send = (target: WebSocket, value: Envelope) => {
-            if (target.readyState === WebSocket.OPEN) target.send(JSON.stringify(value));
+            if (target.readyState === WebSocket.OPEN) sendCodexMessage(target, JSON.stringify(value));
         };
         downstream.on('message', raw => {
             let message: Envelope;

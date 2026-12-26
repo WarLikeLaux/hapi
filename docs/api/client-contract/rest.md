@@ -230,7 +230,7 @@ Runner suppresses automatic retries for 30 seconds after a failed refresh.
 
 `launch` stores a durable receipt scoped to the caller's namespace. The hub binds the group before dispatching the runner. Without images, it also queues a nonblank initial prompt before dispatch. A blank prompt without images creates an ordinary chat with no initial message. Independent requests can run concurrently.
 
-`initialImages` accepts PNG, JPEG, WebP or GIF images, with at most 50 MiB of decoded data in total, matching the ordinary agent image pipeline. It requires Claude, Codex, OpenCode or Pi in remote mode and a model that can read images. Unsupported agents, formats, modes or oversized payloads return HTTP 400. The hub uploads every image through the new session's ordinary upload RPC, then queues the original text and all attachment metadata as one message. Image-only prompts are supported.
+`initialImages` accepts PNG, JPEG, WebP or GIF images, with at most 100 MiB of decoded data in total, matching the ordinary agent image pipeline. It requires Claude, Codex, OpenCode or Pi in remote mode and a model that can read images. Unsupported agents, formats, modes or oversized payloads return HTTP 400. The hub uploads every image through the new session's upload RPCs (in chunks above 8 MiB), then queues the original text and all attachment metadata as one message. Image-only prompts are supported.
 
 Repeat the same request ID and settings to check a launch after a lost response. An overlapping request waits for the original operation. A completed request returns its saved result. Reusing the ID with different settings returns HTTP 409. Receipts survive hub restarts and session deletion. Checking a receipt never starts another agent or duplicates a queued prompt.
 

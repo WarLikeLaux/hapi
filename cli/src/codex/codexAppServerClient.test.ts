@@ -330,3 +330,63 @@ describe('CodexAppServerClient process cwd', () => {
         await client.disconnect();
     });
 });
+
+describe('shared Codex WebSocket writes', () => {
+    function fixture() {
+        const frames: Array<{ bytes: Buffer; fin: boolean; done: (error?: Error) => void }> = [];
+        const socket = {
+            send(bytes: Buffer, options: { binary: boolean; fin: boolean }, done: (error?: Error) => void) {
+                expect(options.binary).toBe(false);
+                frames.push({ bytes, fin: options.fin, done });
+            },
+            terminate: vi.fn()
+        };
+        const client = new CodexAppServerClient({ endpoint: 'ws://unused' });
+        Object.assign(client, { socket, connected: true, initialized: true });
+        return { frames, client, socket };
+    }
+
+    it('sends a single UTF-8 request and waits for every frame before reporting dispatch', async () => {
+        const { frames, client } = fixture();
+        const limit = 16 * 1024 * 1024;
+        const prefix = JSON.stringify({ id: 1, method: 'turn/steer', params: { threadId: 't', input: [{ type: 'text', text: '' }] } });
+        const offset = prefix.indexOf('"text":"') + '"text":"'.length;
+        const text = 'x'.repeat(limit - offset - 1) + '📷 фото';
+        const request = await client.steerTurn({ threadId: 't', input: [{ type: 'text', text }], expectedTurnId: 'turn' });
+        expect(frames.map(frame => frame.fin)).toEqual([false, true]);
+        expect(frames[0].bytes.length).toBe(limit);
+        const rpc = JSON.parse(Buffer.concat(frames.map(frame => frame.bytes)).toString());
+        expect(rpc.params.input[0].text === text).toBe(true);
+        const dispatched = vi.fn();
+        void request.dispatched.then(dispatched);
+        frames[0].done();
+        await Promise.resolve();
+        expect(dispatched).not.toHaveBeenCalled();
+        frames[1].done();
+        await request.dispatched;
+        expect(dispatched).toHaveBeenCalledOnce();
+        client['handleLine'](JSON.stringify({ id: rpc.id, result: { turnId: 'turn' } }));
+        await expect(request.completed).resolves.toEqual({ turnId: 'turn' });
+    });
+
+    it('abandons a failed multipart write once without treating it as rejection or acceptance', async () => {
+        const { frames, client, socket } = fixture();
+        const abandoned = vi.fn();
+        client.setTransportAbandonedHandler(abandoned);
+        const request = client.request('thread/queue/add', { input: [{ type: 'image', url: 'x'.repeat(17 * 1024 * 1024) }] });
+        expect(frames.length).toBe(2);
+        frames[0].done(new Error('Cannot call write after a stream was destroyed'));
+        frames[1].done(new Error('late write error'));
+        expect(isIndeterminateError(await request.catch(error => error))).toBe(true);
+        expect(socket.terminate).toHaveBeenCalledOnce();
+        expect(abandoned).toHaveBeenCalledOnce();
+        expect(client.isConnected()).toBe(false);
+    });
+
+    it('rejects inputs beyond the native message limit before writing the first frame', async () => {
+        const { client, frames } = fixture();
+        await expect(client.request('thread/queue/add', { text: 'x'.repeat(64 * 1024 * 1024) })).rejects.toThrow('64 MiB');
+        expect(frames.length).toBe(0);
+        expect(client.isConnected()).toBe(true);
+    });
+});

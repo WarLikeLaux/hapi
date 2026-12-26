@@ -11,6 +11,8 @@ export default {
   'settings.debug.colorTheme': 'Цветовая тема',
   'settings.debug.appliedAppearance': 'Применённый режим',
   'settings.debug.systemScheme': 'Цветовая схема системы',
+  'newSession.imagesHint': 'Прикрепите изображения PNG, JPEG, WebP или GIF общим размером до 100 МБ. Поддержка изображений зависит от агента и модели.',
+  'newSession.imagesInvalid': 'Выберите изображения PNG, JPEG, WebP или GIF общим размером до 100 МБ.',
   'newSession.initialPrompt': 'Начальное сообщение (необязательно)',
   'batch.startingTitle': 'Запускаем чат',
   'batch.startingDetail': 'Подключаем агента…',

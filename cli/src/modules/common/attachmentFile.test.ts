@@ -40,7 +40,7 @@ describe('readBoundedAttachmentFile', () => {
         await writeFile(path, '');
         await truncate(path, MAX_UPLOAD_BYTES + 1);
 
-        await expect(readBoundedAttachmentFile(path)).rejects.toThrow('Attachment file too large (max 50MB)');
+        await expect(readBoundedAttachmentFile(path)).rejects.toThrow('Attachment file too large (max 100MB)');
     });
 
     it('enforces a caller-provided remaining aggregate budget before reading', async () => {

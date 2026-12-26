@@ -39,13 +39,13 @@ export async function readBoundedAttachmentFile(
         }
         if (stats.size > byteLimit) {
             throw new Error(byteLimit === MAX_UPLOAD_BYTES
-                ? 'Attachment file too large (max 50MB)'
+                ? 'Attachment file too large (max 100MB)'
                 : 'Attachment exceeds the remaining image budget');
         }
 
         // Read into one bounded allocation. The extra sentinel byte detects a
         // file that grows after fstat without retaining chunk buffers plus an
-        // equally large Buffer.concat copy at the 50 MiB boundary.
+        // equally large Buffer.concat copy at the image limit.
         const buffer = Buffer.allocUnsafe(stats.size + 1);
         let bytesRead = 0;
         while (bytesRead < buffer.length) {

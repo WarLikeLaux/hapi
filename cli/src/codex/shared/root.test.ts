@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import type { ApiSessionClient } from '@/api/apiSession';
 import type { AgentState, Metadata, UserMessage } from '@/api/types';
 import type { SessionBootstrapResult } from '@/agent/sessionFactory';
@@ -96,8 +96,9 @@ afterEach(async () => {
     finally { vi.useRealTimers(); }
 });
 
-async function fixture(opts?: { hubArchived?: boolean; end?: RootHost['end']; create?: RootHost['create']; initialState?: AgentState; publishInitialHistory?: boolean; newThread?: boolean; nativeTurns?: NativeTurn[]; nativeSettings?: Record<string, unknown>; metadata?: Partial<Metadata>; metadataFlushed?: boolean }) {
+async function fixture(opts?: { ledger?: Record<string, unknown>; hubArchived?: boolean; end?: RootHost['end']; create?: RootHost['create']; initialState?: AgentState; publishInitialHistory?: boolean; newThread?: boolean; nativeTurns?: NativeTurn[]; nativeSettings?: Record<string, unknown>; metadata?: Partial<Metadata>; metadataFlushed?: boolean }) {
     const directory = await mkdtemp('/tmp/hapi-shared-root-');
+    if (opts?.ledger) await writeFile(join(directory, 'sid.queue.json'), JSON.stringify(opts.ledger));
     let state: AgentState = opts?.initialState ?? { steeringActive: true };
     let metadata: Metadata = { path: directory, host: 'test', flavor: 'codex', ...opts?.metadata };
     let reconnect: (() => void) | null = null;
@@ -123,7 +124,7 @@ async function fixture(opts?: { hubArchived?: boolean; end?: RootHost['end']; cr
         },
         rpcHandlerManager: { registerHandler: (name: string, handler: (raw: unknown) => Promise<unknown>) => rpc.set(name, handler) },
         sendSessionEvent: events, sendAgentMessage: send, emitSessionReady: sessionReady,
-        sendUserMessage: vi.fn(), emitMessagesConsumed: consumed, emitSteerIndeterminate: uncertain, syncNativeQueuedMessage() {},
+        sendUserMessage: vi.fn(), emitMessagesConsumed: consumed, emitSteerIndeterminate: uncertain, syncNativeQueuedMessage() {}, async setSteerDeliveryState() { return true; },
         sendSessionDeath() {}, async flush() {}, async flushMetadata() { return opts?.metadataFlushed ?? true; }, close() {}
     } as unknown as ApiSessionClient;
     registerSkillsHandlers(session.rpcHandlerManager, directory);
@@ -181,6 +182,31 @@ describe('generation telemetry', () => {
 });
 
 describe('image attachment delivery', () => {
+    it.each(['released', 'unknown', 'consumed'])('recovers %s photo input without reopening old upload paths', async state => {
+        const input = [
+            { type: 'text', text: 'Compare both pictures' },
+            { type: 'image', url: 'data:image/jpeg;base64,YQ==' },
+            { type: 'image', url: 'data:image/jpeg;base64,Yg==' }
+        ];
+        const f = await fixture({ ledger: { photos: { state, input } } });
+        await f.root.activate();
+        f.uncertain.mockClear();
+        const message: UserMessage = { role: 'user', content: { type: 'text', text: 'Compare both pictures',
+            attachments: ['first', 'second'].map(id => ({
+                id, path: `/expired/${id}.jpg`, filename: `${id}.jpg`, mimeType: 'image/jpeg', size: 1
+            }))
+        } };
+        f.postUser(message, 'photos');
+        await f.root['work'];
+        if (state === 'released') {
+            expect(f.native.queue).toMatchObject([{ clientUserMessageId: 'photos', input }]);
+        } else {
+            expect(f.native.queue).toEqual([]);
+        }
+        expect(f.uncertain).toHaveBeenCalledTimes(state === 'unknown' ? 1 : 0);
+        expect(f.consumed).toHaveBeenCalledTimes(state === 'consumed' ? 1 : 0);
+    });
+
     it('reads the session upload and supplies image bytes alongside the original text to the native queue', async () => {
         const f = await fixture();
         await f.root.activate();

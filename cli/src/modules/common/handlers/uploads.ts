@@ -13,6 +13,7 @@ import type {
 } from '@hapi/protocol/apiTypes'
 import {
     DEFAULT_UPLOAD_CHUNK_BYTES,
+    LEGACY_SINGLE_UPLOAD_MAX_BYTES,
     resolveMaxUploadBytes,
     UPLOAD_CHUNK_MAX_BYTES
 } from '@hapi/protocol/apiTypes'
@@ -20,7 +21,6 @@ import { RPC_METHODS } from '@hapi/protocol/rpcMethods'
 import type { RpcHandlerManager } from '@/api/rpc/RpcHandlerManager'
 import { getErrorMessage, rpcError } from '../rpcResponses'
 import { getHapiBlobsDir } from '@/constants/uploadPaths'
-import { MAX_UPLOAD_BYTES } from '../attachmentLimits'
 
 interface UploadFileRequest {
     sessionId?: string
@@ -327,7 +327,7 @@ export function registerUploadHandlers(
 
         try {
             const estimatedBytes = estimateBase64Bytes(data.content)
-            if (estimatedBytes > MAX_UPLOAD_BYTES) {
+            if (estimatedBytes > LEGACY_SINGLE_UPLOAD_MAX_BYTES) {
                 return rpcError('File too large (max 50MB)')
             }
 
@@ -337,7 +337,7 @@ export function registerUploadHandlers(
 
             // Decode base64 content and write to file
             const buffer = Buffer.from(data.content, 'base64')
-            if (buffer.length > MAX_UPLOAD_BYTES) {
+            if (buffer.length > LEGACY_SINGLE_UPLOAD_MAX_BYTES) {
                 return rpcError('File too large (max 50MB)')
             }
             const file = await open(filePath, 'wx', 0o600)

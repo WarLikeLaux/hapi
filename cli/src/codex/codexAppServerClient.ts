@@ -4,7 +4,7 @@ import WebSocket from 'ws';
 import { logger } from '@/ui/logger';
 import { JsonLineParser } from '@/utils/jsonLineParser';
 import { killProcessByChildProcess } from '@/utils/process';
-import { CODEX_WEBSOCKET_MAX_PAYLOAD } from './websocketLimits';
+import { CODEX_INPUT_MAX_BYTES, CODEX_WEBSOCKET_MAX_PAYLOAD, sendCodexMessage } from './websocketLimits';
 import { resolveModelCatalogArgs } from './utils/modelCatalog';
 import { resolveSelectedCodexCommand } from './utils/codexExecutable';
 import type {
@@ -752,8 +752,13 @@ export class CodexAppServerClient extends JsonLineParser {
                     resolveDispatched();
                 }
             };
-            if (this.socket) this.socket.send(serialized, onWrite);
-            else if (this.process) this.process.stdin.write(`${serialized}\n`, onWrite);
+            if (this.socket) {
+                if (['thread/queue/add', 'thread/queue/update', 'turn/start', 'turn/steer'].includes(method)
+                    && Buffer.byteLength(serialized) > CODEX_INPUT_MAX_BYTES) {
+                    throw new Error('Codex input exceeds 64 MiB after encoding. Send smaller attachments.');
+                }
+                sendCodexMessage(this.socket, serialized, onWrite);
+            } else if (this.process) this.process.stdin.write(`${serialized}\n`, onWrite);
             else failRequest(this.markIndeterminate(new Error('Codex transport is unavailable')));
         } catch (error) {
             const writeError = error instanceof Error ? error : new Error(String(error));
@@ -903,7 +908,7 @@ export class CodexAppServerClient extends JsonLineParser {
         targetProcess: ChildProcessWithoutNullStreams | null = this.process
     ): void {
         if (this.socket?.readyState === WebSocket.OPEN) {
-            this.socket.send(JSON.stringify(payload));
+            sendCodexMessage(this.socket, JSON.stringify(payload));
             return;
         }
         if (!targetProcess || targetProcess !== this.process) {

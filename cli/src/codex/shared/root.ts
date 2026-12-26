@@ -177,6 +177,16 @@ export class SharedCodexRoot {
                 await this.bound;
                 if (this.closed || this.stopping) return;
                 const id = localId ?? randomUUID();
+                // Upload identities are process-local. A redelivery after restart
+                // must use the previously authorized image bytes in the ledger.
+                // enqueue still fences unknown/consumed IDs and only restores
+                // released input after a confirmed native removal.
+                const saved = this.queue.input(id);
+                if (saved?.some(part => part.type === 'image' || part.type === 'localImage')
+                    && ['released', 'unknown', 'queued', 'consumed'].includes(this.queue.state(id) ?? '')) {
+                    await this.queue.enqueue(id, saved, this.interrupted);
+                    return;
+                }
                 const preparation = await readImageAttachments(message.content.attachments, {
                     authorizeImagePath: path => isPathWithinUploadDir(path, this.session.sessionId),
                     authorizeOpenedImage: (path, identity) => isAuthorizedUploadFile(path, this.session.sessionId, identity),

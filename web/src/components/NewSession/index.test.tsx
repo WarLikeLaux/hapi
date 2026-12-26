@@ -666,7 +666,7 @@ describe('NewSession launch preferences', () => {
         await renderComposer(vi.fn())
         const prompt = screen.getByRole('textbox', { name: 'newSession.initialPrompt' })
         fireEvent.change(prompt, { target: { value: 'Keep my task' } })
-        for (const file of [new File(['svg'], 'drawing.svg', { type: 'image/svg+xml' }), new File([new Uint8Array(50 * 1024 * 1024 + 1)], 'large.png', { type: 'image/png' })]) {
+        for (const file of [new File(['svg'], 'drawing.svg', { type: 'image/svg+xml' }), Object.defineProperty(new File([], 'large.png', { type: 'image/png' }), 'size', { value: 100 * 1024 * 1024 + 1 })]) {
             fireEvent.paste(prompt, { clipboardData: { items: [{ kind: 'file', type: file.type, getAsFile: () => file }] } })
             expect(await screen.findByRole('alert')).toHaveTextContent('newSession.imagesInvalid')
             expect(prompt).toHaveValue('Keep my task')
