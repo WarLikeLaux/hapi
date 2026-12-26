@@ -4,7 +4,10 @@ import { EventEmitter } from 'node:events';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import type { AgentState, Metadata } from '@/api/types';
+import type WebSocket from 'ws';
+import type { UploadFileResponse } from '@hapi/protocol';
+import { registerUploadHandlers, cleanupUploadDir } from '@/modules/common/handlers/uploads';
+import type { AgentState, Metadata, AttachmentMetadata } from '@/api/types';
 import type { ApiSessionClient } from '@/api/apiSession';
 import { CodexAppServerClient } from '../codexAppServerClient';
 import { initializeSharedClient } from './launch';
@@ -19,7 +22,7 @@ class MockSession extends EventEmitter {
     readonly sessionId = randomUUID();
     state: AgentState = { requests: { 'old-worker': { tool: 'request_user_input', arguments: {}, createdAt: 0 } } }; metadata: Metadata;
     messages: unknown[] = []; consumed: string[] = []; indeterminate: string[] = []; dead = false;
-    user?: (message: { content: { text: string } }, id?: string) => void;
+    user?: (message: { content: { text: string; attachments?: AttachmentMetadata[] } }, id?: string) => void;
     rpc = new Map<string, (params: unknown) => Promise<unknown>>();
     rpcHandlerManager = { registerHandler: (name: string, fn: (params: unknown) => Promise<unknown>) => { this.rpc.set(name, fn); } };
     constructor(cwd: string) { super(); this.metadata = { path: cwd, host: 'test', hostPid: process.pid, machineId: 'test', flavor: 'codex', capabilities: { concurrentClients: true } }; }
@@ -361,8 +364,8 @@ describe.skipIf(process.env.HAPI_RUN_SHARED_CODEX_TESTS !== '1')('installed Code
             await rm(home, { recursive: true, force: true, maxRetries: 3 });
         }
     }, 60_000);
-    it('seeds a gateway-created thread before session-ready releases queued input', async () => {
-        const home = await mkdtemp('/tmp/hapi-shared-gateway-seed-'); state.home = home;
+    async function startInputRuntime() {
+        const home = await mkdtemp('/tmp/hapi-shared-input-'); state.home = home;
         const ch = join(home, 'codex'); const cwd = join(home, 'work'); await mkdir(ch); await mkdir(cwd);
         const modelRequests: unknown[] = [];
         const http = createServer((request, response) => {
@@ -388,6 +391,99 @@ describe.skipIf(process.env.HAPI_RUN_SHARED_CODEX_TESTS !== '1')('installed Code
         const readiness = new Promise<import('./runtime').RuntimeReady>(resolve => { ready = resolve; });
         const abort = new AbortController();
         const running = runSharedRuntime({ workingDirectory: cwd }, ready, abort.signal);
+        return { cwd, modelRequests, readiness, running, async close() {
+            abort.abort(); await running.catch(() => {});
+            await new Promise<void>(resolve => http.close(() => resolve()));
+            await rm(home, { recursive: true, force: true, maxRetries: 3 });
+        } };
+    }
+
+    it.each(['normal', 'lost queue acknowledgement'])('delivers both large JPEGs once (%s)', async mode => {
+        const fixture = await startInputRuntime();
+        let uploads: string | undefined;
+        const original = CodexAppServerClient.prototype.request;
+        let adds = 0;
+        let resume!: () => void;
+        const gate = new Promise<void>(resolve => { resume = resolve; });
+        const requests = vi.spyOn(CodexAppServerClient.prototype, 'request').mockImplementation(function<T>(
+            this: CodexAppServerClient, method: string, params?: unknown
+        ): Promise<T> {
+            if (method === 'thread/queue/add' && record(params).clientUserMessageId === 'launch:photos') {
+                adds++;
+                if (mode === 'lost queue acknowledgement' && adds === 1) {
+                    // Drop the reply and all live receipts. Only reconnect history can confirm delivery.
+                    const socket = (this as unknown as { socket: WebSocket }).socket;
+                    socket.removeAllListeners('message');
+                    socket.on('message', data => {
+                        if (record(JSON.parse(data.toString()).result).queuedSubmission) socket.terminate();
+                    });
+                }
+            }
+            if (method === 'thread/resume' && adds && mode === 'lost queue acknowledgement') {
+                return gate.then(() => original.call(this, method, params) as Promise<T>);
+            }
+            return original.call(this, method, params) as Promise<T>;
+        });
+        try {
+            const { sessionId } = await Promise.race([fixture.readiness, fixture.running.then(() => { throw new Error('Runtime stopped before ready'); })]);
+            uploads = sessionId;
+            const web = state.sessions.get(sessionId)!;
+            registerUploadHandlers(web.rpcHandlerManager as ApiSessionClient['rpcHandlerManager']);
+            // A one-pixel JPEG with distinct comment segments, about 11 and 14 MiB.
+            const jpeg = Buffer.from('/9j/2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/wAALCAABAAEBAREA/8QAJgABAAAAAAAAAAAAAAAAAAAAABABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQAAPwA//9k=', 'base64');
+            const images: string[] = [];
+            const attachments: AttachmentMetadata[] = [];
+            for (const size of [11, 14]) {
+                const comment = Buffer.alloc(65536, size);
+                comment.set([0xff, 0xfe, 0xff, 0xfe]);
+                const bytes = Buffer.concat([jpeg.subarray(0, 2), ...Array(size * 16).fill(comment), jpeg.subarray(2)]);
+                const filename = `test-${size}.jpg`;
+                const content = bytes.toString('base64');
+                const mimeType = 'image/jpeg';
+                const upload = await web.rpc.get(RPC_METHODS.UploadFile)!({ sessionId, filename, content, mimeType }) as UploadFileResponse;
+                expect(upload.success).toBe(true);
+                attachments.push({ filename, id: filename, size: bytes.length, mimeType, path: upload.path! });
+                images.push(`data:image/jpeg;base64,${content}`);
+            }
+            const text = 'Сравни фотографии 📷';
+            const send = () => web.user?.({ content: { text, attachments } }, 'launch:photos');
+            send();
+            if (mode === 'lost queue acknowledgement') {
+                await vi.waitFor(() => expect(web.indeterminate).toContain('launch:photos'), { timeout: 15_000 });
+                expect(web.consumed).toEqual([]);
+                resume();
+            }
+            await vi.waitFor(() => expect(web.consumed).toContain('launch:photos'), { timeout: 15_000 });
+            if (mode === 'normal') expect(web.indeterminate).toEqual([]);
+            await vi.waitFor(() => expect(fixture.modelRequests.length).toBe(1), { timeout: 15_000 });
+            const input = record(fixture.modelRequests[0]).input as Array<{ role: string; content: Array<{ type: string; text?: string; image_url?: string }> }>;
+            const parts = input.filter(item => item.role === 'user').flatMap(item => item.content);
+            expect(parts.some(part => part.type === 'input_text' && part.text === text)).toBe(true);
+            const received = parts.filter(part => part.type === 'input_image');
+            expect(received.length).toBe(2);
+            expect(received.map((part, i) => part.image_url === images[i])).toEqual([true, true]);
+            // Redelivery must be acknowledged from the ledger even after the
+            // original temporary files have gone away.
+            await cleanupUploadDir(sessionId);
+            uploads = undefined;
+            const receipts = vi.spyOn(web, 'emitMessagesConsumed');
+            send();
+            await vi.waitFor(() => expect(receipts).toHaveBeenCalledWith(
+                ['launch:photos'], expect.objectContaining({ fromHistory: true })
+            ), { timeout: 10_000 });
+            expect(adds).toBe(1);
+            expect(fixture.modelRequests.length).toBe(1);
+        } finally {
+            resume();
+            requests.mockRestore();
+            if (uploads) await cleanupUploadDir(uploads);
+            await fixture.close();
+        }
+    }, 60_000);
+
+    it('seeds a gateway-created thread before session-ready releases queued input', async () => {
+        const fixture = await startInputRuntime();
+        const { cwd, readiness, running, modelRequests } = fixture;
         const clients: CodexAppServerClient[] = [];
         // Hold the runner notification for the gateway-created session: the
         // zero seed used to wait behind it while session-ready had already
@@ -430,10 +526,8 @@ describe.skipIf(process.env.HAPI_RUN_SHARED_CODEX_TESTS !== '1')('installed Code
             MockSession.prototype.emitSessionReady = originalReady;
             release();
             vi.mocked(notifyRunnerSessionStarted).mockImplementation(async () => ({}));
-            abort.abort(); await running.catch(() => {});
             await Promise.all(clients.map(client => client.disconnect()));
-            await new Promise<void>(resolve => http.close(() => resolve()));
-            await rm(home, { recursive: true, force: true, maxRetries: 3 });
+            await fixture.close();
         }
     }, 60_000);
 });
