@@ -200,6 +200,28 @@ describe('chunked upload handlers', () => {
         }
     });
 
+    it('acknowledges only an identical replay of the last chunk after response loss', async () => {
+        const { init, chunk, finalize } = setupHandlers();
+        const sessionId = `session-retry-${Date.now()}`;
+        try {
+            const { uploadId } = await init({ sessionId, filename: 'photo.jpg', size: 6, mimeType: 'image/jpeg' });
+            const send = (index: number, bytes: string) => chunk({
+                sessionId, uploadId, index, content: Buffer.from(bytes).toString('base64'),
+            });
+            expect(await send(-1, 'abc')).toMatchObject({ success: false, code: 'upload_invalid_chunk' });
+            expect(await send(0, 'abc')).toEqual({ success: true, receivedBytes: 3 });
+            expect(await send(0, 'xyz')).toMatchObject({ success: false, code: 'upload_invalid_chunk' });
+            expect(await send(0, 'abc')).toEqual({ success: true, receivedBytes: 3 });
+            expect(await send(1, 'def')).toEqual({ success: true, receivedBytes: 6 });
+            expect(await send(0, 'abc')).toMatchObject({ success: false, code: 'upload_invalid_chunk' });
+            expect(await send(1, 'def')).toEqual({ success: true, receivedBytes: 6 });
+            const result = await finalize({ sessionId, uploadId });
+            expect(await readFile(result.path, 'utf8')).toBe('abcdef');
+        } finally {
+            await cleanupUploadDir(sessionId);
+        }
+    });
+
     it('supports zero-byte chunked uploads', async () => {
         const { init, finalize } = setupHandlers();
         const sessionId = `session-zero-${Date.now()}`;

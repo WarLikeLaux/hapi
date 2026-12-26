@@ -588,3 +588,126 @@ describe('attachmentAdapter image previews', () => {
         expect(deleteUploadFile).toHaveBeenCalledWith('session-1', '/tmp/blobs/pending-fin.bin')
     })
 })
+
+describe('photo uploads on slow connections', () => {
+    afterEach(() => {
+        vi.useRealTimers()
+        vi.restoreAllMocks()
+        vi.unstubAllGlobals()
+    })
+
+    function mockPreview() {
+        const bitmap = { width: 4000, height: 3000, close: vi.fn() }
+        vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue(bitmap))
+        const drawImage = vi.fn()
+        vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage } as never)
+        vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(callback => {
+            callback(new Blob(['preview'], { type: 'image/webp' }))
+        })
+        return { bitmap, drawImage }
+    }
+
+    async function setup() {
+        const { createAttachmentAdapter } = await import('./attachmentAdapter')
+        const api = {
+            uploadFile: vi.fn().mockResolvedValue({ success: true, path: '/original' }),
+            initChunkedUpload: vi.fn().mockResolvedValue({ success: true, uploadId: 'photo', chunkSize: 4194304 }),
+            uploadFileChunk: vi.fn().mockResolvedValue({ success: true }),
+            finalizeChunkedUpload: vi.fn().mockResolvedValue({ success: true, path: '/original' }),
+            abortChunkedUpload: vi.fn().mockResolvedValue({ success: true }),
+        }
+        const adapter = createAttachmentAdapter(api as never, 'session')
+        const upload = async (file: File) => {
+            const emitted = []
+            for await (const item of adapter.add({ file }) as AsyncIterable<Record<string, unknown>>) emitted.push(item)
+            return emitted.at(-1)!
+        }
+        return { api, adapter, upload }
+    }
+
+    it('sends the original in bounded chunks and includes a compact preview above 5 MiB', async () => {
+        const { api, adapter, upload } = await setup()
+        const { bitmap, drawImage } = mockPreview()
+        vi.mocked(HTMLCanvasElement.prototype.toBlob).mockImplementationOnce(callback => {
+            callback(new Blob([new Uint8Array(600000)], { type: 'image/webp' }))
+        })
+        const bytes = new Uint8Array(6 * 1024 * 1024 + 11)
+        bytes.fill(123)
+        const file = new File([bytes], 'camera.jpg', { type: 'image/jpeg' })
+        const ready = await upload(file)
+        expect(drawImage).toHaveBeenCalledWith(bitmap, 0, 0, 1600, 1200)
+        expect(drawImage).toHaveBeenLastCalledWith(bitmap, 0, 0, 1000, 750)
+        expect(bitmap.close).toHaveBeenCalledOnce()
+        expect(api.uploadFile).not.toHaveBeenCalled()
+        const chunks = api.uploadFileChunk.mock.calls.map(call => call[3] as Blob)
+        expect(chunks.length).toBe(13)
+        expect(chunks.every(chunk => chunk.size <= 512 * 1024)).toBe(true)
+        expect(new Blob(chunks).size).toBe(file.size)
+        expect(ready).toMatchObject({ status: { type: 'requires-action' }, path: '/original' })
+        const sent = await adapter.send(ready as never)
+        const part = sent.content[0]
+        if (part?.type !== 'text') throw new Error('Missing attachment metadata')
+        expect(JSON.parse(part.text).__attachmentMetadata).toEqual({
+            id: ready.id, filename: file.name, mimeType: file.type, size: file.size, path: '/original',
+            previewUrl: 'data:image/webp;base64,cHJldmlldw==',
+        })
+    })
+
+    it('keeps the original bytes on single-upload fallback even with a resized preview', async () => {
+        const { api, upload } = await setup()
+        mockPreview()
+        api.initChunkedUpload.mockResolvedValue({ success: false, code: 'rpc_target_missing' })
+        const original = 'a'.repeat(600000)
+        const ready = await upload(new File([original], 'shot.png', { type: 'image/png' }))
+        expect(ready.previewUrl).toBe('data:image/webp;base64,cHJldmlldw==')
+        expect(api.uploadFile).toHaveBeenCalledWith('session', 'shot.png', btoa(original), 'image/png')
+    })
+
+    it('retries a lost reply at the same index, even when preview decoding fails', async () => {
+        const { api, upload } = await setup()
+        vi.stubGlobal('createImageBitmap', vi.fn().mockRejectedValue(new Error('decode failed')))
+        api.uploadFileChunk.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+        const ready = await upload(new File([new Uint8Array(600000)], 'photo.jpg', { type: 'image/jpeg' }))
+        expect(api.uploadFileChunk.mock.calls.map(call => call[2])).toEqual([0, 0, 1])
+        expect(api.uploadFileChunk.mock.calls[0]![3]).toBe(api.uploadFileChunk.mock.calls[1]![3])
+        expect(api.finalizeChunkedUpload).toHaveBeenCalledOnce()
+        expect(ready.status).toEqual({ type: 'requires-action', reason: 'composer-send' })
+    })
+
+    it('replaces a stalled chunk request with a fresh signal and honours removal during backoff', async () => {
+        const { api, adapter } = await setup()
+        vi.useFakeTimers()
+        const timeout = new AbortController()
+        vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(timeout.signal)
+        api.uploadFileChunk.mockImplementationOnce((_sid, _uid, _index, _blob, { signal }) => {
+            return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
+        }).mockRejectedValueOnce(new TypeError('Connection lost'))
+        const file = new File([new Uint8Array(6 * 1024 * 1024)], 'photo.jpg', { type: 'image/jpeg' })
+        const iterator = adapter.add({ file }) as AsyncGenerator
+        const first = await iterator.next()
+        const remaining = iterator.next()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(api.uploadFileChunk).toHaveBeenCalledOnce()
+        timeout.abort(new DOMException('Timed out', 'TimeoutError'))
+        await vi.advanceTimersByTimeAsync(500)
+        expect(api.uploadFileChunk).toHaveBeenCalledTimes(2)
+        expect(api.uploadFileChunk.mock.calls[1]![4].signal.aborted).toBe(false)
+        await adapter.remove(first.value)
+        await vi.runAllTimersAsync()
+        expect((await remaining).done).toBe(true)
+        expect(api.uploadFileChunk).toHaveBeenCalledTimes(2)
+        expect(api.abortChunkedUpload).toHaveBeenCalledOnce()
+    })
+
+    it('stops after two retries and cleans up the partial transfer', async () => {
+        const { api, upload } = await setup()
+        vi.useFakeTimers()
+        api.uploadFileChunk.mockRejectedValue(new TypeError('Failed to fetch'))
+        const result = upload(new File([new Uint8Array(6 * 1024 * 1024)], 'photo.jpg', { type: 'image/jpeg' }))
+        await vi.runAllTimersAsync()
+        expect(await result).toMatchObject({ status: { type: 'incomplete' }, retryable: true })
+        expect(api.uploadFileChunk).toHaveBeenCalledTimes(3)
+        expect(api.abortChunkedUpload).toHaveBeenCalledOnce()
+        expect(api.finalizeChunkedUpload).not.toHaveBeenCalled()
+    })
+})
