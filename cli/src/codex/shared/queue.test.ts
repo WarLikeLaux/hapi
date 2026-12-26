@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, rm, stat, utimes } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SharedCodexQueue } from './queue';
@@ -17,6 +17,36 @@ async function fixture() {
     return { queue, rpc, consumed, uncertain, client, dir };
 }
 describe('shared native queue', () => {
+    it('retains a private large image batch across release and cleans it after native consumption', async () => {
+        const { queue, rpc, client, dir, consumed, uncertain } = await fixture();
+        const images = ['YQ==', 'Yg=='].map(data => ({ type: 'image', url: `data:image/png;base64,${'AAAA'.repeat(8 * 1024 * 1024)}${data}` }));
+        rpc.mockImplementationOnce(async (_, params) => ({ queuedSubmission: { ...params as object, id: 'native' } }));
+        await queue.enqueue('photos', [...input, ...images]);
+        const saved = queue.input('photos')!;
+        expect(saved.map(part => part.type)).toEqual(['text', 'localImage', 'localImage']);
+        const paths = saved.slice(1).map(part => String(part.path));
+        rpc.mockResolvedValueOnce({ data: [{ id: 'native', clientUserMessageId: 'photos', input: saved }] })
+            .mockResolvedValueOnce({ deleted: true });
+        await queue.suspend();
+        expect(consumed).not.toHaveBeenCalled();
+        const mirror = vi.fn();
+        const restarted = new SharedCodexQueue(client, 'thread', join(dir, 'ledger.json'), consumed, uncertain, mirror);
+        await restarted.load();
+        restarted.replay();
+        expect(mirror).toHaveBeenCalledWith('photos', input);
+        for (const [i, path] of paths.entries()) {
+            const bytes = await readFile(path);
+            expect(bytes.length).toBe(24 * 1024 * 1024 + 1);
+            expect(bytes.at(-1)).toBe(97 + i);
+        }
+        rpc.mockResolvedValueOnce({ queuedSubmission: { id: 'new', clientUserMessageId: 'photos', input: saved } });
+        await restarted.enqueue('photos', []);
+        expect(rpc).toHaveBeenLastCalledWith('thread/queue/add', { threadId: 'thread', clientUserMessageId: 'photos', input: saved });
+        await restarted.committed('photos');
+        for (const path of paths) await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' });
+        expect(consumed).toHaveBeenCalledOnce();
+    });
+
     it('does not restore potentially stale input when the shutdown snapshot is unavailable', async () => {
         const { queue, rpc, uncertain } = await fixture();
         rpc.mockResolvedValueOnce({ queuedSubmission: { id: 'n', input, clientUserMessageId: 'local' } }); await queue.enqueue('local', input);

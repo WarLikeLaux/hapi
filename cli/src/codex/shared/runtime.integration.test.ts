@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type WebSocket from 'ws';
-import type { UploadFileResponse } from '@hapi/protocol';
+import type { InitChunkedUploadResponse, UploadFileResponse, UploadChunkResponse } from '@hapi/protocol';
 import { registerUploadHandlers, cleanupUploadDir } from '@/modules/common/handlers/uploads';
 import type { AgentState, Metadata, AttachmentMetadata } from '@/api/types';
 import type { ApiSessionClient } from '@/api/apiSession';
@@ -398,7 +398,7 @@ describe.skipIf(process.env.HAPI_RUN_SHARED_CODEX_TESTS !== '1')('installed Code
         } };
     }
 
-    it.each(['normal', 'lost queue acknowledgement'])('delivers both large JPEGs once (%s)', async mode => {
+    it.each(['normal', 'lost queue acknowledgement', '100 MiB with lost acknowledgement'])('delivers both large JPEGs once (%s)', async mode => {
         const fixture = await startInputRuntime();
         let uploads: string | undefined;
         const original = CodexAppServerClient.prototype.request;
@@ -410,7 +410,7 @@ describe.skipIf(process.env.HAPI_RUN_SHARED_CODEX_TESTS !== '1')('installed Code
         ): Promise<T> {
             if (method === 'thread/queue/add' && record(params).clientUserMessageId === 'launch:photos') {
                 adds++;
-                if (mode === 'lost queue acknowledgement' && adds === 1) {
+                if (mode !== 'normal' && adds === 1) {
                     // Drop the reply and all live receipts. Only reconnect history can confirm delivery.
                     const socket = (this as unknown as { socket: WebSocket }).socket;
                     socket.removeAllListeners('message');
@@ -419,7 +419,7 @@ describe.skipIf(process.env.HAPI_RUN_SHARED_CODEX_TESTS !== '1')('installed Code
                     });
                 }
             }
-            if (method === 'thread/resume' && adds && mode === 'lost queue acknowledgement') {
+            if (method === 'thread/resume' && adds && mode !== 'normal') {
                 return gate.then(() => original.call(this, method, params) as Promise<T>);
             }
             return original.call(this, method, params) as Promise<T>;
@@ -429,26 +429,36 @@ describe.skipIf(process.env.HAPI_RUN_SHARED_CODEX_TESTS !== '1')('installed Code
             uploads = sessionId;
             const web = state.sessions.get(sessionId)!;
             registerUploadHandlers(web.rpcHandlerManager as ApiSessionClient['rpcHandlerManager']);
-            // A one-pixel JPEG with distinct comment segments, about 11 and 14 MiB.
+            // A one-pixel JPEG with distinct comment segments, sized to exact MiB boundaries.
             const jpeg = Buffer.from('/9j/2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/wAALCAABAAEBAREA/8QAJgABAAAAAAAAAAAAAAAAAAAAABABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQAAPwA//9k=', 'base64');
             const images: string[] = [];
             const attachments: AttachmentMetadata[] = [];
-            for (const size of [11, 14]) {
+            for (const size of mode.startsWith('100') ? [64, 36] : [11, 14]) {
                 const comment = Buffer.alloc(65536, size);
                 comment.set([0xff, 0xfe, 0xff, 0xfe]);
-                const bytes = Buffer.concat([jpeg.subarray(0, 2), ...Array(size * 16).fill(comment), jpeg.subarray(2)]);
+                const tail = Buffer.from(comment.subarray(jpeg.length));
+                tail.set([0xff, 0xfe]);
+                tail.writeUInt16BE(tail.length - 2, 2);
+                const bytes = Buffer.concat([jpeg.subarray(0, 2), ...Array(size * 16 - 1).fill(comment), tail, jpeg.subarray(2)]);
                 const filename = `test-${size}.jpg`;
-                const content = bytes.toString('base64');
                 const mimeType = 'image/jpeg';
-                const upload = await web.rpc.get(RPC_METHODS.UploadFile)!({ sessionId, filename, content, mimeType }) as UploadFileResponse;
+                const init = await web.rpc.get(RPC_METHODS.UploadInit)!({ sessionId, filename, size: bytes.length, mimeType }) as InitChunkedUploadResponse;
+                expect(init.success).toBe(true);
+                const { uploadId, chunkSize = 4 * 1024 * 1024 } = init;
+                for (let offset = 0, index = 0; offset < bytes.length; offset += chunkSize, index++) {
+                    const content = bytes.subarray(offset, offset + chunkSize).toString('base64');
+                    const reply = await web.rpc.get(RPC_METHODS.UploadChunk)!({ sessionId, uploadId, index, content }) as UploadChunkResponse;
+                    expect(reply.success).toBe(true);
+                }
+                const upload = await web.rpc.get(RPC_METHODS.UploadFinalize)!({ sessionId, uploadId }) as UploadFileResponse;
                 expect(upload.success).toBe(true);
                 attachments.push({ filename, id: filename, size: bytes.length, mimeType, path: upload.path! });
-                images.push(`data:image/jpeg;base64,${content}`);
+                images.push(`data:image/jpeg;base64,${bytes.toString('base64')}`);
             }
             const text = 'Сравни фотографии 📷';
             const send = () => web.user?.({ content: { text, attachments } }, 'launch:photos');
             send();
-            if (mode === 'lost queue acknowledgement') {
+            if (mode !== 'normal') {
                 await vi.waitFor(() => expect(web.indeterminate).toContain('launch:photos'), { timeout: 15_000 });
                 expect(web.consumed).toEqual([]);
                 resume();

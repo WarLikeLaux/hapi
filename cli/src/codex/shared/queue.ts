@@ -1,13 +1,15 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { CodexAppServerClient } from '../codexAppServerClient';
 import { isIndeterminateError } from '../codexAppServerClient';
+import { CODEX_INPUT_MAX_BYTES } from '../websocketLimits';
 
 const InputSchema = z.array(z.object({ type: z.string() }).passthrough());
 export const SubmissionSchema = z.object({ id: z.string(), input: InputSchema, clientUserMessageId: z.string() });
 const LedgerSchema = z.record(z.string(), z.object({
+    imageBatch: z.string().uuid().optional(),
     input: InputSchema, state: z.enum(['unknown', 'queued', 'consumed', 'canceled', 'rejected', 'released']), nativeId: z.string().optional(), invokedAt: z.number().optional()
 }));
 export type QueueInput = z.infer<typeof InputSchema>;
@@ -28,6 +30,55 @@ export class SharedCodexQueue {
     async load(): Promise<void> {
         try { this.entries = LedgerSchema.parse(JSON.parse(await readFile(this.file, 'utf8'))); }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    }
+
+    // Fragmentation cannot exceed the app-server's whole-message limit.
+    // Keep large authorized images alongside the ledger so pending submissions
+    // survive process replacement without reopening user-supplied upload paths.
+    private async prepareImages(entry: Entry): Promise<void> {
+        if (entry.imageBatch) {
+            for (const part of entry.input) {
+                if (part.type !== 'localImage' || typeof part.path !== 'string') continue;
+                if (!(await lstat(part.path)).isFile()) throw new Error('Queued image unavailable');
+            }
+            return;
+        }
+        // Leave headroom for the text and JSON-RPC envelope.
+        const encoded = entry.input.reduce((sum, part) => sum + (part.type === 'image' && typeof part.url === 'string' ? part.url.length : 0), 0);
+        if (encoded <= CODEX_INPUT_MAX_BYTES - 4 * 1024 * 1024) return;
+
+        const batch = randomUUID();
+        const directory = `${this.file}.${batch}`;
+        await mkdir(dirname(directory), { recursive: true, mode: 0o700 });
+        await mkdir(directory, { mode: 0o700 });
+        try {
+            const input = [...entry.input];
+            for (const [index, part] of input.entries()) {
+                if (part.type !== 'image' || typeof part.url !== 'string') continue;
+                const header = /^data:image\/([a-z0-9.+-]+);base64,/i.exec(part.url);
+                if (!header) throw new Error('Invalid image content');
+                const path = join(directory, `${index}.${header[1]}`);
+                await writeFile(path, part.url.slice(header[0].length), { encoding: 'base64', mode: 0o600, flag: 'wx' });
+                input[index] = { type: 'localImage', path };
+            }
+            entry.input = input;
+            entry.imageBatch = batch;
+        } catch (error) {
+            await rm(directory, { recursive: true, force: true });
+            throw error;
+        }
+    }
+
+    private async removeImages(entry: Entry): Promise<void> {
+        if (!entry.imageBatch) return;
+        // Never remove a path supplied by a native client.
+        await rm(`${this.file}.${entry.imageBatch}`, { recursive: true, force: true }).catch(() => {});
+    }
+
+    private mirrorEntry(id: string, entry: Entry): void {
+        // The hub already has the attachment metadata. Do not append private
+        // snapshot paths to the user's text on reconnect.
+        this.mirror?.(id, entry.imageBatch ? entry.input.filter(part => part.type !== 'localImage') : entry.input);
     }
 
     private save(): Promise<void> {
@@ -78,6 +129,7 @@ export class SharedCodexQueue {
             await this.save();
         }
         this.consumed([id], undefined, entry.invokedAt, fromHistory);
+        await this.removeImages(entry);
     }
 
     async list(): Promise<Array<z.infer<typeof SubmissionSchema>>> {
@@ -101,7 +153,7 @@ export class SharedCodexQueue {
             if (entry.state !== 'consumed' && entry.state !== 'canceled') {
                 const changed = entry.nativeId !== item.id || JSON.stringify(entry.input) !== JSON.stringify(item.input);
                 entry.nativeId = item.id; entry.input = item.input; entry.state = 'queued';
-                if (changed) this.mirror?.(id, item.input);
+                if (changed) this.mirrorEntry(id, entry);
             }
         }
         // Absence could mean consumed, removed, or lost during engine restart.
@@ -119,7 +171,7 @@ export class SharedCodexQueue {
 
     private async publishReleased(): Promise<void> {
         const released = Object.entries(this.entries).filter(([, entry]) => entry.state === 'released');
-        for (const [id, entry] of released) this.mirror?.(id, entry.input);
+        for (const [id, entry] of released) this.mirrorEntry(id, entry);
         // A crash between the ledger write and hub ACK is recovered on bind,
         // before the existing hub replay delivers these messages again.
         if (released.length) await this.requeued?.(released.map(([id]) => id));
@@ -164,14 +216,14 @@ export class SharedCodexQueue {
         return this.serial(async () => {
             for (const [id, entry] of Object.entries(this.entries)) {
                 if (entry.nativeId !== nativeId || entry.state === 'consumed') continue;
-                entry.state = 'canceled'; await this.save(); this.mirror?.(id, null);
+                entry.state = 'canceled'; await this.save(); await this.removeImages(entry); this.mirror?.(id, null);
             }
         });
     }
 
     replay(): void {
         for (const [id, entry] of Object.entries(this.entries)) {
-            if (entry.state === 'queued' || entry.state === 'released') this.mirror?.(id, entry.input);
+            if (entry.state === 'queued' || entry.state === 'released') this.mirrorEntry(id, entry);
             if (entry.state === 'canceled') this.mirror?.(id, null);
         }
     }
@@ -185,26 +237,35 @@ export class SharedCodexQueue {
                 return;
             }
             // Preserve native edits and non-text input when the hub redelivers.
-            if (existing?.state === 'released') input = existing.input;
-            const entry: Entry = { state: 'unknown', input };
-            this.entries[id] = entry; await this.save();
+            const entry: Entry = existing?.state === 'released'
+                ? { state: 'unknown', input: existing.input, imageBatch: existing.imageBatch }
+                : { state: 'unknown', input };
+            await this.prepareImages(entry);
+            // Receipt projection runs independently of the serialized queue.
+            if (this.state(id) === 'consumed') { await this.removeImages(entry); return; }
+            this.entries[id] = entry;
+            await this.save();
+            if (this.state(id) === 'consumed') return;
             try {
                 const response = z.object({ queuedSubmission: SubmissionSchema }).parse(await this.client.request('thread/queue/add', {
-                    threadId: this.threadId, input, clientUserMessageId: id
+                    threadId: this.threadId, input: entry.input, clientUserMessageId: id
                 }));
                 if (entry.state !== 'consumed') { entry.state = 'queued'; entry.nativeId = response.queuedSubmission.id; }
-                await this.save();
-                if (resumeInterrupted) {
-                    // Atomic idle precondition upstream: a competing terminal cannot turn this into steer.
-                    await this.client.request('thread/queue/start', { threadId: this.threadId }).catch(() => {});
-                }
             } catch (error) {
                 if (entry.state !== 'consumed') {
                     entry.state = isIndeterminateError(error) || error instanceof z.ZodError ? 'unknown' : 'rejected';
                     await this.save();
                     if (entry.state === 'unknown') this.uncertain([id]);
+                    else await this.removeImages(entry);
                 }
                 throw error;
+            }
+            // A local persistence failure after native acceptance must never
+            // mark the request rejected or remove still-needed image files.
+            await this.save();
+            if (resumeInterrupted) {
+                // Atomic idle precondition upstream: a competing terminal cannot turn this into steer.
+                await this.client.request('thread/queue/start', { threadId: this.threadId }).catch(() => {});
             }
         });
     }
@@ -227,7 +288,7 @@ export class SharedCodexQueue {
             if (!entry) return 'indeterminate';
             if (entry.state === 'consumed') return 'consumed';
             if (entry.state === 'canceled' || entry.state === 'rejected' || entry.state === 'released') {
-                entry.state = 'canceled'; await this.save(); return true;
+                entry.state = 'canceled'; await this.save(); await this.removeImages(entry); return true;
             }
             try { await this.reconcileNow(); }
             catch { this.uncertain([id]); return 'indeterminate'; }
@@ -239,7 +300,7 @@ export class SharedCodexQueue {
                     threadId: this.threadId, queuedSubmissionId: entry.nativeId
                 }));
                 if (this.state(id) === 'consumed') return 'consumed';
-                if (result.deleted) { entry.state = 'canceled'; await this.save(); return true; }
+                if (result.deleted) { entry.state = 'canceled'; await this.save(); await this.removeImages(entry); return true; }
                 this.uncertain([id]); return 'indeterminate';
             } catch { this.uncertain([id]); return 'indeterminate'; }
         });

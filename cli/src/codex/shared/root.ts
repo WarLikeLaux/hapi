@@ -182,7 +182,7 @@ export class SharedCodexRoot {
                 // enqueue still fences unknown/consumed IDs and only restores
                 // released input after a confirmed native removal.
                 const saved = this.queue.input(id);
-                if (saved?.some(part => part.type === 'image')
+                if (saved?.some(part => part.type === 'image' || part.type === 'localImage')
                     && ['released', 'unknown', 'queued', 'consumed'].includes(this.queue.state(id) ?? '')) {
                     await this.queue.enqueue(id, saved, this.interrupted);
                     return;

@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, statSync, readdirSync, readFileSync } from 'node:fs'
 import { serveStatic } from 'hono/bun'
 import { getConfiguration } from '../configuration'
-import { APP_VERSION, FOLLOW_SESSION_REDIRECTS_HEADER, PROTOCOL_VERSION } from '@hapi/protocol'
+import { APP_VERSION, FOLLOW_SESSION_REDIRECTS_HEADER, MAX_INITIAL_IMAGE_BYTES, PROTOCOL_VERSION } from '@hapi/protocol'
 import { buildGeminiLiveSetupMessage, QWEN_REALTIME_MODEL } from '@hapi/protocol/voice'
 import { getProviderEnvironment } from '../config/providerCredentials'
 import { readTitleProviderConfig } from '../sync/titleSuggestion'
@@ -751,7 +751,8 @@ export async function startWebServer(options: {
         hostname: configuration.listenHost,
         port: configuration.listenPort,
         idleTimeout: Math.max(30, socketHandler.idleTimeout),
-        maxRequestBodySize: Math.max(socketHandler.maxRequestBodySize, 68 * 1024 * 1024),
+        // Launch sends the original images in base64 plus the prompt and metadata.
+        maxRequestBodySize: Math.max(socketHandler.maxRequestBodySize, Math.ceil(MAX_INITIAL_IMAGE_BYTES / 3) * 4 + 2 * 1024 * 1024),
         websocket: {
             ...originalWsHandler,
             // Advertise permessage-deflate. Negotiation alone compresses

@@ -1108,7 +1108,7 @@ export const SpawnSessionRequestSchema = z.object({
 export type SpawnSessionRequest = z.infer<typeof SpawnSessionRequestSchema>
 
 // Match the decoded image budget used by the ordinary agent attachment pipeline.
-export const MAX_INITIAL_IMAGE_BYTES = 50 * 1024 * 1024
+export const MAX_INITIAL_IMAGE_BYTES = 100 * 1024 * 1024
 export const InitialImageSchema = UploadFileRequestSchema.extend({
     mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp', 'image/gif']),
     content: z.string().min(4).max(Math.ceil(MAX_INITIAL_IMAGE_BYTES / 3) * 4)
@@ -1120,7 +1120,7 @@ export function initialImageBytes(image: InitialImage): number {
 }
 export const InitialImagesSchema = z.array(InitialImageSchema)
     .refine(images => images.reduce((total, image) => total + initialImageBytes(image), 0) <= MAX_INITIAL_IMAGE_BYTES,
-        'Initial images must total at most 50 MB')
+        'Initial images must total at most 100 MB')
 
 export const LaunchSessionRequestSchema = SpawnSessionRequestSchema.extend({
     requestId: z.string().uuid(),

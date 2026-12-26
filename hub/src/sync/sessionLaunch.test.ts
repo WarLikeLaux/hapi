@@ -71,6 +71,48 @@ describe('durable session launch', () => {
         expect(uploads).toBe(2)
     })
 
+    it('chunks large launch images and enqueues once after both uploads finish', async () => {
+        const { store, engine, gateway, launch } = setup()
+        const sizes = [64, 36]
+        const request = input({ initialImages: sizes.map(size => ({
+            filename: `${size}.jpg`, mimeType: 'image/jpeg',
+            content: Buffer.alloc(size * 1024 * 1024, size).toString('base64')
+        })) })
+        gateway.spawnSession = async (...args) => {
+            const id = args[17] as string
+            engine.adoptPreallocatedSession(id, 'cli-tag', { path: '/project', flavor: 'codex', hostPid: 123 }, null, 'owner')
+            return { type: 'success', sessionId: id }
+        }
+        let bytes = 0
+        let next = 0
+        const finalized: number[] = []
+        engine.initChunkedUpload = async (_, { filename }) => {
+            bytes = next = 0
+            return { success: true, uploadId: filename, chunkSize: 4 * 1024 * 1024 }
+        }
+        engine.uploadFileChunk = async (_, filename, index, content) => {
+            expect(index).toBe(next++)
+            const chunk = Buffer.from(content, 'base64')
+            expect(chunk.length).toBeLessThanOrEqual(4 * 1024 * 1024)
+            expect(chunk[0]).toBe(parseInt(filename))
+            bytes += chunk.length
+            return { success: true, receivedBytes: bytes }
+        }
+        engine.finalizeChunkedUpload = async (id, filename) => {
+            expect(store.messages.getAllMessages(id)).toHaveLength(0)
+            finalized.push(bytes)
+            return { success: true, path: `/tmp/session-upload/${filename}` }
+        }
+        const result = await (await launch(request)).json() as LaunchSessionResult
+        expect(result.state).toBe('succeeded')
+        expect(finalized).toEqual(sizes.map(size => size * 1024 * 1024))
+        const messages = store.messages.getAllMessages(result.sessionId!)
+        expect(messages).toHaveLength(1)
+        expect(messages[0].content).toMatchObject({ content: { text: request.initialPrompt,
+            attachments: sizes.map(size => ({ filename: `${size}.jpg`, size: size * 1024 * 1024 })) } })
+        expect(JSON.stringify(messages[0].content).length).toBeLessThan(2048)
+    }, 30_000)
+
     it('recovers an image-only launch after hub restart without respawning or duplicating its first message', async () => {
         const dir = mkdtempSync(join(tmpdir(), 'hapi-image-launch-'))
         cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
@@ -103,7 +145,7 @@ describe('durable session launch', () => {
         { startingMode: 'pty' },
         { initialImages: [{ filename: 'script.svg', mimeType: 'image/svg+xml', content: 'aW1hZ2U=' }] },
         { initialImages: [{ filename: 'bad.png', mimeType: 'image/png', content: 'invalid base64' }] },
-        { initialImages: [{ filename: 'large.png', mimeType: 'image/png', content: Buffer.alloc(50 * 1024 * 1024 + 1).toString('base64') }] },
+        { initialImages: [{ filename: 'large.png', mimeType: 'image/png', content: Buffer.alloc(100 * 1024 * 1024 + 1).toString('base64') }] },
     ])('rejects unsupported initial image requests before spawning', async override => {
         const { gateway, launch } = setup()
         let spawned = false
