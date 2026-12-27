@@ -1,81 +1,127 @@
-[English](README.md) · [Русский](README-ru.md)
+[English](README.md) · [Русский](README-ru.md) · [Quick start](#quick-start) · [Original HAPI](https://github.com/tiann/hapi#readme)
 
-# HAPI
+# HAPI · One project, five chats
 
-HAPI runs coding agents on your machines and lets you chat with them from any browser.
-
-This fork of [tiann/hapi](https://github.com/tiann/hapi#readme) is for developers juggling several agents on one feature. **Launch multiple chats together, pin them as tabs and review the entire branch from your phone.**
-
-[Quick start](#quick-start) · [Supported agents](docs/guide/agents.md) · [Upstream docs](https://hapi.run/docs/)
-
-![Three coding agents send their work to a phone](assets/readme/orbit.webp)
-
-## One bug, three chats
-
-Clear the search box and the catalog lists every book. You want an empty list.
-
-1. **Split the work.** Start three independent chats in a group called *Catalog search*. Give **Search** the fix, ask **Tests** to check whitespace and have **Review** look for regressions.
-2. **Find the question.** Pin **Search** and arrange the other tabs. When you reopen the group, HAPI looks for questions first, then permission requests, then unread replies. If nothing needs attention, you return to your last tab on that device.
-3. **Check both commits.** The last commit only adds a test. Open **Branch changes → Full diff** to see the fix and the test together against `main`, even with a clean working tree.
+In this fork you can **launch three tasks from one form** and pin the coordinator and integrator in their own tabs. From your phone, jump to the agent with a question and review the entire branch.
 
 <p align="center">
-  <img src="assets/readme/chat-tabs.png" width="320" alt="Catalog search group with Search pinned next to Tests and Review">
-  <img src="assets/readme/branch-diff.png" width="320" alt="Two commits on fix/search compared with main, showing the blank query check">
+  <img src="assets/readme/checkout-en.png" width="484" alt="Bookshop checkout with two pinned tabs, a question on Coupon, an approval on Receipts and an unread reply on Cart">
 </p>
 
-*Actual Web client with demo conversations and code.*
+*Coupon has a question, Receipts needs approval and Cart has a new reply. Real Web clients, demo data.*
+
+## Which copy of the shop am I editing?
+
+**Original HAPI** offers recent directories and a folder browser. Both copies of this shop have a folder called `bookshop`.
+
+**In the fork**, save them as **Storefront** and **Legacy shop**. Pin Storefront and check the branch beside Directory before starting an agent. Here it’s `release/spring`.
+
+<p align="center">
+  <img src="assets/readme/projects-en.png" width="488" alt="Studio runner showing the selected bookshop path, release/spring branch and three named project shortcuts">
+</p>
+
+## Give Codex and Claude different jobs
+
+**Original HAPI** starts one session per Web form. An agent can also [delegate work to peers](docs/guide/peer-sessions.md).
+
+**In the fork**, use **Add another chat** (**+** on mobile) to prepare all three jobs in one form. Ask Codex to check coupons, Claude to put the discount on receipts and a second Codex to keep the cart after a reload.
+
+<p align="center">
+  <img src="assets/readme/launch-en.png" width="468" alt="Three chat cards with the first custom prompt expanded and the Launch 3 chats button enabled">
+</p>
+
+*Each card can override the shared prompt. If one launch fails, retry just that card.*
+
+## Keep two chats within reach
+
+**Original HAPI** groups sessions under the leader that started the group. Expand the coordinator to see its four helpers. You can also pin a session globally.
+
+<p align="center">
+  <img src="assets/readme/upstream-group-en.png" width="444" alt="Original HAPI session list with four members under Coordinator">
+</p>
+
+**In the fork**, open **Manage → Add** to bring existing chats into a named group, even if they started separately. Pin the coordinator and integrator inside the group. When a new task comes in, those two tabs stay first.
+
+<p align="center">
+  <img src="assets/readme/tabs-en.png" width="488" alt="Manage group with Coordinator and Integrator pinned first, arrows for reordering and a group picker on each row">
+</p>
+
+*These are roles you assign. Use **Mute chat** on either one to keep routine updates out of your unread count.*
+
+## Who needs an answer?
+
+A customer applies a ten-dollar coupon to an $8 order. The total drops below zero.
+
+**Original HAPI** flags blocked sessions and lets you jump to questions across projects with **Ctrl+G**. **In the fork**, opening just the checkout group takes you to **Coupon** first, even though **Receipts** needs approval and **Cart** has replied.
+
+<p align="center">
+  <img src="assets/readme/answer-en.png" width="476" alt="Coupon selected with the reply Yes, set the total to $0 ready to submit while Receipts and Cart still have indicators">
+</p>
+
+*On entry, questions come first, then approvals, then unread replies. When all three are clear, you return to your last tab on this device.*
+
+## Review both commits on your phone
+
+The first commit fixes the total. The second adds a test. **Original HAPI** shows staged and unstaged files in **Changes**, so the clean working tree looks empty.
+
+<p align="center">
+  <img src="assets/readme/upstream-changes.png" width="456" alt="Original HAPI shows zero staged and unstaged files on fix/coupon">
+</p>
+
+**In the fork**, select **Branch changes → Full diff**. Compare both commits with `main` and check that the new test actually covers the $8 order.
+
+<p align="center">
+  <img src="assets/readme/branch-review.png" width="456" alt="Two commits against main showing a zero floor on the total and the test for an oversized coupon">
+</p>
+
+## Open the GitLab review
+
+**Original HAPI** can link a chat to a GitHub pull request. **This fork** also finds an open GitLab merge request for the current branch when `glab` is signed in on the runner.
+
+<p align="center">
+  <img src="assets/readme/gitlab-en.png" width="488" alt="GitLab icon beside the file controls for fix/coupon, with the agent reporting merge request 42">
+</p>
+
+*On desktop, click the GitLab icon to go straight to !42. On touchscreens, choose **Open PR** from the chat menu.*
+
+## Leave it until Monday
+
+**Original HAPI** archives the leader and its members together with **Dissolve group**. Their history stays searchable.
+
+**In the fork**, once the agents are idle, choose **Park group** to stop them. **Restore group** resumes the chats with the same tabs and pins. You can start on refunds without rebuilding the group.
+
+<p align="center">
+  <img src="assets/readme/parked-en.png" width="488" alt="Parked checkout group with Restore group and all five tabs still in place">
+</p>
 
 ## Quick start
 
-Install [Bun](https://bun.sh/) 1.4.4 and sign in to a supported agent such as Codex or Claude Code. Build `custom` to get this fork. The upstream packages, releases and updater install upstream HAPI.
+Sign in to a [supported agent](docs/guide/agents.md). Build this fork with [Bun](https://bun.sh/) 1.4.4. Upstream packages, releases and the updater install the original HAPI.
+
+Clone this fork with `git clone --branch custom https://github.com/WarLikeLaux/hapi.git`.
 
 ```bash
-git clone --branch custom \
-  https://github.com/WarLikeLaux/hapi.git
 cd hapi
-bun install --frozen-lockfile
+bun ci
 bun run build:single-exe
 ```
 
-Add the directory containing `cli/dist-exe/<target>/hapi` (`hapi.exe` on Windows) to your `PATH`. Start the Hub with the built-in Web client.
+Add `cli/dist-exe/<target>` to your `PATH`. Run `hapi hub --no-relay` and, in another terminal, `hapi runner start --workspace-root ~/projects`. Open `http://127.0.0.1:3006` and enter the token shown on first launch.
 
-```bash
-hapi hub --no-relay
-```
+> **Check permissions before launch.** The Web form defaults to YOLO for Codex, disabling its sandbox and routine approvals. Runner roots restrict launch paths. They don’t sandbox the agent.
 
-Open `http://127.0.0.1:3006` and sign in with the token printed on first launch. In a second terminal, run `hapi codex` for a single session. To launch chats from the browser, point a Runner at your projects.
-
-```bash
-hapi runner start \
-  --workspace-root ~/projects
-```
-
-> **Check permissions before starting Codex in Web.** A fresh form defaults to YOLO, which disables the agent sandbox and routine tool approvals. Runner workspace roots limit browsing and launches, but do not sandbox the agent.
-
-**On your phone**, set up [authenticated HTTPS access](docs/guide/deployment.md) to your Hub and open its [Web app](docs/guide/pwa.md). The public relay QR code opens the upstream client by default. This fork ships Web/PWA and omits the native iOS and Android apps.
+On your phone, open your Hub’s [Web app](docs/guide/pwa.md) over [authenticated HTTPS](docs/guide/deployment.md). The public relay QR code defaults to the upstream client.
 
 <details>
-<summary>Updates and compatibility</summary>
+<summary>Updates, compatibility and documentation</summary>
 
-Back up the Hub data, run `git pull --ff-only origin custom` on `custom` and repeat the install and build steps. Update the Hub, Runner and CLI together. Existing Linux user services can use the [local deployment script](scripts/deploy-local-hub.sh).
+Back up the Hub, pull `origin/custom` and repeat the build steps. Update Hub, CLI and Runner together. This fork uses Web/PWA and token login. It omits native apps, passkeys, automatic Codex Desktop sync, the external Codex bridge and cross-agent branching.
 
-[Shared Codex sessions](docs/guide/codex-shared-sessions.md) support terminal and Web access. This fork omits automatic Codex Desktop sync, the external Codex bridge and cross-agent branching. Use a Hub token for sign-in. Upstream passkeys are unavailable here.
+Maintainers merge reviewed upstream changes into `custom`. CI runs tests and checks fixtures when relevant. Publishing and deployment are separate. [Sync policy](FORK_SYNC.md) · [Original version compared](https://github.com/tiann/hapi/commit/bd4299aa512327bfa84e13658382068d7c65b301)
 
-Maintainers review and merge upstream history into `custom`. CI runs **Test** and checks **fixtures** when relevant. Releases and deployment are separate. [Sync policy](FORK_SYNC.md) · [Upstream snapshot after 0.37.4](https://github.com/tiann/hapi/commit/bd4299aa512327bfa84e13658382068d7c65b301)
-
-</details>
-
-<details>
-<summary>Configuration, integrations and development</summary>
-
-- [CLI and Runner](cli/README.md) · [Configuration](docs/guide/configuration.md) · [Security](SECURITY.md) · [Namespaces](docs/guide/namespace.md)
-- [Web client](web/README.md) · [Peer sessions](docs/guide/peer-sessions.md) · [History import](docs/guide/import-local-sessions.md) · [Usage and quotas](docs/guide/usage-and-quotas.md)
-- [Notifications](docs/guide/notifications.md) · [Telegram connector](connectors/telegram/README.md) · [Hub](hub/README.md)
-- [Contributing](CONTRIBUTING.md) · [Repository workflow](AGENTS.md) · [UI previews](scripts/tooling/README.md)
-
-Keep tokens and messenger credentials private. Optional title generation sends recent messages to the configured provider on request. [Prompt translation](docs/guide/configuration.md#translating-input-to-english) uses a separate provider.
-
-For development, install Node.js 22.12+ alongside Bun and run `HAPI_HOME="$HOME/.hapi-dev" bun run dev` from the repository root. Open the Vite URL and use the development Hub token.
+- [CLI and Runner](cli/README.md) · [Hub](hub/README.md) · [Web](web/README.md) · [Configuration](docs/guide/configuration.md) · [Security](SECURITY.md)
+- [Session list](docs/guide/session-list.md) · [Shared Codex sessions](docs/guide/codex-shared-sessions.md) · [Notifications](docs/guide/notifications.md) · [Usage and quotas](docs/guide/usage-and-quotas.md)
+- [Upstream docs](https://hapi.run/docs/) · [Contributing](CONTRIBUTING.md) · [Repository workflow](AGENTS.md)
 
 </details>
 
