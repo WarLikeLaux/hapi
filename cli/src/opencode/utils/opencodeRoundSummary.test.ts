@@ -175,6 +175,8 @@ describe('fetchOpencodeRoundSummary', () => {
             tokens: { input: 10, output, reasoning: 1, cache: { read: 5, write: 0 } }, time: { created, streamed, completed }
         });
         const data = [
+            { id: 'old-user', type: 'user', text: 'earlier', time: { created: 100 } },
+            step('old-assistant', 200, 300, 400, 9),
             { id: 'prompt', type: 'user', text: 'original prompt', time: { created: 1_000 } },
             step('a1', 1_100, 2_100, 5_000, 19),
             { id: 'native-steer', type: 'user', text: 'also this', time: { created: 5_100 } },
