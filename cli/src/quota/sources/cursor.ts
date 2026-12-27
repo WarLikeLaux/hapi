@@ -5,7 +5,7 @@ import type { QuotaWindow } from '@hapi/protocol/quotas'
 import { getAgentAvailability } from '@/agent/agentAvailability'
 import { clampPercent, errorMessage, type CollectorResult } from '../types'
 
-export const CURSOR_MONTHLY_SOURCE = 'cursor:monthly'
+const DAY_MS = 86_400_000
 const CURSOR_USAGE_URL = 'https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage'
 const CURSOR_TIMEOUT_MS = 20_000
 // Hard-coded backend sentinel for "no limit"; there is no meaningful percent then.
@@ -35,20 +35,32 @@ export async function readCursorAccessToken(paths: string[] = cursorAuthPaths())
     return null
 }
 
+// Cursor returns one current period. The time left until reset alone cannot
+// distinguish a week from the last few days of a monthly cycle.
+function cursorSource(startMs: number, endMs: number): string {
+    if (!Number.isFinite(startMs) || startMs <= 0) return 'cursor'
+    const days = (endMs - startMs) / DAY_MS
+    if (days === 7) return 'cursor:weekly'
+    if (days >= 28 && days <= 31) return 'cursor:monthly'
+    return 'cursor'
+}
+
 /**
- * GetCurrentPeriodUsage response → monthly spent percent. Cursor reports its
+ * GetCurrentPeriodUsage response → current period spent percent. Cursor reports its
  * Cursor Models pool consumption (Composer & Grok) directly in
  * `planUsage.autoPercentUsed` (0–100 scale), matching the dashboard's
  * integer percent. Falls back to `totalPercentUsed`, then raw cents math
  * (`(limit − remaining) / limit` or `totalSpend / limit`).
  * Returns null when neither is usable or the account is unlimited.
  */
-export function parseCursorMonthlyUsage(payload: unknown, nowSec: number): QuotaWindow | null {
+export function parseCursorUsage(payload: unknown, nowSec: number): QuotaWindow | null {
     if (typeof payload !== 'object' || payload === null) return null
-    const planUsage = (payload as Record<string, unknown>).planUsage
+    const period = payload as Record<string, unknown>
+    const planUsage = period.planUsage
     if (typeof planUsage !== 'object' || planUsage === null) return null
     const entry = planUsage as Record<string, unknown>
-    const resetMs = Number((payload as Record<string, unknown>).billingCycleEnd)
+    const resetMs = Number(period.billingCycleEnd)
+    const source = cursorSource(Number(period.billingCycleStart), resetMs)
     const resetsAt = Number.isFinite(resetMs) && resetMs > 0 ? Math.floor(resetMs / 1000) : null
 
     const limit = typeof entry.limit === 'number' ? entry.limit : Number.NaN
@@ -81,7 +93,7 @@ export function parseCursorMonthlyUsage(payload: unknown, nowSec: number): Quota
     if (poolPercent !== undefined && Number.isFinite(poolPercent) && poolPercent >= 0 && poolPercent <= 100) {
         const percent = clampPercent(Math.round(poolPercent * 100) / 100)
         return {
-            source: CURSOR_MONTHLY_SOURCE,
+            source,
             usedPercent: percent,
             weightedPercent: percent,
             ...(usedCents !== undefined ? { usedCents } : {}),
@@ -94,7 +106,7 @@ export function parseCursorMonthlyUsage(payload: unknown, nowSec: number): Quota
     if (usedCents !== undefined && limitCents !== undefined && limitCents > 0) {
         const rawPercent = clampPercent(Math.round((usedCents / limitCents) * 10_000) / 100)
         return {
-            source: CURSOR_MONTHLY_SOURCE,
+            source,
             usedPercent: rawPercent,
             usedCents,
             limitCents,
@@ -128,7 +140,7 @@ export async function collectCursorQuota(nowSec: number, env: NodeJS.ProcessEnv 
         if (!response.ok) {
             return {
                 kind: 'unavailable',
-                source: CURSOR_MONTHLY_SOURCE,
+                source: 'cursor',
                 reason: response.status === 401 || response.status === 403 ? 'auth_expired' : 'unavailable',
                 detail: `HTTP ${response.status}`
             }
@@ -136,12 +148,12 @@ export async function collectCursorQuota(nowSec: number, env: NodeJS.ProcessEnv 
         const payload = await response.json()
         // The CLI may disappear while the account request is in flight.
         if (!getAgentAvailability('cursor', env).available) return { kind: 'skipped' }
-        const quotaWindow = parseCursorMonthlyUsage(payload, nowSec)
+        const quotaWindow = parseCursorUsage(payload, nowSec)
         if (!quotaWindow) {
-            return { kind: 'unavailable', source: CURSOR_MONTHLY_SOURCE, reason: 'unavailable', detail: 'planUsage not found in response' }
+            return { kind: 'unavailable', source: 'cursor', reason: 'unavailable', detail: 'planUsage not found in response' }
         }
         return { kind: 'ok', windows: [quotaWindow] }
     } catch (error) {
-        return { kind: 'unavailable', source: CURSOR_MONTHLY_SOURCE, reason: 'unavailable', detail: errorMessage(error) }
+        return { kind: 'unavailable', source: 'cursor', reason: 'unavailable', detail: errorMessage(error) }
     }
 }

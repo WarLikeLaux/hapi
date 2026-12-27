@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { collectCursorQuota, parseCursorMonthlyUsage, cursorAuthPaths, CURSOR_MONTHLY_SOURCE } from './cursor'
+import { collectCursorQuota, parseCursorUsage, cursorAuthPaths } from './cursor'
 
 const state = vi.hoisted(() => ({ home: '' }))
 vi.mock('node:os', async (importOriginal) => {
@@ -25,13 +25,36 @@ describe('cursorAuthPaths', () => {
     })
 })
 
-describe('parseCursorMonthlyUsage', () => {
+describe('parseCursorUsage', () => {
+    it('uses the entire seven-day cycle even when only hours remain', () => {
+        expect(parseCursorUsage({
+            billingCycleStart: '1798195731916', billingCycleEnd: '1798800531916',
+            planUsage: { autoPercentUsed: 0.3900325 }
+        }, 1798796931)).toEqual({
+            source: 'cursor:weekly', usedPercent: 0.39, weightedPercent: 0.39,
+            resetsAt: 1798800531, measuredAt: 1798796931
+        })
+    })
+
+    it.each([28, 29, 30, 31])('keeps a %i-day period monthly even in its final week', (days) => {
+        expect(parseCursorUsage({
+            billingCycleStart: CYCLE_END_MS - days * 86_400_000, billingCycleEnd: CYCLE_END_MS,
+            planUsage: { limit: 2000, remaining: 500 }
+        }, NOW_SEC)).toMatchObject({ source: 'cursor:monthly', usedPercent: 75 })
+    })
+
+    it.each([undefined, 'invalid', CYCLE_END_MS - 14 * 86_400_000])('does not guess a period from start %s', (start) => {
+        expect(parseCursorUsage({
+            billingCycleStart: start, billingCycleEnd: CYCLE_END_MS, planUsage: { autoPercentUsed: 15 }
+        }, NOW_SEC)).toMatchObject({ source: 'cursor', usedPercent: 15, resetsAt: CYCLE_END_MS / 1000 })
+    })
+
     it('sends the raw percent from cents math', () => {
-        expect(parseCursorMonthlyUsage({
+        expect(parseCursorUsage({
             billingCycleEnd: String(CYCLE_END_MS),
             planUsage: { limit: 2000, remaining: 500 }
         }, NOW_SEC)).toEqual({
-            source: CURSOR_MONTHLY_SOURCE,
+            source: 'cursor',
             usedPercent: 75,
             usedCents: 1500,
             limitCents: 2000,
@@ -41,11 +64,11 @@ describe('parseCursorMonthlyUsage', () => {
     })
 
     it('calculates used cents from totalSpend when remaining is absent', () => {
-        expect(parseCursorMonthlyUsage({
+        expect(parseCursorUsage({
             billingCycleEnd: String(CYCLE_END_MS),
             planUsage: { limit: 2000, totalSpend: 323 }
         }, NOW_SEC)).toEqual({
-            source: CURSOR_MONTHLY_SOURCE,
+            source: 'cursor',
             usedPercent: 16.15,
             usedCents: 323,
             limitCents: 2000,
@@ -55,7 +78,7 @@ describe('parseCursorMonthlyUsage', () => {
     })
 
     it('matches user response with autoPercentUsed pool percentage', () => {
-        expect(parseCursorMonthlyUsage({
+        expect(parseCursorUsage({
             billingCycleEnd: '1792523976000',
             planUsage: {
                 totalSpend: 323,
@@ -66,7 +89,7 @@ describe('parseCursorMonthlyUsage', () => {
                 totalPercentUsed: 0.6835978835978836
             }
         }, NOW_SEC)).toEqual({
-            source: CURSOR_MONTHLY_SOURCE,
+            source: 'cursor',
             usedPercent: 0.72,
             weightedPercent: 0.72,
             usedCents: 323,
@@ -77,22 +100,22 @@ describe('parseCursorMonthlyUsage', () => {
     })
 
     it('omits cents fields in the percent fallback', () => {
-        const quotaWindow = parseCursorMonthlyUsage({ billingCycleEnd: '0', planUsage: { autoPercentUsed: 30 } }, NOW_SEC)
-        expect(quotaWindow).toEqual({ source: CURSOR_MONTHLY_SOURCE, usedPercent: 30, weightedPercent: 30, resetsAt: null, measuredAt: NOW_SEC })
+        const quotaWindow = parseCursorUsage({ billingCycleEnd: '0', planUsage: { autoPercentUsed: 30 } }, NOW_SEC)
+        expect(quotaWindow).toEqual({ source: 'cursor', usedPercent: 30, weightedPercent: 30, resetsAt: null, measuredAt: NOW_SEC })
         expect(quotaWindow?.usedCents).toBeUndefined()
         expect(quotaWindow?.limitCents).toBeUndefined()
     })
 
     it('treats the unlimited sentinel as unusable cents data', () => {
-        const quotaWindow = parseCursorMonthlyUsage({ planUsage: { limit: 2147483647, remaining: 1, autoPercentUsed: 10 } }, NOW_SEC)
+        const quotaWindow = parseCursorUsage({ planUsage: { limit: 2147483647, remaining: 1, autoPercentUsed: 10 } }, NOW_SEC)
         expect(quotaWindow?.usedPercent).toBe(10)
     })
 
     it('returns null on malformed payloads', () => {
-        expect(parseCursorMonthlyUsage(null, NOW_SEC)).toBeNull()
-        expect(parseCursorMonthlyUsage({}, NOW_SEC)).toBeNull()
-        expect(parseCursorMonthlyUsage({ planUsage: {} }, NOW_SEC)).toBeNull()
-        expect(parseCursorMonthlyUsage({ planUsage: { totalPercentUsed: 150 } }, NOW_SEC)).toBeNull()
+        expect(parseCursorUsage(null, NOW_SEC)).toBeNull()
+        expect(parseCursorUsage({}, NOW_SEC)).toBeNull()
+        expect(parseCursorUsage({ planUsage: {} }, NOW_SEC)).toBeNull()
+        expect(parseCursorUsage({ planUsage: { totalPercentUsed: 150 } }, NOW_SEC)).toBeNull()
     })
 })
 
@@ -111,13 +134,13 @@ describe('collectCursorQuota', () => {
             chmodSync(executable, 0o755)
         }
         const fetchMock = vi.fn().mockImplementation(async () => new Response(JSON.stringify({
-            billingCycleEnd: String(CYCLE_END_MS), planUsage: { autoPercentUsed: 0 }
+            billingCycleStart: CYCLE_END_MS - 7 * 86_400_000, billingCycleEnd: String(CYCLE_END_MS), planUsage: { autoPercentUsed: 0 }
         })))
         vi.stubGlobal('fetch', fetchMock)
         try {
             install()
             expect(await collectCursorQuota(NOW_SEC, env)).toEqual({
-                kind: 'ok', windows: [{ source: CURSOR_MONTHLY_SOURCE, usedPercent: 0,
+                kind: 'ok', windows: [{ source: 'cursor:weekly', usedPercent: 0,
                     weightedPercent: 0, resetsAt: CYCLE_END_MS / 1000, measuredAt: NOW_SEC }]
             })
             rmSync(executable)
@@ -129,7 +152,7 @@ describe('collectCursorQuota', () => {
             install()
             fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ planUsage: { autoPercentUsed: 27 } })))
             expect(await collectCursorQuota(NOW_SEC + 600, env)).toEqual({
-                kind: 'ok', windows: [{ source: CURSOR_MONTHLY_SOURCE, usedPercent: 27,
+                kind: 'ok', windows: [{ source: 'cursor', usedPercent: 27,
                     weightedPercent: 27, resetsAt: null, measuredAt: NOW_SEC + 600 }]
             })
 

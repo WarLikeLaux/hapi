@@ -30,11 +30,18 @@ export function quotaLight(usedPercent: number): 'green' | 'yellow' | 'red' {
 /** Display order across providers: codex → Antigravity → OpenCode → Cursor → MiniMax. */
 const PROVIDER_ORDER: Record<string, number> = { codex: 0, agy: 2, opencode: 3, cursor: 4, minimax: 100 }
 
+const WINDOW_ORDER: Record<string, number> = { '5h': 0, weekly: 1, monthly: 2 }
+
 export function sortQuotaWindows<T extends { source: string }>(windows: T[]): T[] {
     return [...windows].sort((a, b) => {
-        const providerA = PROVIDER_ORDER[quotaSourceParts(a.source).provider] ?? 90
-        const providerB = PROVIDER_ORDER[quotaSourceParts(b.source).provider] ?? 90
-        return providerA !== providerB ? providerA - providerB : a.source.localeCompare(b.source)
+        const left = quotaSourceParts(a.source)
+        const right = quotaSourceParts(b.source)
+        if (left.provider === right.provider && left.account === right.account) {
+            return (WINDOW_ORDER[left.window] ?? 90) - (WINDOW_ORDER[right.window] ?? 90)
+                || left.window.localeCompare(right.window)
+        }
+        return (PROVIDER_ORDER[left.provider] ?? 90) - (PROVIDER_ORDER[right.provider] ?? 90)
+            || a.source.localeCompare(b.source)
     })
 }
 

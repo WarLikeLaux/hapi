@@ -1,7 +1,9 @@
+import type { QuotaWindow } from '@hapi/protocol/quotas'
 import { clampPercent, errorMessage, type CollectorResult } from '../types'
 import { resolveOpencodeQuotaAuth } from './opencodeAuth'
 
-const OPENCODE_MONTHLY_SOURCE = 'opencode:monthly'
+const PERIODS = ['weekly', 'monthly'] as const
+type Usage = { status?: unknown; percent?: unknown; resetsAt?: unknown }
 const OPENCODE_USAGE_URL = 'https://opencode.ai/zen/go/v1/usage'
 
 /** The monthly reset marks the usage period boundary, not subscription cancellation. */
@@ -14,7 +16,7 @@ export async function collectOpencodeQuota(
         const auth = await resolveOpencodeQuotaAuth(nowSec, env)
         if (!auth) return { kind: 'skipped' }
         if (auth.kind === 'unavailable') {
-            return { ...auth, source: OPENCODE_MONTHLY_SOURCE, reason: 'unavailable' }
+            return { ...auth, source: 'opencode', reason: 'unavailable' }
         }
         const response = await fetchImpl(OPENCODE_USAGE_URL, {
             headers: {
@@ -34,30 +36,32 @@ export async function collectOpencodeQuota(
                 : null
             return {
                 kind: 'unavailable',
-                source: OPENCODE_MONTHLY_SOURCE,
+                source: 'opencode',
                 reason: failure?.error?.code === 'api_key_expired' ? 'auth_expired' : 'unavailable',
                 detail: auth.kind === 'console' && response.status === 401 ? 'Console sign-in required' : `HTTP ${response.status}`
             }
         }
         const payload = await response.json() as {
-            usage?: { monthly?: { status?: unknown; percent?: unknown; resetsAt?: unknown } }
+            usage?: Partial<Record<typeof PERIODS[number], Usage>>
         } | null
-        const monthly = payload?.usage?.monthly
-        if (!monthly || !['ok', 'rate-limited'].includes(String(monthly.status))
-            || typeof monthly.percent !== 'number' || !Number.isFinite(monthly.percent)) {
-            return { kind: 'unavailable', source: OPENCODE_MONTHLY_SOURCE, reason: 'unavailable', detail: 'Monthly usage not reported' }
-        }
-        const resetMs = typeof monthly.resetsAt === 'string' ? Date.parse(monthly.resetsAt) : NaN
-        return {
-            kind: 'ok',
-            windows: [{
-                source: OPENCODE_MONTHLY_SOURCE,
-                usedPercent: clampPercent(monthly.percent),
+        const windows: QuotaWindow[] = []
+        for (const period of PERIODS) {
+            const usage = payload?.usage?.[period]
+            if (!usage || (usage.status !== 'ok' && usage.status !== 'rate-limited')
+                || typeof usage.percent !== 'number' || !Number.isFinite(usage.percent)) continue
+            const resetMs = typeof usage.resetsAt === 'string' ? Date.parse(usage.resetsAt) : NaN
+            windows.push({
+                source: `opencode:${period}`,
+                usedPercent: clampPercent(usage.percent),
                 resetsAt: Number.isFinite(resetMs) ? Math.floor(resetMs / 1000) : null,
                 measuredAt: nowSec
-            }]
+            })
         }
+        if (!windows.length) {
+            return { kind: 'unavailable', source: 'opencode', reason: 'unavailable', detail: 'No weekly or monthly usage reported' }
+        }
+        return { kind: 'ok', windows }
     } catch (error) {
-        return { kind: 'unavailable', source: OPENCODE_MONTHLY_SOURCE, reason: 'unavailable', detail: errorMessage(error) }
+        return { kind: 'unavailable', source: 'opencode', reason: 'unavailable', detail: errorMessage(error) }
     }
 }
