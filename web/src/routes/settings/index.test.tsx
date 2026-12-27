@@ -230,6 +230,7 @@ vi.mock('@/lib/app-context', () => ({
         api: { getHubSettings, updateHubSettings, getUsageSummary },
         baseUrl: context.baseUrl,
         token: context.token,
+        unreadChatsCount: 3,
     }),
 }))
 
@@ -375,6 +376,14 @@ describe('responsive settings pages', () => {
         renderPage(<SettingsHubPage />)
         fireEvent.click(screen.getByRole('button', { name: /General/ }))
         expect(navigate).toHaveBeenCalledWith({ to: '/settings/general' })
+    })
+
+    it('opens messenger chats with their unread count separately from agent chat preferences', () => {
+        renderPage(<SettingsHubPage />)
+        fireEvent.click(screen.getByRole('button', { name: 'Chat Send message' }))
+        expect(navigate).toHaveBeenCalledWith({ to: '/settings/chat' })
+        fireEvent.click(screen.getByRole('button', { name: 'Messenger chats Connect and choose chats 3' }))
+        expect(navigate).toHaveBeenLastCalledWith({ to: '/chats' })
     })
 
     it('hides Hub storage from tenant namespaces', () => {

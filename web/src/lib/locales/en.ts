@@ -1545,6 +1545,7 @@ export default {
   'common.back': 'Back',
   'settings.title': 'Settings',
   'settings.ownerOnly': 'Only the hub owner can view this page.',
+  'settings.messengers.title': 'Messenger chats',
   'settings.hub.description': 'Choose a category to adjust HAPI to your workflow.',
   'settings.hub.voice.summary': 'Voice, language, and behavior',
   'settings.general.title': 'General',

@@ -193,7 +193,7 @@ function AppInner() {
         const backButton = tg?.BackButton
         if (!backButton) return
 
-        if (pathname === '/' || pathname === '/sessions' || pathname === '/chats') {
+        if (pathname === '/' || pathname === '/sessions') {
             backButton.offClick(goBack)
             backButton.hide()
             return
@@ -269,15 +269,18 @@ function AppInner() {
         enabled: Boolean(api && token),
     })
     const lastSeenVersion = useSessionLastSeenVersion()
+    const unreadChatsCount = useMemo(
+        () => countUnreadConversations(externalConversationsQuery.data ?? []),
+        [externalConversationsQuery.data]
+    )
     const unreadCount = useMemo(() => {
         if (!api || !token) {
             return 0
         }
         const lastSeenById = getSessionLastSeenSnapshot()
         const unreadSessionsCount = countUnreadSessions(sessionsForBadges, lastSeenById, getSessionManualUnreadSnapshot(sessionsForBadges))
-        const unreadChatsCount = countUnreadConversations(externalConversationsQuery.data ?? [])
         return unreadSessionsCount + unreadChatsCount
-    }, [api, token, sessionsForBadges, lastSeenVersion, externalConversationsQuery.data])
+    }, [api, token, sessionsForBadges, lastSeenVersion, unreadChatsCount])
     const chatMatch = matchRoute({ to: '/chats/$conversationId' })
         || matchRoute({ to: '/sessions/chats/$conversationId' })
     const activeConversation = chatMatch && api && token
@@ -673,7 +676,7 @@ function AppInner() {
     }
 
     return (
-        <AppContextProvider value={{ api, token, baseUrl, titleSuggestionAvailable, isHubConnected: globalSubscriptionId !== null }}>
+        <AppContextProvider value={{ api, token, baseUrl, unreadChatsCount, titleSuggestionAvailable, isHubConnected: globalSubscriptionId !== null }}>
             <VoiceProvider>
                 <ClaudeGlmBrandingSync />
                 <SyncingBanner isSyncing={revealSyncing} />
