@@ -81,6 +81,7 @@ type OpencodeRemoteLauncherOptions = {
     // call (and summary lookup) settles, so a cancelled request's result
     // doesn't surface for an action the user no longer expects a reply from.
     isLocalIdCancelled?: (localId: string) => boolean;
+    onAcpExit?: () => void;
     // Called only after /clear reaches its FIFO position *and* this
     // launcher has disconnected its OpenCode backend. The caller then performs
     // the source lifecycle cleanup before requesting the fresh process.
@@ -137,6 +138,7 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
     private baseUrl: string | null = null;
     private permissionHandler: OpencodePermissionHandler | null = null;
     private happyServer: { stop: () => void } | null = null;
+    private childExited = false;
     // Becomes true when the FIFO loop reaches /clear. Its callback is deferred
     // until cleanup() completes so a failed OpenCode disconnect cannot create a
     // replacement while the source backend may still be live.
@@ -202,10 +204,12 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
     }
 
     public async launch(): Promise<RemoteLauncherExitReason> {
-        return this.start({
+        const reason = await this.start({
             onExit: () => this.handleExitFromUi(),
             onSwitchToLocal: () => this.handleSwitchFromUi()
         });
+        if (this.childExited) throw new Error('OpenCode stopped unexpectedly');
+        return reason;
     }
 
     protected async createDisplay(context: RemoteLauncherDisplayContext): Promise<React.ReactElement> {
@@ -228,8 +232,13 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
         // binds its internal HTTP API to a random loopback port it exposes
         // nowhere (verified 2026-10-15), so the spawn strategy and the
         // baseUrl discovery differ per major version. Detected once per
-        // session; any detection failure falls back to the v1 path.
-        this.majorVersion = await detectOpencodeFlavorVersion();
+        // session. A timeout does not imply a v1 installation.
+        try {
+            this.majorVersion = await detectOpencodeFlavorVersion();
+        } catch (error) {
+            this.surfaceAgentError(error instanceof Error ? error.message : String(error));
+            throw error;
+        }
         const isV2 = this.majorVersion === 'v2';
         this.useV2AcpUpdates = isV2 && !shouldDiscoverOpencodeV2Rest();
 
@@ -270,6 +279,14 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
             this.handleAcpStderrError(error);
         });
 
+        backend.setExitListener(() => {
+            this.childExited = true;
+            this.options.onAcpExit?.();
+            if (this.activeAcpSessionId || session.sessionId) session.client.holdUndeliveredOnEnd();
+            this.compactAbortController?.abort();
+            this.steerWindow?.abort();
+            void this.requestExit('exit', () => this.abortController.abort());
+        });
         await backend.initialize();
 
         const resumeSessionId = session.sessionId;
@@ -1198,7 +1215,10 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
             if (this.clearRequested) await this.options.onClearCleanupFailed?.();
             throw failures.length === 1 ? failures[0] : new AggregateError(failures, 'OpenCode cleanup failed');
         }
-        if (this.clearRequested) await this.options.onClearCleanupComplete?.();
+        if (this.clearRequested) {
+            if (this.childExited) await this.options.onClearCleanupFailed?.();
+            else await this.options.onClearCleanupComplete?.();
+        }
 
         // Signal the runner only after the native backend is gone. If an
         // awaited teardown above fails, RemoteLauncherBase propagates that

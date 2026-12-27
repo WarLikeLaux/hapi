@@ -41,6 +41,7 @@ export type RootHost = {
     directory: string; generation: string; endpoint: string; token?: string;
     settingsFor(threadId: string): Record<string, unknown> | undefined;
     create(method: 'thread/start' | 'thread/fork', params: Record<string, unknown>, parent?: SharedCodexRoot): Promise<SharedCodexRoot>;
+    confirmPendingArchive?(root: SharedCodexRoot): boolean;
     end(root: SharedCodexRoot, nativeArchive?: boolean): Promise<void>;
 };
 const SettingsSchema = z.object({
@@ -120,12 +121,16 @@ export class SharedCodexRoot {
         // The Hub can cache the first picker request before activate() registers controls.
         this.session.rpcHandlerManager.registerHandler(RPC_METHODS.ListSkills, () => this.listSessionSkills());
         this.client.setNotificationHandler((method, params) => {
+            if (this.closed) return;
             let completedTurnId: string | undefined;
             if (method === 'serverRequest/resolved') {
                 this.permissions?.resolved(string(record(params).threadId) ?? '', record(params).requestId); return;
             }
             if (method === 'thread/settings/updated' && record(params).threadId === this.threadId) this.acceptSettings(record(record(params).threadSettings));
             if (record(params).threadId === this.threadId) {
+                // An in-flight stop must not wait behind an unrelated projection RPC.
+                // Standalone archives still follow the normal notification order.
+                if (method === 'thread/archived' && this.threadId && this.host.confirmPendingArchive?.(this)) return;
                 if (method === 'turn/started') {
                     this.turnRevision++; this.currentTurn = string(record(record(params).turn).id); this.interrupted = false;
                     if (this.currentTurn) this.latestTurn = { id: this.currentTurn, status: 'inProgress' };
@@ -278,6 +283,8 @@ export class SharedCodexRoot {
             if (candidate === this.threadId) return true;
             visited.add(candidate);
             if (!this.ancestry.has(candidate)) {
+                // During teardown only the cached parent chain can prove ownership.
+                if (this.closed) return false;
                 try {
                     const thread = record(record(await this.client.request('thread/read', { threadId: candidate, includeTurns: false })).thread);
                     this.ancestry.set(candidate, string(thread.parentThreadId) ?? null);
@@ -311,7 +318,7 @@ export class SharedCodexRoot {
             const state = this.queue.state(answerId);
             return state === 'queued' || state === 'consumed'
                 ? parseAsyncQuestionAnswer(inputText(this.queue.input(answerId)))?.answers : undefined;
-        }, async () => record(await this.client.request('thread/read', { threadId, includeTurns: false })).thread);
+        }, async () => this.closed ? undefined : record(await this.client.request('thread/read', { threadId, includeTurns: false })).thread);
         if (newThread) this.projection.seedFreshUsage();
         this.session.updateMetadata(metadata => ({ ...withNativeSessionId(metadata, 'codex', threadId), capabilities: {
             ...metadata.capabilities, concurrentClients: true, terminal: true,
@@ -434,7 +441,7 @@ export class SharedCodexRoot {
         this.publishPlan();
     }
     private async notification(method: string, params: unknown, modelAtReceipt?: string, receivedAt = Date.now(), tierAtReceipt?: string, completedTurnId?: string): Promise<void> {
-        if (!this.threadId || this.closed) return;
+        if (!this.threadId || !this.projection) return;
         const p = record(params);
         if (method === 'thread/started') {
             const thread = record(p.thread); const id = string(thread.id);
@@ -445,7 +452,7 @@ export class SharedCodexRoot {
             if (!await this.ownsThread(eventThread)) return;
             let projection = this.children.get(eventThread);
             if (!projection) {
-                projection = new SharedCodexProjection(this.session, eventThread, async () => {}, this.threadId, undefined, async () => record(await this.client.request('thread/read', { threadId: eventThread, includeTurns: false })).thread);
+                projection = new SharedCodexProjection(this.session, eventThread, async () => {}, this.threadId, undefined, async () => this.closed ? undefined : record(await this.client.request('thread/read', { threadId: eventThread, includeTurns: false })).thread);
                 this.children.set(eventThread, projection);
             }
             if (!this.publishInitialHistory && !this.lazyHistory() && ['turn/started', 'turn/completed'].includes(method)) {
@@ -467,11 +474,12 @@ export class SharedCodexRoot {
                 this.notice(reason ? `${blocked}: ${reason}` : `${blocked}.`);
             }
         }
+        if (this.closed) return this.projection.notification(method, params, modelAtReceipt, receivedAt, tierAtReceipt);
         const suppressCapacityError = await this.handleCapacityNotification(method, params);
         if (method === 'thread/name/updated' && (typeof p.threadName === 'string' || p.threadName === null)) {
             const name = p.threadName ?? undefined; this.session.updateMetadata(metadata => ({ ...metadata, name }));
         }
-        if (method === 'thread/archived') { await this.host.end(this, false); return; }
+        if (method === 'thread/archived' && p.threadId === this.threadId) { await this.host.end(this, false); return; }
         // Process these in notification order: queue removal can precede turn/started.
         // Older unknown input must not acquire a later turn's compaction status.
         if (method === 'turn/started') {
@@ -1161,7 +1169,19 @@ export class SharedCodexRoot {
         if (command === '/clear' || command === '/new') {
             const child = await this.newConversation(); this.notice(`New conversation: /sessions/${child.session.sessionId}`); return null;
         }
-        if (command === '/compact') { await this.client.request('thread/compact/start', { threadId: this.threadId }); return null; }
+        if (command === '/compact') {
+            // Codex aborts the running task when compaction starts, so refuse
+            // while it is busy, as its own terminal does. Reading the queue
+            // first also catches a turn that is just starting. After an
+            // interrupt Codex holds the queue, so waiting input is not work.
+            const queued = await this.queue.list();
+            if (this.currentTurn || (queued.length > 0 && !this.interrupted)) {
+                this.notice('Codex is still working; /compact was not run. Send it again when the current turn and queued messages finish.');
+                return null;
+            }
+            await this.client.request('thread/compact/start', { threadId: this.threadId });
+            return null;
+        }
         if (command === '/exit') { this.notice('/exit closes a native terminal, not this Web view. Use End session to archive this conversation.'); return null; }
         if (!command.startsWith('/')) return text;
         const slash = resolveCodexSlashCommand(text, { commands: await listSlashCommands('codex', this.bootstrap.workingDirectory),

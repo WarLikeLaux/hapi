@@ -17,6 +17,7 @@ import {
     AgentAvailabilityResponseSchema,
     AgentQuotasResponseSchema,
     CursorChatStoreStatusSchema,
+    ClaudeTranscriptStatusSchema,
     ListCodexSessionsRpcResponseSchema,
     ListOpencodeSessionsRpcResponseSchema,
     ListPiSessionsRpcResponseSchema,
@@ -37,6 +38,7 @@ import type {
     CursorModelSummary,
     CursorModelsResponse,
     CursorChatStoreStatus,
+    ClaudeTranscriptStatus,
     DeleteUploadResponse,
     DirectoryEntry,
     DshModelsResponse,
@@ -81,7 +83,7 @@ import type {
     WorkspaceRipgrepRequest
 } from '@hapi/protocol/apiTypes'
 import type { Server } from 'socket.io'
-import type { RpcRegistry } from '../socket/rpcRegistry'
+import { rpcKey, type RpcRegistry, type RpcScope } from '../socket/rpcRegistry'
 
 const MODEL_LIST_RPC_TIMEOUT_MS = 120_000
 // Resuming a large agent session can spend substantial time replaying its
@@ -164,6 +166,7 @@ export type RpcArchiveCodexSessionResponse = ArchiveCodexSessionRpcResponse
 export type RpcCursorModel = CursorModelSummary
 export type RpcListCursorModelsResponse = CursorModelsResponse
 export type RpcCursorChatStoreStatus = CursorChatStoreStatus
+export type RpcClaudeTranscriptStatus = ClaudeTranscriptStatus
 export type RpcOpencodeModel = OpencodeModelSummary
 export type RpcListOpencodeModelsResponse = OpencodeModelsResponse
 export type RpcListOpencodeModelVariantsResponse = OpencodeModelVariantsResponse
@@ -243,7 +246,7 @@ export class RpcGateway {
     }
 
     canStopSession(sessionId: string): boolean {
-        const socketId = this.rpcRegistry.getSocketIdForMethod(`${sessionId}:${RPC_METHODS.KillSession}`)
+        const socketId = this.rpcRegistry.getSocketIdForMethod(rpcKey('session', sessionId, `${sessionId}:${RPC_METHODS.KillSession}`))
         return socketId !== null && this.io.of('/cli').sockets.has(socketId)
     }
 
@@ -553,6 +556,20 @@ export class RpcGateway {
             { workspacePath, cursorSessionId, homeDir }
         )
         return CursorChatStoreStatusSchema.parse(result)
+    }
+
+    async getClaudeTranscriptStatus(
+        machineId: string,
+        workspacePath: string,
+        claudeSessionId: string,
+        homeDir?: string
+    ): Promise<RpcClaudeTranscriptStatus> {
+        const result = await this.machineRpc(
+            machineId,
+            RPC_METHODS.ClaudeTranscriptStatus,
+            { workspacePath, claudeSessionId, homeDir }
+        )
+        return ClaudeTranscriptStatusSchema.parse(result)
     }
 
     async stopRunner(machineId: string): Promise<void> {
@@ -993,7 +1010,7 @@ export class RpcGateway {
         timeoutMs: number = DEFAULT_RPC_TIMEOUT_MS,
         signal?: AbortSignal
     ): Promise<unknown> {
-        return await this.rpcCall(`${sessionId}:${method}`, params, timeoutMs, signal)
+        return await this.rpcCall('session', sessionId, `${sessionId}:${method}`, params, timeoutMs, signal)
     }
 
     private async machineRpc(
@@ -1003,11 +1020,11 @@ export class RpcGateway {
         timeoutMs: number = DEFAULT_RPC_TIMEOUT_MS,
         signal?: AbortSignal
     ): Promise<unknown> {
-        return await this.rpcCall(`${machineId}:${method}`, params, timeoutMs, signal)
+        return await this.rpcCall('machine', machineId, `${machineId}:${method}`, params, timeoutMs, signal)
     }
 
-    private async rpcCall(method: string, params: unknown, timeoutMs: number = DEFAULT_RPC_TIMEOUT_MS, signal?: AbortSignal): Promise<unknown> {
-        const socketId = this.rpcRegistry.getSocketIdForMethod(method)
+    private async rpcCall(scope: RpcScope, targetId: string, method: string, params: unknown, timeoutMs: number = DEFAULT_RPC_TIMEOUT_MS, signal?: AbortSignal): Promise<unknown> {
+        const socketId = this.rpcRegistry.getSocketIdForMethod(rpcKey(scope, targetId, method))
         if (!socketId) {
             throw new RpcTargetMissingError(method, 'handler-not-registered')
         }

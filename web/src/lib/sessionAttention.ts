@@ -5,6 +5,7 @@ import {
     getNotifyBlockReason
 } from '@hapi/protocol'
 import type { SessionSummary } from '@/types/api'
+import { getSessionLastSeenAt, getSessionManualUnreadAt } from '@/lib/sessionLastSeen'
 
 export type SessionAttention =
     | { kind: 'permission' }
@@ -40,6 +41,13 @@ export function sessionIsUnread(
 
 export function hasApprovalNotification(session: SessionSummary): boolean {
     return session.active && !session.metadata?.muted && session.pendingRequestKinds?.includes('permission') === true
+}
+
+export function isSessionUnreadInList(summary: SessionSummary): boolean {
+    return sessionIsUnread(summary, {
+        lastSeenAt: getSessionLastSeenAt(summary.id),
+        manualUnreadAt: getSessionManualUnreadAt(summary.id, summary.readState)
+    })
 }
 
 export function classifySessionAttention(

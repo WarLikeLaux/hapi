@@ -15,6 +15,10 @@ vi.mock('html2canvas-pro', () => ({
 }))
 
 const snapshots = [{
+    html: '<div><div data-hapi-collapsible="true" class="max-h-60 overflow-hidden">long prompt</div></div>',
+    text: 'long prompt',
+    role: 'user' as const,
+}, {
     html: `
         <div data-hapi-message-role="assistant">
             <div data-hapi-generated-media-id="generated-1" data-hapi-generated-media-file-name="fixture.zip">
@@ -224,6 +228,8 @@ describe('ShareTurnDialog generated-file lifecycle', () => {
         const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click')
         const view = renderDialog(getGeneratedMediaBlob)
 
+        fireEvent.click(await screen.findByRole('switch', { checked: true }))
+        expect((await screen.findByText('long prompt')).className).toBe('')
         fireEvent.click(await screen.findByRole('button', { name: 'Prepare download' }))
         await waitFor(() => expect(getGeneratedMediaBlob).toHaveBeenCalledWith('generated-1'))
 
@@ -250,6 +256,7 @@ describe('ShareTurnDialog generated-file lifecycle', () => {
         expect(anchorClick).not.toHaveBeenCalled()
     })
 })
+
 describe('inlineBlobImageSources', () => {
     it('replaces blob sources with data URLs and reuses duplicate conversions', async () => {
         const root = document.createElement('div')

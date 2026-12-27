@@ -339,6 +339,7 @@ export class SharedCodexProjection {
                             || (isPoint && metadata?.conversationHistoryPoints?.[id] !== true)) {
                             this.publishHistoryMetadata(true);
                         }
+                        if (receivedAt !== undefined && !fromHistory && !isPoint) this.generation.noteSteer(turnId, id, receivedAt);
                     }
                 }
             }

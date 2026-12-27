@@ -125,6 +125,8 @@ import {
 } from '@/lib/sessionContexts'
 import { DEFAULT_SESSION_PREVIEW_LIMIT, useSessionPreviewLimit } from '@/hooks/useSessionPreviewLimit'
 import { useSessionListStatusMode } from '@/hooks/useSessionListStatusMode'
+import { useOnlineMachinesOnly } from '@/hooks/useOnlineMachinesOnly'
+import type { MachineListState } from '@/hooks/queries/useMachines'
 import { useShowActiveSessionsOnly } from '@/hooks/useShowActiveSessionsOnly'
 import { usePinInProgressSessions } from '@/hooks/usePinInProgressSessions'
 import { useShowProjectGroups } from '@/hooks/useShowProjectGroups'
@@ -1994,6 +1996,9 @@ export function SessionList(props: {
     api: ApiClient | null
     titleSuggestionAvailable?: boolean
     machineLabelsById?: Record<string, string>
+    machineListState?: MachineListState
+    onRetryMachines?: () => Promise<unknown>
+    searchRequest?: number
     machinesById?: Record<string, Machine>
     machineOrder?: readonly string[]
     selectedSessionId?: string | null
@@ -2100,6 +2105,9 @@ export function SessionList(props: {
     }, [blockedDialogSessionId, revealBlockedSessionId, flashBlockedSessionId, pendingBlockedScrollId])
     const { blockedAlertMode } = useBlockedAlertMode()
     const [searchExpanded, setSearchExpanded] = useState(false)
+    useEffect(() => {
+        if (props.searchRequest) setSearchExpanded(true)
+    }, [props.searchRequest])
     const [customStart, setCustomStart] = useState('')
     const [customEnd, setCustomEnd] = useState('')
     const [markAllReadOpen, setMarkAllReadOpen] = useState(false)
@@ -2217,9 +2225,14 @@ export function SessionList(props: {
         return t('machine.unknown')
     }
 
+    const { onlineMachinesOnly } = useOnlineMachinesOnly()
+    const matchesOnlineFilter = useCallback((session: SessionSummary) => {
+        const id = session.metadata?.machineId
+        return !onlineMachinesOnly || Boolean(id && props.machinesById?.[id]?.active)
+    }, [onlineMachinesOnly, props.machinesById])
     const sidebarSessions = useMemo(
-        () => prepareSidebarSessions(props.sessions, selectedSessionId),
-        [props.sessions, selectedSessionId]
+        () => prepareSidebarSessions(props.sessions.filter(matchesOnlineFilter), selectedSessionId),
+        [props.sessions, selectedSessionId, matchesOnlineFilter]
     )
     const projectPreferences = useProjectPreferences(api)
     const { projectFor, aliasFor } = projectPreferences
@@ -2261,9 +2274,9 @@ export function SessionList(props: {
 
     const blockers = useMemo(() => {
         const now = Date.now()
-        return sortSessionsByNewestUserActivity([...sidebarSessions, ...(props.groupedSessions ?? [])]
+        return sortSessionsByNewestUserActivity([...prepareSidebarSessions(props.sessions, selectedSessionId), ...(props.groupedSessions ?? [])]
             .filter(session => sidebarBlocker(session, now)))
-    }, [sidebarSessions, props.groupedSessions])
+    }, [props.sessions, selectedSessionId, props.groupedSessions])
     const blockedIds = useMemo(() => new Set(blockers.map(session => session.id)), [blockers])
     const alertIds = useMemo(() => [...blockedIds], [blockedIds])
     const blockedAlerting = useBlockedArrivalAlert(alertIds, blockedAlertMode, !props.isLoading && readableSessions.length > 0)
@@ -2296,7 +2309,15 @@ export function SessionList(props: {
     const [searchResultSelection, setSearchResultSelection] = useState<'chats' | 'messages' | null>(null)
     // Lifted here so the messages tab badge shows the match count while the
     // chats tab is the active one.
-    const messageSearchState = useMessageSearch(api, excluding ? '' : normalizedQuery)
+    const messageSearch = useMessageSearch(api, excluding ? '' : normalizedQuery)
+    const messageSearchState = useMemo(() => {
+        const { response } = messageSearch
+        if (!onlineMachinesOnly || !response) return messageSearch
+        const ids = new Set(readableSessions.filter(matchesOnlineFilter).map(session => session.id))
+        const sessions = response.sessions.filter(hit => ids.has(hit.sessionId))
+        const hits = response.hits.filter(hit => ids.has(hit.sessionId))
+        return { ...messageSearch, response: { ...response, sessions, hits, total: sessions.reduce((sum, s) => sum + s.count, 0) } }
+    }, [messageSearch, onlineMachinesOnly, matchesOnlineFilter, readableSessions])
     // Fresh messenger chats interleaved between the active sessions. The window
     // is per-device (localStorage); unread chats always stay visible and only
     // already-read chats age out after the grace window.
@@ -2363,12 +2384,13 @@ export function SessionList(props: {
         [showProjectGroups, projectDisplayNames, contextFilteredSessions]
     )
     const presentedChatGroups = useMemo(() => {
-        const byId = new Map((props.groupedSessions ?? []).map(session => [session.id, session]))
+        const byId = new Map((props.groupedSessions ?? []).filter(matchesOnlineFilter).map(session => [session.id, session]))
         return (props.sessionGroups ?? []).map(group => ({
             group,
             state: presentSessionGroup(group, byId, getSessionLastSeenAt, getSessionManualUnreadAt),
-        })).sort((a, b) => b.state.activityAt - a.state.activityAt)
-    }, [props.sessionGroups, props.groupedSessions, lastSeenVersion])
+        })).filter(({ state }) => !onlineMachinesOnly || state.chats.length > 0)
+            .sort((a, b) => b.state.activityAt - a.state.activityAt)
+    }, [props.sessionGroups, props.groupedSessions, lastSeenVersion, onlineMachinesOnly, matchesOnlineFilter])
     const machineFilters = useMemo(() => {
         const sessions = [...sidebarSessions, ...presentedChatGroups.flatMap(({ state }) => state.chats)]
         return sortMachinesByOrder(groupByMachine(sessions, resolveMachineLabel), props.machineOrder ?? [], machine => machine.id)
@@ -2430,11 +2452,11 @@ export function SessionList(props: {
     const blockedCount = blockedSessions.length
     const blockedSectionSessions = useMemo(() => blockedSessions.filter(session => {
         if (session.id === revealBlockedSessionId) return true
-        if (!matchesMachineFilter(session)) return false
+        if (!matchesOnlineFilter(session) || !matchesMachineFilter(session)) return false
         if (session.globalPinned && !isFiltering && !showBlockedOnly) return false
         if (timeRange && !sessionMatchesTimeRange(session, timeRange)) return false
         return !hasTextQuery || sessionMatchesQuery(session, normalizedQuery, resolveMachineLabel(session.metadata?.machineId ?? null), aliasFor) !== excluding
-    }), [blockedSessions, matchesMachineFilter, revealBlockedSessionId, showBlockedOnly, isFiltering, timeRange, hasTextQuery, normalizedQuery, excluding, machineLabelsById, aliasFor])
+    }), [blockedSessions, matchesOnlineFilter, matchesMachineFilter, revealBlockedSessionId, showBlockedOnly, isFiltering, timeRange, hasTextQuery, normalizedQuery, excluding, machineLabelsById, aliasFor])
     const pinnedBlockedIds = useMemo(() => blockedSessions.filter(session => session.globalPinned).map(session => session.id), [blockedSessions])
     const globalPinnedSessions = useMemo(() => {
         const pinned = sortSessionsByUserActivity(
@@ -2720,7 +2742,7 @@ export function SessionList(props: {
             kind: 'session', key: `session:${session.id}`, session,
             sortAt: timeBasis === 'user' ? getSessionUserActivityAt(session) : prioritizeEmpty ? getActiveSessionSortAt(session) : getSessionUnreadActivityAt(session),
         }))
-        const byId = new Map((props.groupedSessions ?? []).map(session => [session.id, session]))
+        const byId = new Map((props.groupedSessions ?? []).filter(matchesOnlineFilter).map(session => [session.id, session]))
         const groupRows = chatGroups.map<Row>(group => ({
             kind: 'group', key: `group:${group.id}`, group,
             sortAt: presentSessionGroup(group, byId, getSessionLastSeenAt, getSessionManualUnreadAt).activityAt,
@@ -3636,6 +3658,14 @@ export function SessionList(props: {
     return (
         <div className="flex min-h-0 w-full flex-1 flex-col">
             <div className="session-list-scrollbar-offset mx-auto w-full max-w-content shrink-0">
+            {onlineMachinesOnly && (props.machineListState === 'error' || props.machineListState === 'stale') ? (
+                <div role="status" className="px-3 py-2 text-sm text-[var(--app-hint)]">
+                    {t(props.machineListState === 'error' ? 'sessions.filter.machinesError' : 'sessions.filter.machinesStale')}
+                    <button type="button" className="ml-2 text-[var(--app-link)]" onClick={() => void props.onRetryMachines?.()}>
+                        {t('button.retry')}
+                    </button>
+                </div>
+            ) : null}
             {showHeaderRow ? (
                 // One toolbar row always. Never flex-wrap: wrapping burned a whole
                 // line on Quest when the icon slab did not fit beside search

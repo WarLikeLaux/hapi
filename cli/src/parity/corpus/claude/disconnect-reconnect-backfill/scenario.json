@@ -36,7 +36,7 @@
         {
           "event": "update-metadata",
           "result": "success",
-          "count": 2
+          "count": 5
         },
         {
           "event": "update-metadata",
@@ -84,6 +84,11 @@
           "event": "update-state",
           "contains": "\"steeringActive\":false",
           "result": "success"
+        },
+        {
+          "event": "update-metadata",
+          "result": "success",
+          "count": 1
         }
       ],
       "settledAlive": {

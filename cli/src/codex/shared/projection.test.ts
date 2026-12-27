@@ -355,6 +355,73 @@ describe('shared history projection', () => {
         } finally { await rm(directory, { recursive: true, force: true }); }
     });
 
+    it('splits the turn at a steered message but not at its own prompt', async () => {
+        const send = vi.fn();
+        const session = { getMetadata: () => ({}), sendAgentMessage: send, sendUserMessage: vi.fn(), updateMetadata: vi.fn() } as unknown as ApiSessionClient;
+        const projection = new SharedCodexProjection(session, 'thread', async () => {});
+        const notify = (method: string, params: object, at: number) =>
+            projection.notification(method, { threadId: 'thread', turnId: 'turn', ...params }, undefined, at);
+        const message = (id: string) => ({ item: { id: `native-${id}`, type: 'userMessage', clientId: id, content: [{ type: 'text', text: id }] } });
+        projection.seedFreshUsage();
+        await notify('turn/started', { turn: { id: 'turn' } }, 1_000);
+        await notify('item/started', message('prompt'), 1_100);
+        await notify('thread/tokenUsage/updated', { tokenUsage: { total: { outputTokens: 40 } } }, 3_000);
+        await notify('item/started', message('steer'), 4_000);
+        await notify('item/completed', message('steer'), 4_100);
+        await notify('thread/tokenUsage/updated', { tokenUsage: { total: { outputTokens: 100 } } }, 5_000);
+        await notify('turn/completed', { turn: { id: 'turn', status: 'completed' } }, 6_000);
+
+        const duration = send.mock.calls.map(([body]) => body).find(body => body.type === 'turn_duration');
+        expect(duration.segments).toEqual([
+            expect.objectContaining({ duration_ms: 3_000, output_tokens: 40 }),
+            expect.objectContaining({ steer_local_id: 'steer', duration_ms: 2_000, output_tokens: 60 })
+        ]);
+    });
+
+    it('does not split a running turn at a steer it only finds in replayed history', async () => {
+        const send = vi.fn();
+        const session = { getMetadata: () => ({}), sendAgentMessage: send, sendUserMessage: vi.fn(), updateMetadata: vi.fn(), updateAgentState: vi.fn() } as unknown as ApiSessionClient;
+        const projection = new SharedCodexProjection(session, 'thread', async () => {});
+        const notify = (method: string, params: object, at: number) =>
+            projection.notification(method, { threadId: 'thread', turnId: 'turn', ...params }, undefined, at);
+        const item = (id: string) => ({ id: `native-${id}`, type: 'userMessage', clientId: id, content: [{ type: 'text', text: id }] });
+        projection.seedFreshUsage();
+        await notify('turn/started', { turn: { id: 'turn' } }, 1_000);
+        await notify('item/started', { item: item('prompt') }, 1_100);
+        await projection.history({ turns: [{ id: 'turn', status: 'inProgress', items: [item('prompt'), item('steer')] }] });
+        await notify('thread/tokenUsage/updated', { tokenUsage: { total: { outputTokens: 100 } } }, 5_000);
+        await notify('turn/completed', { turn: { id: 'turn', status: 'completed' } }, 6_000);
+
+        const duration = send.mock.calls.map(([body]) => body).find(body => body.type === 'turn_duration');
+        expect(duration).toMatchObject({ generationOutputTokens: 100 });
+        expect(duration).not.toHaveProperty('segments');
+    });
+
+    it('emits a steered turn as segments without the pair when no usage baseline exists', async () => {
+        const send = vi.fn();
+        const session = { getMetadata: () => ({}), sendAgentMessage: send, sendUserMessage: vi.fn(), updateMetadata: vi.fn() } as unknown as ApiSessionClient;
+        const projection = new SharedCodexProjection(session, 'thread', async () => {});
+        const notify = (method: string, params: object, at: number) =>
+            projection.notification(method, { threadId: 'thread', turnId: 'turn', ...params }, undefined, at);
+        const message = (id: string) => ({ item: { id: `native-${id}`, type: 'userMessage', clientId: id, content: [{ type: 'text', text: id }] } });
+        // A resumed thread: the first snapshot lands mid-turn, so no baseline.
+        await notify('turn/started', { turn: { id: 'turn' } }, 1_000);
+        await notify('item/started', message('prompt'), 1_100);
+        await notify('thread/tokenUsage/updated', { tokenUsage: { total: { outputTokens: 500 } } }, 3_000);
+        await notify('item/started', message('steer'), 4_000);
+        await notify('thread/tokenUsage/updated', { tokenUsage: { total: { outputTokens: 550 } } }, 5_000);
+        await notify('turn/completed', { turn: { id: 'turn', status: 'completed' } }, 6_000);
+
+        const duration = send.mock.calls.map(([body]) => body).find(body => body.type === 'turn_duration');
+        expect(duration).toMatchObject({ turn_id: 'turn', durationMs: 5_000 });
+        expect(duration).not.toHaveProperty('generationMs');
+        expect(duration).not.toHaveProperty('generationOutputTokens');
+        expect(duration.segments).toEqual([
+            { duration_ms: 3_000 },
+            { steer_local_id: 'steer', duration_ms: 2_000, output_tokens: 50, generation_ms: 2_000, generation_output_tokens: 50 }
+        ]);
+    });
+
     it('publishes Codex throughput inputs from live cumulative usage and excludes tool and approval waits', async () => {
         const send = vi.fn();
         const session = { getMetadata: () => ({}), sendAgentMessage: send, updateAgentState: vi.fn() } as unknown as ApiSessionClient;

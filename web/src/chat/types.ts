@@ -1,6 +1,7 @@
 import type { AttachmentMetadata, MessageStatus } from '@/types/api'
 import type { ThreadGoal } from '@/types/api'
 import type { BackgroundWorkRef } from '@hapi/protocol/backgroundWork'
+import type { RoundSegment } from '@hapi/protocol/schemas'
 import type { InlineMediaSource } from '@/chat/inlineMediaSource'
 import type { WorkspaceChanges } from '@hapi/protocol'
 
@@ -44,6 +45,10 @@ export type RoundSummary = {
     timeToFirstTokenMs?: number
     generationMs?: number
     generationOutputTokens?: number
+    /** Every segment of a turn split by a steer, as reported at its end. */
+    segments?: RoundSegment[]
+    /** The segment this response group shows; the other totals are the turn's. */
+    segment?: RoundSegment & { last: boolean }
 }
 
 export type AgentEvent =
@@ -55,7 +60,7 @@ export type AgentEvent =
     | { type: 'limit-warning'; /** 0–1 ratio (e.g. 0.9 = 90%), integer-precision via CLI pipe format */ utilization: number; endsAt: number; limitType: string }
     | { type: 'ready' }
     | { type: 'api-error'; retryAttempt: number; maxRetries: number; error: unknown }
-    | { type: 'turn-duration'; durationMs: number; targetMessageId?: string; provider?: 'codex'; turnId?: string; timeToFirstTokenMs?: number; generationMs?: number; generationOutputTokens?: number }
+    | { type: 'turn-duration'; durationMs: number; targetMessageId?: string; provider?: 'codex'; turnId?: string; timeToFirstTokenMs?: number; generationMs?: number; generationOutputTokens?: number; segments?: RoundSegment[] }
     | { type: 'turn-summary'; summary: RoundSummary }
     | { type: 'workspace-changes'; changes: WorkspaceChanges }
     | { type: 'token-count'; info: unknown; provider?: 'codex'; turnId?: string; model?: string | null }

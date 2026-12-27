@@ -74,7 +74,8 @@ const PARSE_IDENTITY_FIELDS = ['path', 'host'] as const
 
 const ROUTING_FIELDS = ['flavor', 'machineId'] as const
 
-const SIMPLE_RESUME_TOKENS: readonly NativeSessionIdField[] = getNativeIdFields()
+// grokCommand travels with grokSessionId: reopen must use the same executable.
+const SIMPLE_RESUME_TOKENS: ReadonlyArray<NativeSessionIdField | 'grokCommand'> = [...getNativeIdFields(), 'grokCommand']
 
 // User-owned lifecycle intent must survive sparse CLI metadata writes. Writers
 // change it explicitly; omission means "leave the current choice alone".

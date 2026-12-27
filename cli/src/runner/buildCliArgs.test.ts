@@ -11,6 +11,7 @@ import {
     releaseArchivedSpawnDedupe,
     releaseRecoveredSpawnDedupe,
 } from './run'
+import { minimalGitEnv } from '@/utils/worktreeEnv'
 
 describe('buildCliArgs', () => {
     it('passes Claude effort separately and preserves the exact Cursor variant', () => {
@@ -248,8 +249,18 @@ describe('buildCliArgs', () => {
         const main = mkdtempSync(join(tmpdir(), 'hapi-cliargs-main-'))
         const linkedParent = mkdtempSync(join(tmpdir(), 'hapi-cliargs-wt-'))
         const linked = join(linkedParent, 'feature')
+        // Deliberately not `...process.env`: an ambient GIT_DIR/GIT_WORK_TREE
+        // would redirect these calls into a real repository instead of the
+        // test's own tempdir. See cli/src/agent/sessionFactory.test.ts's
+        // `git()` helper for the direct repro that motivated this allowlist —
+        // reuses the same exported `minimalGitEnv()` rather than a
+        // hand-rolled subset. GIT_CONFIG_GLOBAL/SYSTEM forced to /dev/null
+        // so this fixture's own setup doesn't depend on the machine's real
+        // git config.
         const gitEnv = {
-            ...process.env,
+            ...minimalGitEnv(),
+            GIT_CONFIG_GLOBAL: '/dev/null',
+            GIT_CONFIG_SYSTEM: '/dev/null',
             GIT_AUTHOR_NAME: 'test',
             GIT_AUTHOR_EMAIL: 'test@example.com',
             GIT_COMMITTER_NAME: 'test',
