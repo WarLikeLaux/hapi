@@ -24,7 +24,7 @@ export function getNamespaceFromToken(token: string): string | null {
 
 export function SettingsNav(props: { activeId?: string; mobile?: boolean }) {
     const navigate = useNavigate()
-    const { token } = useAppContext()
+    const { token, unreadChatsCount = 0 } = useAppContext()
     const { t, locale } = useTranslation()
     const { appearance } = useAppearance()
     const { fontScale } = useFontScale()
@@ -34,6 +34,7 @@ export function SettingsNav(props: { activeId?: string; mobile?: boolean }) {
         general: localeLabels[locale],
         display: `${t(`settings.display.appearance.${appearance}`)} · ${Math.round(fontScale * 100)}%`,
         chat: t(`settings.chat.enterBehavior.${composerEnterBehavior}`),
+        messengers: t('chats.manage'),
         voice: t('settings.hub.voice.summary'),
         github: t('settings.hub.github.summary'),
         machines: t('settings.hub.machines.summary'),
@@ -62,6 +63,11 @@ export function SettingsNav(props: { activeId?: string; mobile?: boolean }) {
                             <span className="block font-medium">{t(category.titleKey)}</span>
                             {props.mobile && summaries[category.id] ? <span className="mt-0.5 block truncate text-sm text-[var(--app-hint)]">{summaries[category.id]}</span> : null}
                         </span>
+                        {category.id === 'messengers' && unreadChatsCount > 0 ? (
+                            <span className="ml-1 min-w-5 rounded-full bg-[var(--app-button)] px-1.5 py-0.5 text-center text-[10px] font-semibold leading-none text-[var(--app-button-text)]">
+                                {unreadChatsCount > 99 ? '99+' : unreadChatsCount}
+                            </span>
+                        ) : null}
                         {props.mobile ? <ChevronRightIcon className="h-4 w-4 text-[var(--app-hint)]" /> : null}
                     </button>
                 )

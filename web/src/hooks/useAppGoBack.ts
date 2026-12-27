@@ -3,6 +3,8 @@ import { useLocation, useNavigate, useRouter } from '@tanstack/react-router'
 import { PRESERVE_SESSION_SIDEBAR_SCROLL } from '@/lib/sessionNavigation'
 
 export function getSettingsBackTarget(pathname: string): string | null {
+    if (pathname === '/chats' || pathname === '/chats/') return '/settings'
+    if (pathname.startsWith('/chats/')) return '/chats'
     if (pathname === '/settings') return '/sessions'
     if (pathname === '/settings/voice/advanced' || pathname === '/settings/voice/voices') return '/settings/voice'
     if (pathname.startsWith('/settings/')) return '/settings'
@@ -80,7 +82,9 @@ export function useAppGoBack(): () => void {
 
         // For session routes, navigate to parent path
         if (pathname.startsWith('/sessions/')) {
-            const parentPath = pathname.replace(/\/[^/]+$/, '') || '/sessions'
+            const parentPath = pathname.startsWith('/sessions/chats/')
+                ? '/sessions'
+                : pathname.replace(/\/[^/]+$/, '') || '/sessions'
             navigate({
                 to: parentPath,
                 ...PRESERVE_SESSION_SIDEBAR_SCROLL,

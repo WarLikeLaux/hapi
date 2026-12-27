@@ -1086,6 +1086,8 @@ export default {
   'common.back': 'Назад',
   'settings.title': 'Налаштування',
   'settings.ownerOnly': 'Лише власник хаба може переглядати цю сторінку.',
+  'settings.messengers.title': 'Чати месенджерів',
+  'chats.manage': 'Підключити й вибрати чати',
   'settings.hub.description': 'Виберіть категорію, щоб адаптувати HAPI до свого робочого процесу.',
   'settings.hub.voice.summary': 'Голос, мова та поведінка',
   'settings.general.title': 'Загальні',

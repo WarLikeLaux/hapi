@@ -1,21 +1,17 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useLocation } from '@tanstack/react-router'
-import { useQuery } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 import { useSessions } from '@/hooks/queries/useSessions'
 import { useAppContext } from '@/lib/app-context'
 import {
-    countUnreadConversations,
     countWorkingSessions,
     isWorkingSession,
 } from '@/lib/navigationBadges'
-import { queryKeys } from '@/lib/query-keys'
 import {
     getUnreadSessionCount,
     observeSessionReadStates,
     useSessionLastSeenVersion,
 } from '@/lib/sessionLastSeen'
 import { useTranslation } from '@/lib/use-translation'
-import { cn } from '@/lib/utils'
 import { SessionWorkingIcon } from '@/components/SessionRowLayout'
 import { prepareSidebarSessions } from '@/components/SessionList'
 
@@ -28,14 +24,6 @@ function AgentIcon() {
     )
 }
 
-function ChatIcon() {
-    return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-4 w-4" aria-hidden="true">
-            <path d="M5 5h14v11H9l-4 3z" />
-        </svg>
-    )
-}
-
 function formatBadgeCount(count: number): string {
     return count > 99 ? '99+' : String(count)
 }
@@ -43,16 +31,9 @@ function formatBadgeCount(count: number): string {
 export function PrimarySectionNav() {
     const { t } = useTranslation()
     const { api, baseUrl } = useAppContext()
-    const pathname = useLocation({ select: (location) => location.pathname })
-    const active = pathname.startsWith('/chats') ? 'chats' : 'agents'
     const { sessions, isLoading: sessionsLoading, error: sessionsError } = useSessions(api)
     const [initializedHub, setInitializedHub] = useState<string | null>(null)
     const lastSeenVersion = useSessionLastSeenVersion()
-    const conversations = useQuery({
-        queryKey: queryKeys.externalConversations,
-        queryFn: async () => (await api!.getExternalConversations()).conversations,
-        enabled: Boolean(api)
-    })
     const visibleSessions = useMemo(() => prepareSidebarSessions(sessions), [sessions])
 
     useEffect(() => {
@@ -63,7 +44,6 @@ export function PrimarySectionNav() {
         setInitializedHub(baseUrl)
     }, [baseUrl, sessionsError, sessionsLoading, visibleSessions])
 
-    const unreadChatCount = countUnreadConversations(conversations.data ?? [])
     const unreadAgentCount = useMemo(
         () => initializedHub === baseUrl
             ? getUnreadSessionCount(visibleSessions.filter(session => !isWorkingSession(session)))
@@ -71,49 +51,31 @@ export function PrimarySectionNav() {
         [baseUrl, initializedHub, lastSeenVersion, visibleSessions]
     )
     const workingAgentCount = useMemo(() => countWorkingSessions(visibleSessions), [visibleSessions])
-    const itemClass = (selected: boolean) => cn(
-        'flex min-w-0 flex-1 items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-medium transition-colors',
-        selected
-            ? 'bg-[var(--app-bg)] text-[var(--app-fg)] shadow-sm'
-            : 'text-[var(--app-hint)] hover:text-[var(--app-fg)]'
-    )
-
     return (
         <nav className="shrink-0 border-t border-[var(--app-border)] bg-[var(--app-subtle-bg)] p-1.5 pb-[max(.375rem,env(safe-area-inset-bottom))]" aria-label={t('nav.primary')}>
-            <div className="mx-auto flex max-w-content rounded-xl bg-[var(--app-secondary-bg)] p-1">
-                <Link to="/sessions" className={itemClass(active === 'agents')}>
-                    <AgentIcon />
-                    <span>{t('nav.agents')}</span>
-                    {workingAgentCount > 0 ? (
-                        <span
-                            className="inline-flex min-w-5 items-center justify-center gap-1 rounded-full bg-[var(--app-badge-success-bg)] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-[var(--app-badge-success-text)]"
-                            title={t('session.item.running')}
-                            aria-label={`${t('session.item.running')}: ${workingAgentCount}`}
-                        >
-                            <SessionWorkingIcon compact />
-                            {formatBadgeCount(workingAgentCount)}
-                        </span>
-                    ) : null}
-                    {unreadAgentCount > 0 ? (
-                        <span
-                            className="min-w-5 rounded-full bg-[var(--app-button)] px-1.5 py-0.5 text-center text-[10px] font-semibold leading-none text-[var(--app-button-text)]"
-                            title={t('session.item.newActivity')}
-                            aria-label={`${t('session.item.newActivity')}: ${unreadAgentCount}`}
-                        >
-                            {formatBadgeCount(unreadAgentCount)}
-                        </span>
-                    ) : null}
-                </Link>
-                <Link to="/chats" className={itemClass(active === 'chats')}>
-                    <ChatIcon />
-                    <span>{t('nav.chats')}</span>
-                    {unreadChatCount > 0 ? (
-                        <span className="min-w-5 rounded-full bg-[var(--app-button)] px-1.5 py-0.5 text-center text-[10px] font-semibold leading-none text-[var(--app-button-text)]">
-                            {formatBadgeCount(unreadChatCount)}
-                        </span>
-                    ) : null}
-                </Link>
-            </div>
+            <Link to="/sessions" className="mx-auto flex max-w-content items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-[var(--app-fg)] hover:bg-[var(--app-bg)]">
+                <AgentIcon />
+                <span>{t('nav.agents')}</span>
+                {workingAgentCount > 0 ? (
+                    <span
+                        className="inline-flex min-w-5 items-center justify-center gap-1 rounded-full bg-[var(--app-badge-success-bg)] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-[var(--app-badge-success-text)]"
+                        title={t('session.item.running')}
+                        aria-label={`${t('session.item.running')}: ${workingAgentCount}`}
+                    >
+                        <SessionWorkingIcon compact />
+                        {formatBadgeCount(workingAgentCount)}
+                    </span>
+                ) : null}
+                {unreadAgentCount > 0 ? (
+                    <span
+                        className="min-w-5 rounded-full bg-[var(--app-button)] px-1.5 py-0.5 text-center text-[10px] font-semibold leading-none text-[var(--app-button-text)]"
+                        title={t('session.item.newActivity')}
+                        aria-label={`${t('session.item.newActivity')}: ${unreadAgentCount}`}
+                    >
+                        {formatBadgeCount(unreadAgentCount)}
+                    </span>
+                ) : null}
+            </Link>
         </nav>
     )
 }

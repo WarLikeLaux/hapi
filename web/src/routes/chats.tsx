@@ -16,7 +16,7 @@ import { LottieSticker } from '@/components/LottieSticker'
 import { AnimatedEmoji } from '@/components/AnimatedEmoji'
 import { YandexStickerPicker } from '@/components/YandexStickerPicker'
 import { useKlipyEnabled } from '@/hooks/queries/useKlipy'
-import { PrimarySectionNav } from '@/components/PrimarySectionNav'
+import { useAppGoBack } from '@/hooks/useAppGoBack'
 import { RoundVideoPlayer } from '@/components/RoundVideoPlayer'
 import { VoiceMessagePlayer } from '@/components/VoiceMessagePlayer'
 import { ChatParticipantAvatar } from '@/components/ChatParticipantAvatar'
@@ -969,8 +969,17 @@ function ChatList(props: {
     }, [query])
     return (
         <div className="flex min-h-0 flex-1 flex-col">
-            <div className="flex h-14 shrink-0 items-center gap-3 border-b border-[var(--app-border)] px-4">
-                <div className="flex-1 text-lg font-semibold">{t('chats.title')}</div>
+            <div className="flex min-h-14 shrink-0 items-center gap-2 border-b border-[var(--app-border)] px-3">
+                <button
+                    type="button"
+                    onClick={() => navigate({ to: '/settings' })}
+                    aria-label={t('common.back')}
+                    title={t('settings.title')}
+                    className="rounded-full p-2 text-[var(--app-hint)] hover:bg-[var(--app-subtle-bg)] hover:text-[var(--app-fg)]"
+                >
+                    <BackIcon />
+                </button>
+                <h1 className="min-w-0 flex-1 text-lg font-semibold leading-tight">{t('settings.messengers.title')}</h1>
                 <button type="button" onClick={() => props.onManage()} title={t('chats.manage')} className="rounded-full p-2 text-[var(--app-hint)] hover:bg-[var(--app-subtle-bg)] hover:text-[var(--app-fg)]"><SettingsIcon /></button>
             </div>
             <div className="px-3 pt-2">
@@ -979,7 +988,7 @@ function ChatList(props: {
                     className="w-full rounded-xl border border-[var(--app-border)] bg-[var(--app-secondary-bg)] px-3 py-2 text-sm outline-none focus:border-[var(--app-link)]"
                 />
             </div>
-            <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto p-2">
+            <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto p-2 pb-[max(.5rem,env(safe-area-inset-bottom))]">
                 {query && sources.some(source => source.isError) && <div role="alert" className="p-3 text-xs text-red-500">{t('chats.searchError')}</div>}
                 {query && !matches.length ? (
                     <div className="p-4 text-center text-sm text-[var(--app-hint)]">{searching ? t('loading') : t('chats.noMatches')}</div>
@@ -1040,9 +1049,8 @@ export function ChatsPage() {
     const [target, setTarget] = useState<ExternalConversation | null>(null)
     const selectedId = pathname.startsWith('/chats/') ? decodeURIComponent(pathname.slice('/chats/'.length).split('/')[0]) : null
     const isIndex = pathname === '/chats' || pathname === '/chats/'
-    const navigate = useNavigate()
-    const closeChat = useCallback(() => { void navigate({ to: '/chats' }) }, [navigate])
-    useCloseChatOnEscape(!isIndex, closeChat)
+    const goBack = useAppGoBack()
+    useCloseChatOnEscape(true, goBack, false)
     const connections = useQuery({
         queryKey: queryKeys.messengerConnections,
         queryFn: async () => (await api!.getMessengerConnections()).connections,
@@ -1071,7 +1079,6 @@ export function ChatsPage() {
                     selectedId={selectedId}
                     onManage={item => { setTarget(item ?? null); setManageOpen(true) }}
                 />
-                <PrimarySectionNav />
             </aside>
             <div className="sidebar-resize-handle hidden shrink-0 split:block" data-dragging={sidebar.isDragging || undefined} onPointerDown={sidebar.onPointerDown} />
             <main className={`${isIndex ? 'hidden split:flex' : 'flex'} min-w-0 flex-1 flex-col bg-[var(--app-bg)]`}><Outlet /></main>
@@ -1429,11 +1436,25 @@ function ChatConversationView(props: { conversationId: string; backTo: '/chats' 
         scrollAnchorRef.current = null
     }
 
-    if (!conversation && conversations.isLoading) {
-        return <div className="m-auto text-sm text-[var(--app-hint)]">{t('loading')}</div>
-    }
+    const backButton = (
+        <button
+            type="button"
+            onClick={() => navigate({ to: props.backTo })}
+            aria-label={t('common.back')}
+            className="rounded-full p-2 text-[var(--app-hint)] hover:bg-[var(--app-subtle-bg)] split:hidden"
+        >
+            <BackIcon />
+        </button>
+    )
     if (!conversation) {
-        return <div className="m-auto text-sm text-[var(--app-hint)]">{t('chats.notFound')}</div>
+        return (
+            <>
+                <header className="flex h-14 shrink-0 items-center px-3 pt-[env(safe-area-inset-top)] split:hidden">
+                    {backButton}
+                </header>
+                <div className="m-auto text-sm text-[var(--app-hint)]">{t(conversations.isLoading ? 'loading' : 'chats.notFound')}</div>
+            </>
+        )
     }
     const messageItems = [...(messages.data?.messages ?? []), ...outbox.entries.map((entry) => entry.message)]
     const outboxById = new Map(outbox.entries.map((entry) => [entry.message.id, entry]))
@@ -1496,7 +1517,7 @@ function ChatConversationView(props: { conversationId: string; backTo: '/chats' 
                 </div>
             ) : null}
             <header className="flex h-14 shrink-0 items-center gap-2 border-b border-[var(--app-border)] px-3">
-                <button type="button" onClick={() => navigate({ to: props.backTo })} className="rounded-full p-2 text-[var(--app-hint)] hover:bg-[var(--app-subtle-bg)] split:hidden"><BackIcon /></button>
+                {backButton}
                 <ConversationAvatar api={api} conversation={conversation} />
                 <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-semibold">{conversation.title}</div>

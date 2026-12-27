@@ -27,6 +27,9 @@ beforeEach(() => {
 
 describe('getSettingsBackTarget', () => {
     it.each([
+        ['/chats/telegram%3A1', '/chats'],
+        ['/chats/', '/settings'],
+        ['/chats', '/settings'],
         ['/settings', '/sessions'],
         ['/settings/general', '/settings'],
         ['/settings/display', '/settings'],
@@ -62,6 +65,13 @@ describe('getSessionFilesBackSearch', () => {
         })).toEqual({})
         expect(getSessionFilesBackSearch(null)).toEqual({})
     })
+})
+
+it('returns from a messenger conversation opened in the sessions sidebar to sessions', () => {
+    routerMocks.pathname = '/sessions/chats/telegram%3A1'
+    const { result } = renderHook(() => useAppGoBack())
+    act(() => result.current())
+    expect(routerMocks.navigate).toHaveBeenCalledWith({ to: '/sessions', resetScroll: false })
 })
 
 describe('useAppGoBack file preview navigation', () => {

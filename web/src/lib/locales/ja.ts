@@ -1050,6 +1050,8 @@ export default {
   'common.back': '戻る',
   'settings.title': '設定',
   'settings.ownerOnly': 'このページを表示できるのは Hub のオーナーのみです。',
+  'settings.messengers.title': 'メッセンジャーのチャット',
+  'chats.manage': '接続してチャットを選択',
   'settings.hub.description': 'カテゴリを選んで、HAPI をワークフローに合わせて調整します。',
   'settings.hub.voice.summary': '音声、言語、動作',
   'settings.general.title': '一般',
