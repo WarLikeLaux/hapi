@@ -70,7 +70,8 @@ describe('startHappyServer skill_lookup', () => {
             updateMetadata: vi.fn(),
             sendAgentMessage,
             uploadGeneratedMedia,
-            sendClaudeSessionMessage: vi.fn()
+            sendClaudeSessionMessage: vi.fn(),
+            trackPeerReplyWait: (wait: Promise<unknown>) => wait
         } as unknown as ApiSessionClient
         const server = await startHappyServer(sessionClient, enableSkillLookup
             ? {

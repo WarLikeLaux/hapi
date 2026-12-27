@@ -33,6 +33,7 @@ export const MACHINE_CAPABILITIES = {
     AgentAvailability: RPC_METHODS.AgentAvailability,
     AgentQuotas: RPC_METHODS.AgentQuotas,
     CursorChatStoreStatus: RPC_METHODS.CursorChatStoreStatus,
+    ClaudeTranscriptStatus: RPC_METHODS.ClaudeTranscriptStatus,
     StopRunner: RPC_METHODS.StopRunner,
     FindStaleSessionProcesses: RPC_METHODS.FindStaleSessionProcesses,
     UsageQuery: RPC_METHODS.UsageQuery,
@@ -40,6 +41,8 @@ export const MACHINE_CAPABILITIES = {
     WorkspaceFileAccess: 'workspace-file-access',
     /** Normalized local-session import transcripts via ListLocalSessions. */
     LocalSessionImport: 'local-session-import',
+    /** Sessions this runner starts report the build they run (`metadata.startedCliMtimeMs`). */
+    SessionBuildReport: 'session-build-report',
 } as const
 
 export type MachineCapability =
@@ -51,11 +54,13 @@ export const CURRENT_MACHINE_CAPABILITIES: readonly MachineCapability[] = [
     MACHINE_CAPABILITIES.AgentAvailability,
     MACHINE_CAPABILITIES.AgentQuotas,
     MACHINE_CAPABILITIES.CursorChatStoreStatus,
+    MACHINE_CAPABILITIES.ClaudeTranscriptStatus,
     MACHINE_CAPABILITIES.StopRunner,
     MACHINE_CAPABILITIES.FindStaleSessionProcesses,
     MACHINE_CAPABILITIES.UsageQuery,
     MACHINE_CAPABILITIES.WorkspaceFileAccess,
     MACHINE_CAPABILITIES.LocalSessionImport,
+    MACHINE_CAPABILITIES.SessionBuildReport,
 ]
 
 /**

@@ -6,6 +6,7 @@ import type { AgentState, Metadata, UserMessage } from '@/api/types';
 import type { SessionBootstrapResult } from '@/agent/sessionFactory';
 import { registerSkillsHandlers } from '@/modules/common/handlers/skills';
 import * as skills from '@/modules/common/skills';
+import { createRootArchive } from './archive';
 import { CodexAppServerClient } from '../codexAppServerClient';
 import { SharedCodexRoot, type RootHost } from './root';
 import { codexPlanProposalId } from './plan';
@@ -81,6 +82,7 @@ vi.mock('../codexAppServerClient', () => ({
                 this.notify?.('item/completed', { threadId: 'thread', turnId: turn.id, item });
                 return { turnId: turn.id };
             }
+            if (method === 'thread/compact/start') return {};
             throw new Error(`Unexpected request: ${method}`);
         }
     },
@@ -96,7 +98,7 @@ afterEach(async () => {
     finally { vi.useRealTimers(); }
 });
 
-async function fixture(opts?: { ledger?: Record<string, unknown>; hubArchived?: boolean; end?: RootHost['end']; create?: RootHost['create']; initialState?: AgentState; publishInitialHistory?: boolean; newThread?: boolean; nativeTurns?: NativeTurn[]; nativeSettings?: Record<string, unknown>; metadata?: Partial<Metadata>; metadataFlushed?: boolean }) {
+async function fixture(opts?: { ledger?: Record<string, unknown>; hubArchived?: boolean; confirmPendingArchive?: RootHost['confirmPendingArchive']; end?: RootHost['end']; create?: RootHost['create']; initialState?: AgentState; publishInitialHistory?: boolean; newThread?: boolean; nativeTurns?: NativeTurn[]; nativeSettings?: Record<string, unknown>; metadata?: Partial<Metadata>; metadataFlushed?: boolean }) {
     const directory = await mkdtemp('/tmp/hapi-shared-root-');
     if (opts?.ledger) await writeFile(join(directory, 'sid.queue.json'), JSON.stringify(opts.ledger));
     let state: AgentState = opts?.initialState ?? { steeringActive: true };
@@ -132,7 +134,7 @@ async function fixture(opts?: { ledger?: Record<string, unknown>; hubArchived?: 
     const root = new SharedCodexRoot({ session, sessionInfo: { agentState: state }, workingDirectory: directory } as SessionBootstrapResult, {
         directory, generation: 'test', endpoint: 'mock', settingsFor: () => undefined,
         create: opts?.create ?? (async () => { throw new Error('Unexpected root creation'); }),
-        end
+        end, confirmPendingArchive: opts?.confirmPendingArchive
     } satisfies RootHost, opts?.publishInitialHistory);
     cleanups.push(async () => { await root.close(false); await rm(directory, { recursive: true, force: true }); });
     await root.prepare();
@@ -149,6 +151,8 @@ async function fixture(opts?: { ledger?: Record<string, unknown>; hubArchived?: 
     await root.bind('thread', { model: 'mock', ...opts?.nativeSettings, thread: { turns: [] } }, false, opts?.newThread);
     return {
         root, native, rpc, send, events, consumed, uncertain, sessionReady, metadata: () => metadata, state: () => state, updateState,
+        session,
+        submit: (text: string, id: string) => userMessage?.({ role: 'user', content: { type: 'text', text } }, id),
         postUser: (message: UserMessage, localId?: string) => userMessage?.(message, localId),
         drain: () => (root as unknown as { notifications: Promise<void> }).notifications,
         reconnect: () => reconnect?.(),
@@ -547,6 +551,115 @@ describe('compaction delivery confirmation', () => {
         expect(f.state()).toMatchObject({ codexCompactionPendingMessageIds: [] });
         f.root.stopAccepting();
         expect(f.state()).toMatchObject({ codexCompactionPendingMessageIds: [] });
+    });
+});
+
+describe('/compact while Codex is busy', () => {
+    /** An active turn, plus a spy on every native request the command makes. */
+    async function busyFixture() {
+        const f = await fixture();
+        await f.root.activate();
+        const request = vi.spyOn(f.root.client, 'request');
+        f.native.notify('turn/started', { threadId: 'thread', turn: { id: 'turn', status: 'inProgress' } });
+        return { f, request };
+    }
+    const refusedNotices = (f: Awaited<ReturnType<typeof fixture>>) =>
+        f.events.mock.calls.map(([event]) => event).filter(event => String(event.message ?? '').includes('/compact was not run'));
+
+    it('compacts at once when the thread is idle with an empty queue', async () => {
+        const f = await fixture();
+        await f.root.activate();
+        const request = vi.spyOn(f.root.client, 'request');
+        f.submit('/compact', 'compact-idle');
+        await vi.waitFor(() => expect(request.mock.calls.some(([method]) => method === 'thread/compact/start')).toBe(true));
+        expect(f.consumed).toHaveBeenCalledWith(['compact-idle'], { clearQueuedThinkingGrace: true });
+        expect(refusedNotices(f)).toEqual([]);
+    });
+
+    it('does not compact while a turn is running or submissions are queued', async () => {
+        const { f, request } = await busyFixture();
+        f.submit('/compact', 'compact-turn');
+        await vi.waitFor(() => expect(f.consumed).toHaveBeenCalledWith(['compact-turn'], { clearQueuedThinkingGrace: true }));
+        expect(request.mock.calls.some(([method]) => method === 'thread/compact/start')).toBe(false);
+        expect(refusedNotices(f)).toHaveLength(1);
+        // A queued submission blocks the command too, once the turn is gone.
+        f.native.notify('turn/completed', { threadId: 'thread', turn: { id: 'turn', status: 'completed' } });
+        f.submit('A', 'queued-a');
+        await vi.waitFor(() => expect(f.native.queue).toHaveLength(1));
+        f.submit('/compact', 'compact-queued');
+        await vi.waitFor(() => expect(f.consumed).toHaveBeenCalledWith(['compact-queued'], { clearQueuedThinkingGrace: true }));
+        expect(request.mock.calls.some(([method]) => method === 'thread/compact/start')).toBe(false);
+        expect(refusedNotices(f)).toHaveLength(2);
+    });
+
+    it('compacts after an interrupt even though Codex still holds queued input', async () => {
+        const { f, request } = await busyFixture();
+        f.submit('A', 'held-a');
+        await vi.waitFor(() => expect(f.native.queue).toHaveLength(1));
+        f.native.notify('turn/completed', { threadId: 'thread', turn: { id: 'turn', status: 'interrupted' } });
+        f.submit('/compact', 'compact-interrupted');
+        await vi.waitFor(() => expect(f.consumed).toHaveBeenCalledWith(['compact-interrupted'], { clearQueuedThinkingGrace: true }));
+        expect(request.mock.calls.some(([method]) => method === 'thread/compact/start')).toBe(true);
+        expect(f.native.queue).toHaveLength(1);
+        expect(refusedNotices(f)).toEqual([]);
+    });
+
+    it('refuses when a turn starts while the queue is read', async () => {
+        const f = await fixture();
+        await f.root.activate();
+        const original = f.root.client.request.bind(f.root.client);
+        const request = vi.spyOn(f.root.client, 'request').mockImplementation(async (method, params) => {
+            if (method === 'thread/queue/list') {
+                // The native drainer starts a turn while the queue is read.
+                f.native.notify('turn/started', { threadId: 'thread', turn: { id: 'late', status: 'inProgress' } });
+            }
+            return await original(method, params as Record<string, unknown>);
+        });
+        f.submit('/compact', 'compact-race');
+        await vi.waitFor(() => expect(f.consumed).toHaveBeenCalledWith(['compact-race'], { clearQueuedThinkingGrace: true }));
+        expect(request.mock.calls.some(([method]) => method === 'thread/compact/start')).toBe(false);
+        expect(refusedNotices(f)).toHaveLength(1);
+    });
+
+    it('lets a message sent after a refused compaction queue normally', async () => {
+        const { f, request } = await busyFixture();
+        f.submit('/compact', 'compact-busy');
+        await vi.waitFor(() => expect(f.consumed).toHaveBeenCalledWith(['compact-busy'], { clearQueuedThinkingGrace: true }));
+        f.submit('C', 'later-c');
+        await vi.waitFor(() => expect(f.native.queue).toHaveLength(1));
+        // The later message stays an ordinary native queued submission.
+        expect(f.consumed).not.toHaveBeenCalledWith(['later-c'], { clearQueuedThinkingGrace: true });
+        expect(request.mock.calls.some(([method]) => method === 'thread/compact/start')).toBe(false);
+    });
+
+    it('does not replay a refused compaction redelivered after the turn ends', async () => {
+        const { f, request } = await busyFixture();
+        f.submit('/compact', 'compact-redelivered');
+        await vi.waitFor(() => expect(f.consumed).toHaveBeenCalledWith(['compact-redelivered'], { clearQueuedThinkingGrace: true }));
+        f.native.notify('turn/completed', { threadId: 'thread', turn: { id: 'turn', status: 'failed' } });
+        const acked = f.consumed.mock.calls.length;
+        // Hub redelivery of the same local id after the turn failed.
+        f.submit('/compact', 'compact-redelivered');
+        await vi.waitFor(() => expect(f.consumed.mock.calls.length).toBeGreaterThan(acked));
+        expect(request.mock.calls.some(([method]) => method === 'thread/compact/start')).toBe(false);
+    });
+
+    it('refuses two compaction commands independently without compacting', async () => {
+        const { f, request } = await busyFixture();
+        f.submit('/compact', 'compact-1');
+        f.submit('/compact', 'compact-2');
+        await vi.waitFor(() => expect(f.consumed).toHaveBeenCalledWith(['compact-2'], { clearQueuedThinkingGrace: true }));
+        expect(f.consumed).toHaveBeenCalledWith(['compact-1'], { clearQueuedThinkingGrace: true });
+        expect(request.mock.calls.some(([method]) => method === 'thread/compact/start')).toBe(false);
+        expect(refusedNotices(f)).toHaveLength(2);
+    });
+
+    it('leaves other slash commands unchanged while a turn is running', async () => {
+        const { f, request } = await busyFixture();
+        f.submit('/exit', 'exit-id');
+        await vi.waitFor(() => expect(f.consumed).toHaveBeenCalledWith(['exit-id'], { clearQueuedThinkingGrace: true }));
+        expect(f.events).toHaveBeenCalledWith({ type: 'message', message: expect.stringContaining('End session') });
+        expect(request.mock.calls.some(([method]) => method === 'thread/compact/start')).toBe(false);
     });
 });
 
@@ -1034,6 +1147,66 @@ describe('shared steering availability', () => {
         f.native.thread.turns = [{ id: 'busy', status: 'completed', items: [] }];
         f.reconnect();
         await vi.waitFor(() => expect(f.state().steeringActive).toBe(false));
+    });
+
+    it('confirms a pending stop before a stalled queue projection drains', async () => {
+        const roots = new Map<string, SharedCodexRoot>();
+        const finalize = vi.fn(async () => {});
+        const archive = createRootArchive(roots, new WeakSet(), finalize);
+        const f = await fixture(archive);
+        roots.set(f.root.threadId, f.root);
+        const queue = Promise.withResolvers<{ data: never[] }>();
+        const started = Promise.withResolvers<void>();
+        const reply = Promise.withResolvers<void>();
+        vi.spyOn(f.root.client, 'request').mockImplementation(async method => {
+            if (method === 'thread/queue/list') { started.resolve(); return queue.promise; }
+            if (method === 'thread/archive') return reply.promise;
+            throw new Error('Unexpected ' + method);
+        });
+        try {
+            f.native.notify('thread/queue/changed', { threadId: 'thread' });
+            await started.promise;
+            const answer = { threadId: 'thread', turnId: 'turn', item: { type: 'agentMessage', id: 'answer', text: 'final reply' } };
+            f.native.notify('item/completed', answer);
+            f.native.notify('thread/started', { thread: { id: 'child', parentThreadId: 'thread' } });
+            f.native.notify('item/completed', { ...answer, threadId: 'child', item: { ...answer.item, text: 'child reply' } });
+            f.native.notify('item/completed', { ...answer, threadId: 'unrelated' });
+            const stopping = archive.end(f.root);
+            f.native.notify('thread/archived', { threadId: 'thread' });
+            await new Promise(resolve => setImmediate(resolve));
+            expect(finalize).toHaveBeenCalledExactlyOnceWith(f.root);
+            await stopping;
+
+            // Disconnect cancels outstanding native reads. Already received
+            // transcript events must drain before the session closes.
+            const death = vi.spyOn(f.session, 'sendSessionDeath');
+            const closing = f.root.close(true);
+            f.native.notify('item/completed', { ...answer, item: { ...answer.item, id: 'late' } });
+            queue.reject(new Error('Shared Codex client detached'));
+            await closing;
+            expect(f.send.mock.calls.map(([body]) => body)).toMatchObject([
+                { type: 'message', message: 'final reply' },
+                { type: 'agent-run-trace', agentId: 'child', message: { message: 'child reply' } }
+            ]);
+            expect(f.root.client.request).not.toHaveBeenCalledWith('thread/read', expect.anything());
+            expect(f.send.mock.invocationCallOrder.at(-1)).toBeLessThan(death.mock.invocationCallOrder[0]);
+        } finally {
+            queue.resolve({ data: [] });
+            reply.resolve();
+            await f.drain();
+        }
+    });
+
+    it('only confirms an archive notification for the bound root', async () => {
+        const end = vi.fn<RootHost['end']>(async () => {});
+        const f = await fixture({ end });
+        f.native.notify('thread/archived', {});
+        f.native.notify('thread/archived', { threadId: 'other' });
+        await f.drain();
+        expect(end).not.toHaveBeenCalled();
+        f.native.notify('thread/archived', { threadId: 'thread' });
+        await f.drain();
+        expect(end).toHaveBeenCalledExactlyOnceWith(f.root, false);
     });
 
     it('ends the shared root on hub-archived metadata (#1911 C2 / AC6)', async () => {

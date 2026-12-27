@@ -42,6 +42,11 @@
           "event": "update-state",
           "contains": "\"steeringActive\":true",
           "result": "success"
+        },
+        {
+          "event": "update-metadata",
+          "result": "success",
+          "count": 4
         }
       ]
     },

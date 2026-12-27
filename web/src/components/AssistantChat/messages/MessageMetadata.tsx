@@ -47,9 +47,33 @@ function getRoundUsage(summary: RoundSummary): UsageData | undefined {
     }), { input_tokens: 0, output_tokens: 0 })
 }
 
+function formatTokensPerSecond({ generationMs, generationOutputTokens }: Pick<RoundSummary, 'generationMs' | 'generationOutputTokens'>): string | undefined {
+    if (generationMs === undefined || !Number.isSafeInteger(generationMs) || generationMs <= 0
+        || generationOutputTokens === undefined || !Number.isSafeInteger(generationOutputTokens) || generationOutputTokens <= 0) {
+        return undefined
+    }
+    const tokensPerSecond = generationOutputTokens / (generationMs / 1_000)
+    return Number.isFinite(tokensPerSecond) ? `${tokensPerSecond.toFixed(1)} tok/s` : undefined
+}
+
+function formatSegment(segment: NonNullable<RoundSummary['segment']>): string {
+    const tokensPerSecond = formatTokensPerSecond({
+        generationMs: segment.generation_ms,
+        generationOutputTokens: segment.generation_output_tokens
+    })
+    const parts = [
+        formatDuration(segment.duration_ms),
+        segment.input_tokens !== undefined ? `${formatCompactTokenCount(segment.input_tokens)} in` : undefined,
+        segment.output_tokens !== undefined ? `${formatCompactTokenCount(segment.output_tokens)} out` : undefined,
+        tokensPerSecond
+    ].filter(Boolean)
+    return `${segment.last ? 'Since steer' : 'Until steer'}: ${parts.join(' · ')}`
+}
+
 function buildRoundSummaryLabels(summary: RoundSummary): string[] {
+    if (summary.segment && !summary.segment.last) return [formatSegment(summary.segment)]
     const parts: string[] = []
-    if (summary.durationMs !== undefined && summary.durationMs >= 0) parts.push(`Time: ${formatDuration(summary.durationMs)}`)
+    if (summary.durationMs !== undefined && summary.durationMs >= 0) parts.push(`${summary.segment ? 'Whole turn' : 'Time'}: ${formatDuration(summary.durationMs)}`)
 
     const usage = getRoundUsage(summary)
     if (usage) {
@@ -75,6 +99,7 @@ function buildRoundSummaryLabels(summary: RoundSummary): string[] {
     const generation = getGenerationRate(summary)
     if (generation) parts.push(`${generation.rate.toFixed(1)} tok/s`)
 
+    if (summary.segment) parts.push(formatSegment(summary.segment))
     return parts
 }
 
@@ -85,8 +110,9 @@ function getGenerationRate({ generationMs, generationOutputTokens }: RoundSummar
 }
 
 function compactRoundLabels(summary: RoundSummary): string[] {
+    if (summary.segment && !summary.segment.last) return [formatSegment(summary.segment)]
     const parts: string[] = []
-    if (summary.durationMs !== undefined) parts.push(`Time: ${formatDuration(summary.durationMs)}`)
+    if (summary.durationMs !== undefined) parts.push(`${summary.segment ? 'Whole turn' : 'Time'}: ${formatDuration(summary.durationMs)}`)
     if (summary.provider === 'codex') {
         const ttft = summary.timeToFirstTokenMs
         if (ttft !== undefined) parts.push(`TTFT: ${ttft > 0 && ttft < 50 ? '<0.1s' : `${(ttft / 1000).toFixed(1)}s`}`)
@@ -95,6 +121,7 @@ function compactRoundLabels(summary: RoundSummary): string[] {
     }
     const generation = getGenerationRate(summary)
     parts.push(generation ? `TPS: ${Math.round(generation.rate)} tok/s` : 'TPS: —')
+    if (summary.segment) parts.push(formatSegment(summary.segment))
     return parts
 }
 

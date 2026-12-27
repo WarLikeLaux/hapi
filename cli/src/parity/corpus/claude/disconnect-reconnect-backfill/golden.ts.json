@@ -7,6 +7,8 @@
       "<uuid:1>:difftastic",
       "<uuid:1>:fork-conversation",
       "<uuid:1>:getDirectoryTree",
+      "<uuid:1>:git-comparison",
+      "<uuid:1>:git-diff",
       "<uuid:1>:git-diff-file",
       "<uuid:1>:git-diff-numstat",
       "<uuid:1>:git-status",
@@ -39,6 +41,7 @@
       "<uuid:1>:uploadFile",
       "<uuid:1>:uploadFinalize",
       "<uuid:1>:uploadInit",
+      "<uuid:1>:workspace-turn-diff",
       "<uuid:1>:writeFile"
     ],
     "2": [
@@ -48,6 +51,8 @@
       "<uuid:1>:difftastic",
       "<uuid:1>:fork-conversation",
       "<uuid:1>:getDirectoryTree",
+      "<uuid:1>:git-comparison",
+      "<uuid:1>:git-diff",
       "<uuid:1>:git-diff-file",
       "<uuid:1>:git-diff-numstat",
       "<uuid:1>:git-status",
@@ -80,6 +85,7 @@
       "<uuid:1>:uploadFile",
       "<uuid:1>:uploadFinalize",
       "<uuid:1>:uploadInit",
+      "<uuid:1>:workspace-turn-diff",
       "<uuid:1>:writeFile"
     ]
   },
@@ -184,7 +190,9 @@
                 "machineId": "parity-machine",
                 "os": "linux",
                 "path": "<tmp>/project",
+                "restoreOnRestart": true,
                 "startedBy": "runner",
+                "startedCliMtimeMs": "<build>",
                 "startedFromRunner": true,
                 "version": "<version>"
               },
@@ -217,7 +225,9 @@
               "machineId": "parity-machine",
               "os": "linux",
               "path": "<tmp>/project",
+              "restoreOnRestart": true,
               "startedBy": "runner",
+              "startedCliMtimeMs": "<build>",
               "startedFromRunner": true,
               "version": "<version>"
             },
@@ -250,7 +260,9 @@
               "machineId": "parity-machine",
               "os": "linux",
               "path": "<tmp>/project",
+              "restoreOnRestart": true,
               "startedBy": "runner",
+              "startedCliMtimeMs": "<build>",
               "startedFromRunner": true,
               "version": "<version>"
             },
@@ -280,7 +292,9 @@
               "machineId": "parity-machine",
               "os": "linux",
               "path": "<tmp>/project",
+              "restoreOnRestart": true,
               "startedBy": "runner",
+              "startedCliMtimeMs": "<build>",
               "startedFromRunner": true,
               "version": "<version>"
             },
@@ -295,6 +309,7 @@
           {
             "metadata": {
               "capabilities": {
+                "automaticSteer": true,
                 "conversationHistory": {
                   "forkAtMessage": true,
                   "forkCurrent": true,
@@ -316,7 +331,9 @@
               "machineId": "parity-machine",
               "os": "linux",
               "path": "<tmp>/project",
+              "restoreOnRestart": true,
               "startedBy": "runner",
+              "startedCliMtimeMs": "<build>",
               "startedFromRunner": true,
               "version": "<version>"
             },
@@ -330,6 +347,7 @@
             "expectedVersion": 3,
             "metadata": {
               "capabilities": {
+                "automaticSteer": true,
                 "conversationHistory": {
                   "forkAtMessage": true,
                   "forkCurrent": true,
@@ -351,7 +369,9 @@
               "machineId": "parity-machine",
               "os": "linux",
               "path": "<tmp>/project",
+              "restoreOnRestart": true,
               "startedBy": "runner",
+              "startedCliMtimeMs": "<build>",
               "startedFromRunner": true,
               "version": "<version>"
             },
@@ -366,6 +386,7 @@
           {
             "metadata": {
               "capabilities": {
+                "automaticSteer": true,
                 "conversationHistory": {
                   "forkAtMessage": true,
                   "forkCurrent": true,
@@ -387,7 +408,9 @@
               "machineId": "parity-machine",
               "os": "linux",
               "path": "<tmp>/project",
+              "restoreOnRestart": true,
               "startedBy": "runner",
+              "startedCliMtimeMs": "<build>",
               "startedFromRunner": true,
               "startingMode": "remote",
               "version": "<version>"
@@ -402,6 +425,7 @@
             "expectedVersion": 4,
             "metadata": {
               "capabilities": {
+                "automaticSteer": true,
                 "conversationHistory": {
                   "forkAtMessage": true,
                   "forkCurrent": true,
@@ -423,7 +447,9 @@
               "machineId": "parity-machine",
               "os": "linux",
               "path": "<tmp>/project",
+              "restoreOnRestart": true,
               "startedBy": "runner",
+              "startedCliMtimeMs": "<build>",
               "startedFromRunner": true,
               "startingMode": "remote",
               "version": "<version>"
@@ -439,6 +465,7 @@
           {
             "metadata": {
               "capabilities": {
+                "automaticSteer": true,
                 "conversationHistory": {
                   "forkAtMessage": true,
                   "forkCurrent": true,
@@ -460,10 +487,12 @@
               "machineId": "parity-machine",
               "os": "linux",
               "path": "<tmp>/project",
+              "restoreOnRestart": true,
               "slashCommands": [
                 "compact"
               ],
               "startedBy": "runner",
+              "startedCliMtimeMs": "<build>",
               "startedFromRunner": true,
               "startingMode": "remote",
               "tools": [
@@ -481,6 +510,7 @@
             "expectedVersion": 5,
             "metadata": {
               "capabilities": {
+                "automaticSteer": true,
                 "conversationHistory": {
                   "forkAtMessage": true,
                   "forkCurrent": true,
@@ -502,10 +532,12 @@
               "machineId": "parity-machine",
               "os": "linux",
               "path": "<tmp>/project",
+              "restoreOnRestart": true,
               "slashCommands": [
                 "compact"
               ],
               "startedBy": "runner",
+              "startedCliMtimeMs": "<build>",
               "startedFromRunner": true,
               "startingMode": "remote",
               "tools": [
@@ -552,6 +584,7 @@
         "ackRequested": false,
         "args": [
           {
+            "invokedAt": "<ts>",
             "localIds": [
               "local-1"
             ],
@@ -660,6 +693,19 @@
         ]
       }
     ],
+    "1/others": [
+      {
+        "event": "session-busy",
+        "connection": 1,
+        "ackRequested": false,
+        "args": [
+          {
+            "sid": "<uuid:1>",
+            "time": "<ts>"
+          }
+        ]
+      }
+    ],
     "1/step": [
       {
         "event": "step",
@@ -689,7 +735,7 @@
                 "event": "message"
               },
               {
-                "count": 2,
+                "count": 5,
                 "event": "update-metadata",
                 "result": "success"
               },
@@ -721,18 +767,13 @@
           {
             "metadata": {
               "capabilities": {
+                "automaticSteer": true,
                 "conversationHistory": {
                   "forkAtMessage": true,
                   "forkCurrent": true,
                   "rewindToMessage": true
                 },
                 "terminal": true
-              },
-              "conversationHistoryEntryIds": {
-                "local-1": "<uuid:8>"
-              },
-              "conversationHistoryPoints": {
-                "local-1": true
               },
               "flavor": "claude",
               "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
@@ -748,12 +789,18 @@
               "machineId": "parity-machine",
               "os": "linux",
               "path": "<tmp>/project",
+              "restoreOnRestart": true,
               "slashCommands": [
                 "compact"
               ],
               "startedBy": "runner",
+              "startedCliMtimeMs": "<build>",
               "startedFromRunner": true,
               "startingMode": "remote",
+              "summary": {
+                "text": "hello",
+                "updatedAt": "<ts>"
+              },
               "tools": [
                 "Bash"
               ],
@@ -769,18 +816,13 @@
             "expectedVersion": 6,
             "metadata": {
               "capabilities": {
+                "automaticSteer": true,
                 "conversationHistory": {
                   "forkAtMessage": true,
                   "forkCurrent": true,
                   "rewindToMessage": true
                 },
                 "terminal": true
-              },
-              "conversationHistoryEntryIds": {
-                "local-1": "<uuid:8>"
-              },
-              "conversationHistoryPoints": {
-                "local-1": true
               },
               "flavor": "claude",
               "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
@@ -796,12 +838,18 @@
               "machineId": "parity-machine",
               "os": "linux",
               "path": "<tmp>/project",
+              "restoreOnRestart": true,
               "slashCommands": [
                 "compact"
               ],
               "startedBy": "runner",
+              "startedCliMtimeMs": "<build>",
               "startedFromRunner": true,
               "startingMode": "remote",
+              "summary": {
+                "text": "hello",
+                "updatedAt": "<ts>"
+              },
               "tools": [
                 "Bash"
               ],
@@ -818,6 +866,7 @@
           {
             "metadata": {
               "capabilities": {
+                "automaticSteer": true,
                 "conversationHistory": {
                   "forkAtMessage": true,
                   "forkCurrent": true,
@@ -825,7 +874,6 @@
                 },
                 "terminal": true
               },
-              "claudeSessionId": "<uuid:4>",
               "conversationHistoryEntryIds": {
                 "local-1": "<uuid:8>"
               },
@@ -846,12 +894,18 @@
               "machineId": "parity-machine",
               "os": "linux",
               "path": "<tmp>/project",
+              "restoreOnRestart": true,
               "slashCommands": [
                 "compact"
               ],
               "startedBy": "runner",
+              "startedCliMtimeMs": "<build>",
               "startedFromRunner": true,
               "startingMode": "remote",
+              "summary": {
+                "text": "hello",
+                "updatedAt": "<ts>"
+              },
               "tools": [
                 "Bash"
               ],
@@ -867,6 +921,7 @@
             "expectedVersion": 7,
             "metadata": {
               "capabilities": {
+                "automaticSteer": true,
                 "conversationHistory": {
                   "forkAtMessage": true,
                   "forkCurrent": true,
@@ -874,7 +929,6 @@
                 },
                 "terminal": true
               },
-              "claudeSessionId": "<uuid:4>",
               "conversationHistoryEntryIds": {
                 "local-1": "<uuid:8>"
               },
@@ -895,12 +949,18 @@
               "machineId": "parity-machine",
               "os": "linux",
               "path": "<tmp>/project",
+              "restoreOnRestart": true,
               "slashCommands": [
                 "compact"
               ],
               "startedBy": "runner",
+              "startedCliMtimeMs": "<build>",
               "startedFromRunner": true,
               "startingMode": "remote",
+              "summary": {
+                "text": "hello",
+                "updatedAt": "<ts>"
+              },
               "tools": [
                 "Bash"
               ],
@@ -917,6 +977,7 @@
           {
             "metadata": {
               "capabilities": {
+                "automaticSteer": true,
                 "conversationHistory": {
                   "forkAtMessage": true,
                   "forkCurrent": true,
@@ -924,6 +985,7 @@
                 },
                 "terminal": true
               },
+              "claudeAwaitingTranscript": true,
               "claudeSessionId": "<uuid:4>",
               "conversationHistoryEntryIds": {
                 "local-1": "<uuid:8>"
@@ -945,10 +1007,12 @@
               "machineId": "parity-machine",
               "os": "linux",
               "path": "<tmp>/project",
+              "restoreOnRestart": true,
               "slashCommands": [
                 "compact"
               ],
               "startedBy": "runner",
+              "startedCliMtimeMs": "<build>",
               "startedFromRunner": true,
               "startingMode": "remote",
               "summary": {
@@ -970,6 +1034,65 @@
             "expectedVersion": 8,
             "metadata": {
               "capabilities": {
+                "automaticSteer": true,
+                "conversationHistory": {
+                  "forkAtMessage": true,
+                  "forkCurrent": true,
+                  "rewindToMessage": true
+                },
+                "terminal": true
+              },
+              "claudeAwaitingTranscript": true,
+              "claudeSessionId": "<uuid:4>",
+              "conversationHistoryEntryIds": {
+                "local-1": "<uuid:8>"
+              },
+              "conversationHistoryPoints": {
+                "local-1": true
+              },
+              "flavor": "claude",
+              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "happyHomeDir": "<tmp>/hapi",
+              "happyLibDir": "<lib>",
+              "happyToolsDir": "<tools>",
+              "homeDir": "<tmp>",
+              "host": "parity",
+              "hostPid": "<pid>",
+              "hostStartMarker": "<marker>",
+              "lifecycleState": "running",
+              "lifecycleStateSince": "<ts>",
+              "machineId": "parity-machine",
+              "os": "linux",
+              "path": "<tmp>/project",
+              "restoreOnRestart": true,
+              "slashCommands": [
+                "compact"
+              ],
+              "startedBy": "runner",
+              "startedCliMtimeMs": "<build>",
+              "startedFromRunner": true,
+              "startingMode": "remote",
+              "summary": {
+                "text": "hello",
+                "updatedAt": "<ts>"
+              },
+              "tools": [
+                "Bash"
+              ],
+              "version": "<version>"
+            },
+            "sid": "<uuid:1>"
+          }
+        ]
+      },
+      {
+        "event": "update-metadata",
+        "connection": 1,
+        "ack": [
+          {
+            "metadata": {
+              "capabilities": {
+                "automaticSteer": true,
                 "conversationHistory": {
                   "forkAtMessage": true,
                   "forkCurrent": true,
@@ -998,10 +1121,181 @@
               "machineId": "parity-machine",
               "os": "linux",
               "path": "<tmp>/project",
+              "restoreOnRestart": true,
               "slashCommands": [
                 "compact"
               ],
               "startedBy": "runner",
+              "startedCliMtimeMs": "<build>",
+              "startedFromRunner": true,
+              "startingMode": "remote",
+              "summary": {
+                "text": "hello",
+                "updatedAt": "<ts>"
+              },
+              "tools": [
+                "Bash"
+              ],
+              "version": "<version>"
+            },
+            "result": "success",
+            "version": 10
+          }
+        ],
+        "ackRequested": true,
+        "args": [
+          {
+            "expectedVersion": 9,
+            "metadata": {
+              "capabilities": {
+                "automaticSteer": true,
+                "conversationHistory": {
+                  "forkAtMessage": true,
+                  "forkCurrent": true,
+                  "rewindToMessage": true
+                },
+                "terminal": true
+              },
+              "claudeSessionId": "<uuid:4>",
+              "conversationHistoryEntryIds": {
+                "local-1": "<uuid:8>"
+              },
+              "conversationHistoryPoints": {
+                "local-1": true
+              },
+              "flavor": "claude",
+              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "happyHomeDir": "<tmp>/hapi",
+              "happyLibDir": "<lib>",
+              "happyToolsDir": "<tools>",
+              "homeDir": "<tmp>",
+              "host": "parity",
+              "hostPid": "<pid>",
+              "hostStartMarker": "<marker>",
+              "lifecycleState": "running",
+              "lifecycleStateSince": "<ts>",
+              "machineId": "parity-machine",
+              "os": "linux",
+              "path": "<tmp>/project",
+              "restoreOnRestart": true,
+              "slashCommands": [
+                "compact"
+              ],
+              "startedBy": "runner",
+              "startedCliMtimeMs": "<build>",
+              "startedFromRunner": true,
+              "startingMode": "remote",
+              "summary": {
+                "text": "hello",
+                "updatedAt": "<ts>"
+              },
+              "tools": [
+                "Bash"
+              ],
+              "version": "<version>"
+            },
+            "sid": "<uuid:1>"
+          }
+        ]
+      },
+      {
+        "event": "update-metadata",
+        "connection": 1,
+        "ack": [
+          {
+            "metadata": {
+              "capabilities": {
+                "automaticSteer": true,
+                "conversationHistory": {
+                  "forkAtMessage": true,
+                  "forkCurrent": true,
+                  "rewindToMessage": true
+                },
+                "terminal": true
+              },
+              "claudeSessionId": "<uuid:4>",
+              "conversationHistoryEntryIds": {
+                "local-1": "<uuid:8>"
+              },
+              "conversationHistoryPoints": {
+                "local-1": true
+              },
+              "flavor": "claude",
+              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "happyHomeDir": "<tmp>/hapi",
+              "happyLibDir": "<lib>",
+              "happyToolsDir": "<tools>",
+              "homeDir": "<tmp>",
+              "host": "parity",
+              "hostPid": "<pid>",
+              "hostStartMarker": "<marker>",
+              "lifecycleState": "running",
+              "lifecycleStateSince": "<ts>",
+              "machineId": "parity-machine",
+              "os": "linux",
+              "path": "<tmp>/project",
+              "restoreOnRestart": true,
+              "slashCommands": [
+                "compact"
+              ],
+              "startedBy": "runner",
+              "startedCliMtimeMs": "<build>",
+              "startedFromRunner": true,
+              "startingMode": "remote",
+              "summary": {
+                "text": "hello",
+                "updatedAt": "<ts>"
+              },
+              "tools": [
+                "Bash"
+              ],
+              "version": "<version>"
+            },
+            "result": "success",
+            "version": 11
+          }
+        ],
+        "ackRequested": true,
+        "args": [
+          {
+            "expectedVersion": 10,
+            "metadata": {
+              "capabilities": {
+                "automaticSteer": true,
+                "conversationHistory": {
+                  "forkAtMessage": true,
+                  "forkCurrent": true,
+                  "rewindToMessage": true
+                },
+                "terminal": true
+              },
+              "claudeSessionId": "<uuid:4>",
+              "conversationHistoryEntryIds": {
+                "local-1": "<uuid:8>"
+              },
+              "conversationHistoryPoints": {
+                "local-1": true
+              },
+              "flavor": "claude",
+              "hapiMcpUrl": "http://127.0.0.1:<port:1>/",
+              "happyHomeDir": "<tmp>/hapi",
+              "happyLibDir": "<lib>",
+              "happyToolsDir": "<tools>",
+              "homeDir": "<tmp>",
+              "host": "parity",
+              "hostPid": "<pid>",
+              "hostStartMarker": "<marker>",
+              "lifecycleState": "running",
+              "lifecycleStateSince": "<ts>",
+              "machineId": "parity-machine",
+              "os": "linux",
+              "path": "<tmp>/project",
+              "restoreOnRestart": true,
+              "slashCommands": [
+                "compact"
+              ],
+              "startedBy": "runner",
+              "startedCliMtimeMs": "<build>",
               "startedFromRunner": true,
               "startingMode": "remote",
               "summary": {
@@ -1095,6 +1389,7 @@
         "ackRequested": false,
         "args": [
           {
+            "invokedAt": "<ts>",
             "localIds": [
               "local-2"
             ],
@@ -1232,6 +1527,19 @@
         ]
       }
     ],
+    "2/others": [
+      {
+        "event": "session-busy",
+        "connection": 2,
+        "ackRequested": false,
+        "args": [
+          {
+            "sid": "<uuid:1>",
+            "time": "<ts>"
+          }
+        ]
+      }
+    ],
     "2/step": [
       {
         "event": "step",
@@ -1274,6 +1582,11 @@
                 "contains": "\"steeringActive\":false",
                 "event": "update-state",
                 "result": "success"
+              },
+              {
+                "count": 1,
+                "event": "update-metadata",
+                "result": "success"
               }
             ]
           }
@@ -1288,6 +1601,7 @@
           {
             "metadata": {
               "capabilities": {
+                "automaticSteer": true,
                 "conversationHistory": {
                   "forkAtMessage": true,
                   "forkCurrent": true,
@@ -1318,10 +1632,12 @@
               "machineId": "parity-machine",
               "os": "linux",
               "path": "<tmp>/project",
+              "restoreOnRestart": true,
               "slashCommands": [
                 "compact"
               ],
               "startedBy": "runner",
+              "startedCliMtimeMs": "<build>",
               "startedFromRunner": true,
               "startingMode": "remote",
               "summary": {
@@ -1334,15 +1650,16 @@
               "version": "<version>"
             },
             "result": "success",
-            "version": 10
+            "version": 12
           }
         ],
         "ackRequested": true,
         "args": [
           {
-            "expectedVersion": 9,
+            "expectedVersion": 11,
             "metadata": {
               "capabilities": {
+                "automaticSteer": true,
                 "conversationHistory": {
                   "forkAtMessage": true,
                   "forkCurrent": true,
@@ -1373,10 +1690,12 @@
               "machineId": "parity-machine",
               "os": "linux",
               "path": "<tmp>/project",
+              "restoreOnRestart": true,
               "slashCommands": [
                 "compact"
               ],
               "startedBy": "runner",
+              "startedCliMtimeMs": "<build>",
               "startedFromRunner": true,
               "startingMode": "remote",
               "summary": {
@@ -1506,6 +1825,7 @@
               "archiveReason": "Hub restart",
               "archivedBy": "cli",
               "capabilities": {
+                "automaticSteer": true,
                 "conversationHistory": {
                   "forkAtMessage": true,
                   "forkCurrent": true,
@@ -1536,10 +1856,12 @@
               "machineId": "parity-machine",
               "os": "linux",
               "path": "<tmp>/project",
+              "restoreOnRestart": true,
               "slashCommands": [
                 "compact"
               ],
               "startedBy": "runner",
+              "startedCliMtimeMs": "<build>",
               "startedFromRunner": true,
               "startingMode": "remote",
               "summary": {
@@ -1552,17 +1874,18 @@
               "version": "<version>"
             },
             "result": "success",
-            "version": 11
+            "version": 13
           }
         ],
         "ackRequested": true,
         "args": [
           {
-            "expectedVersion": 10,
+            "expectedVersion": 12,
             "metadata": {
               "archiveReason": "Hub restart",
               "archivedBy": "cli",
               "capabilities": {
+                "automaticSteer": true,
                 "conversationHistory": {
                   "forkAtMessage": true,
                   "forkCurrent": true,
@@ -1593,10 +1916,12 @@
               "machineId": "parity-machine",
               "os": "linux",
               "path": "<tmp>/project",
+              "restoreOnRestart": true,
               "slashCommands": [
                 "compact"
               ],
               "startedBy": "runner",
+              "startedCliMtimeMs": "<build>",
               "startedFromRunner": true,
               "startingMode": "remote",
               "summary": {
@@ -1624,6 +1949,7 @@
         "CLAUDE_CODE_ENTRYPOINT": "sdk-ts",
         "CLI_API_TOKEN": "parity-token",
         "DEV": "false",
+        "GIT_CEILING_DIRECTORIES": "<tmp>",
         "HAPI_API_URL": "<hub>",
         "HAPI_CLAUDE_PATH": "<lib>/src/parity/fakes/fake-claude.ts",
         "HAPI_CLI_EXECUTABLE": "<lib>/bin/hapi.cjs",
@@ -1662,6 +1988,7 @@
         "CLAUDE_CODE_ENTRYPOINT": "sdk-ts",
         "CLI_API_TOKEN": "parity-token",
         "DEV": "false",
+        "GIT_CEILING_DIRECTORIES": "<tmp>",
         "HAPI_API_URL": "<hub>",
         "HAPI_CLAUDE_PATH": "<lib>/src/parity/fakes/fake-claude.ts",
         "HAPI_CLI_EXECUTABLE": "<lib>/bin/hapi.cjs",
@@ -1687,13 +2014,13 @@
         "stream-json",
         "--verbose",
         "--append-system-prompt",
-        "Set the chat title once with mcp__hapi__change_title when the task is clear; rename only if the goal changes substantially.\n/sessions/<id> (bare, linked, or in a copied reference) is another HAPI session, not a file: read it with mcp__hapi__inspect_peer. Message only peers tied to your current task: a session the user cited, your Parent, or peers you spawned or were handed off to.\n\nWhen making commit messages, you SHOULD also give credit to HAPI like so:\n\n<main commit message>\n\nvia [HAPI](https://hapi.run)\n\nCo-Authored-By: HAPI <noreply@hapi.run>\n\nSession jobs (`hapi job run`): opt-in beyond this turn, never tests or builds. --wake-on-terminal only for completion/failure follow-up; no approval. hapi job --help",
+        "Use mcp__hapi__change_title for a concise Russian title for new goals. Preserve user-set and pinned titles.\nAbsolute-path files: mcp__hapi__display_image, mcp__hapi__display_video, mcp__hapi__display_media\n/sessions/<id> (bare, linked, or in a copied reference) is another HAPI session, not a file: read it with mcp__hapi__inspect_peer. Message only peers tied to your current task: a session the user cited, your Parent, or peers you spawned or were handed off to.\n\nWhen making commit messages, you SHOULD also give credit to HAPI like so:\n\n<main commit message>\n\nvia [HAPI](https://hapi.run)\n\nCo-Authored-By: HAPI <noreply@hapi.run>\n\nSession jobs (`hapi job run`): default off; never tests or builds. --wake-on-terminal only for completion/failure follow-up, no approval. hapi job --help",
         "--permission-prompt-tool",
         "stdio",
         "--settings",
         "<tmp>/hapi/tmp/hooks/session-hook-<pid>.json",
         "--allowedTools",
-        "mcp__hapi__change_title,mcp__hapi__link_pr,mcp__hapi__display_image,mcp__hapi__list_peers,mcp__hapi__search_peers,mcp__hapi__session_job,mcp__hapi__session_waiting",
+        "mcp__hapi__change_title,mcp__hapi__link_pr,mcp__hapi__display_image,mcp__hapi__list_peers,mcp__hapi__search_peers,mcp__hapi__session_job,mcp__hapi__session_waiting,mcp__hapi__read_title_state,mcp__hapi__list_groups,mcp__hapi__get_group,mcp__hapi__list_launch_options,mcp__hapi__list_projects,mcp__hapi__close_session",
         "--add-dir",
         "<tmp>/hapi-blobs",
         "--permission-mode",
@@ -1710,6 +2037,7 @@
         "CLI_API_TOKEN": "parity-token",
         "DEV": "false",
         "DISABLE_AUTOUPDATER": "1",
+        "GIT_CEILING_DIRECTORIES": "<tmp>",
         "HAPI_API_URL": "<hub>",
         "HAPI_CLAUDE_PATH": "<lib>/src/parity/fakes/fake-claude.ts",
         "HAPI_CLI_EXECUTABLE": "<lib>/bin/hapi.cjs",

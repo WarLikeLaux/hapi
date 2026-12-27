@@ -1133,7 +1133,7 @@ function createSessionStub(
         if (isolateMessages) {
             queue.pushIsolated(message, mode);
         } else if (index === 0 && messages.length > 1) {
-            queue.pushIsolateAndClear(message, mode);
+            queue.pushIsolated(message, mode);
         } else {
             queue.push(message, mode);
         }

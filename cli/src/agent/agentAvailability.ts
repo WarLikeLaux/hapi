@@ -11,6 +11,7 @@ import { resolveCodexCommand } from '@/codex/utils/codexExecutable'
 import { resolveDshAcpCommand } from '@/dsh/utils/dshBackend'
 import { getAgentLaunchCommand, resolveExecutable } from './agentLaunchCommand'
 import { readAgentDefaultModelName } from './defaultModel'
+import { isGrokAvailable } from './grokCommand'
 
 type LaunchEnvironment = Record<string, string | undefined>
 type LaunchContext = 'runner' | 'terminal'
@@ -96,7 +97,10 @@ export function getAgentAvailability(
         }
     }
 
-    if (hasResolvableCommand(spec, env)) {
+    const available = agent === 'grok'
+        ? isGrokAvailable(env)
+        : hasResolvableCommand(spec, env)
+    if (available) {
         return { agent, available: true }
     }
     return {

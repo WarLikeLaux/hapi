@@ -1,3 +1,6 @@
+import { useChatShortcuts } from '@/hooks/useChatShortcuts'
+import { isChatShortcutEvent, isGlobalChatShortcutInScope, matchesChatShortcut, matchesSessionSearchShortcut } from '@/lib/chatShortcuts'
+import { getSessionShortcutTarget, type SessionShortcutTarget } from '@/lib/sessionShortcutNavigation'
 import { useSessionGroups } from '@/hooks/queries/useSessionGroups'
 import { SessionGroupWorkspace } from '@/components/SessionGroups'
 import { CREATABLE_AGENT_FLAVORS, SESSION_LIFECYCLE_PARKED, toSessionSummary, type SessionGroup, type UpdateSessionGroup } from '@hapi/protocol'
@@ -282,10 +285,11 @@ function SessionsPage() {
     const openGroup = (group: SessionGroup) => {
         navigate({ to: '/sessions/groups/$groupId', params: { groupId: group.id }, ...PRESERVE_SESSION_SIDEBAR_SCROLL })
     }
-    const { machines, machineOrder } = useMachines(api, true)
+    const { machines, machineOrder, listState, refetch: refetchMachines } = useMachines(api, true)
     const handleRefresh = useCallback(() => {
         return (async () => {
             try {
+                void refetchMachines()
                 await refetch()
                 await groupState.query.refetch()
             } catch (error) {
@@ -297,7 +301,7 @@ function SessionsPage() {
                 })
             }
         })()
-    }, [addToast, refetch, groupState.query.refetch, t])
+    }, [addToast, refetch, refetchMachines, groupState.query.refetch, t])
 
     const machineLabelsById = useMachineLabels(machines)
     const machinesById = useMemo(() => {
@@ -437,6 +441,31 @@ function SessionsPage() {
             isSessionSidebarHidden(sidebarSearch) ? { sidebar: 'hidden' } : undefined,
         ))
     }, [navigate, sidebarSearch])
+    const [searchRequest, setSearchRequest] = useState(0)
+    const shortcuts = useChatShortcuts()
+    const previousTarget = useRef<SessionShortcutTarget | null>(null)
+    useEffect(() => {
+        const onKey = (event: KeyboardEvent) => {
+            if (!isChatShortcutEvent(event) || !isGlobalChatShortcutInScope(event)
+                || document.querySelector('[role="dialog"], [role="menu"]')
+                || (event.target instanceof Element && event.target.closest('.xterm'))) return
+            if (matchesSessionSearchShortcut(event, shortcuts.sessionSearch)) {
+                event.preventDefault()
+                const list = document.querySelector<HTMLElement>('[data-testid="session-list-search"]')
+                if (!list?.getClientRects().length) closeChat()
+                list?.querySelector('input')?.focus()
+                setSearchRequest(request => request + 1)
+            } else if (matchesChatShortcut(event, shortcuts.nextUnreadSession)) {
+                const target = getSessionShortcutTarget(sessions.filter(s => !s.metadata?.muted), selectedSessionId, previousTarget.current)
+                if (!target) return
+                event.preventDefault()
+                previousTarget.current = target
+                handleSelectSession(target.sessionId, undefined, undefined, target.questionId)
+            }
+        }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+    }, [closeChat, handleSelectSession, selectedSessionId, sessions, shortcuts])
     const handleNewSessionInDirectory = useCallback((args: { machineId: string | null; directory: string }) => {
         navigate({
             to: '/sessions/new',
@@ -551,6 +580,9 @@ function SessionsPage() {
                         api={api}
                         titleSuggestionAvailable={titleSuggestionAvailable}
                         machineLabelsById={machineLabelsById}
+                        searchRequest={searchRequest}
+                        machineListState={listState}
+                        onRetryMachines={refetchMachines}
                         machinesById={machinesById}
                         machineOrder={machineOrder}
                     />

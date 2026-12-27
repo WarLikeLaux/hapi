@@ -1339,6 +1339,11 @@ export class SyncEngine {
         return this.sessionCache.getSession(sessionId) ?? this.sessionCache.refreshSession(sessionId) ?? undefined
     }
 
+    /** A prompt due now that the agent has not taken yet. */
+    hasQueuedPrompt(sessionId: string): boolean {
+        return this.store.messages.getImmediateQueuedLocalMessages(sessionId).length > 0
+    }
+
     getSessionByNamespace(sessionId: string, namespace: string): Session | undefined {
         const session = this.sessionCache.getSessionByNamespace(sessionId, namespace)
             ?? this.sessionCache.refreshSession(sessionId)
@@ -1873,17 +1878,21 @@ export class SyncEngine {
         }
     }
 
+    private abortReservedClear(before: Session | undefined): void {
+        if (before?.metadata?.opencodeClearOperation?.state === 'reserved') {
+            const operation = before.metadata.opencodeClearOperation
+            if (this.transitionClearOperation(before.id, before.namespace, operation, 'abort-needed')) {
+                this.abortOpenCodeClearSession(before.id, before.namespace, operation.replacementSessionId, 'abort-needed')
+            }
+        }
+    }
+
     handleSessionEnd(payload: { sid: string; time: number; reason?: SessionEndReason }): void {
         this.recentSessionExpirations.delete(payload.sid)
         // A session's unanswered steers die with it; nothing can confirm them.
         forgetSessionSteerSentAt(payload.sid)
         const before = this.sessionCache.getSession(payload.sid)
-        if (before?.metadata?.opencodeClearOperation?.state === 'reserved' && payload.reason !== 'cleared') {
-            const operation = before.metadata.opencodeClearOperation
-            if (this.transitionClearOperation(payload.sid, before.namespace, operation, 'abort-needed')) {
-                this.abortOpenCodeClearSession(payload.sid, before.namespace, operation.replacementSessionId, 'abort-needed')
-            }
-        }
+        if (payload.reason !== 'cleared') this.abortReservedClear(before)
         const ownsPiAttempt = before?.metadata?.piResumeAttempt !== undefined
         const ownsPtyAttempt = before?.metadata?.ptyResumeAttempt !== undefined
         const isPiAttemptChild = this.sessionCache.getSessions().some(
@@ -1971,13 +1980,19 @@ export class SyncEngine {
             const ownerRegisteredAt = session.metadata?.lifecycleStateSince
             if (ownerRegisteredAt === undefined || payload.time < ownerRegisteredAt) return false
         }
+        // The CLI may have lost session-end while disconnected from the Hub.
+        if (session.metadata.flavor === 'opencode' && session.metadata.opencodeSessionId && session.agentState?.controlledByUser !== true) {
+            this.sweepImmediateQueuedOnSessionEnd(session.id, payload.time, true)
+        }
         if (!session.active && !session.thinking) return false
-
         this.handleSessionEnd({ sid: session.id, time: payload.time, reason: 'error' })
         return true
     }
 
     handleBackgroundTasks(sessionId: string, tasks: BackgroundTask[]): void {
+        // A CLI repeats its list on reconnect, also when the hub archived it meanwhile.
+        const metadata = this.sessionCache.getSession(sessionId)?.metadata
+        if (metadata?.lifecycleState === 'archived' && metadata.archivedBy === 'hub') return
         this.sessionCache.setBackgroundTasks(sessionId, tasks)
     }
 
@@ -3371,6 +3386,23 @@ export class SyncEngine {
         messageId: string
     ): Promise<RetryIndeterminateMessageResult> {
         if (this.openCodeRewindPending(sessionId)) throw new Error('OpenCode rewind requires reconciliation')
+        const session = this.sessionCache.getSession(sessionId)
+        if (session?.metadata?.flavor === 'opencode' && !session.active) {
+            const row = this.store.messages.lookupQueuedMessage(sessionId, messageId)
+            if (row.status === 'indeterminate' && row.localId) {
+                const resume = await this.resumeSession(sessionId, session.namespace)
+                // Retry needs a CLI cancellation ACK, so wait for room membership after spawn.
+                if (resume.type !== 'success' || !await waitUntilSessionActive({
+                    getActive: () => this.io.of('/cli').adapter.rooms.has(`session:${resume.sessionId}`),
+                    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+                    now: Date.now,
+                    timeoutMs: 30_000,
+                    pollMs: 250
+                })) return { status: 'retry-unavailable', localId: row.localId }
+                sessionId = resume.sessionId
+                if (this.openCodeRewindPending(sessionId)) throw new Error('OpenCode rewind requires reconciliation')
+            }
+        }
         return this.messageService.retryIndeterminateMessage(sessionId, messageId)
     }
 
@@ -3496,8 +3528,10 @@ export class SyncEngine {
         }
     }
 
-    sweepImmediateQueuedOnSessionEnd(sessionId: string, invokedAt: number): void {
-        this.messageService.sweepImmediateQueuedOnSessionEnd(sessionId, invokedAt)
+    sweepImmediateQueuedOnSessionEnd(sessionId: string, invokedAt: number, holdUndelivered?: boolean): void {
+        // Restore prompts routed to the replacement before holding the source queue.
+        if (holdUndelivered) this.abortReservedClear(this.sessionCache.getSession(sessionId))
+        this.messageService.sweepImmediateQueuedOnSessionEnd(sessionId, invokedAt, holdUndelivered)
     }
 
     async approvePermission(
@@ -4384,12 +4418,20 @@ export class SyncEngine {
         const nativeIdField = getNativeSessionIdField(flavor)
         if (forkChild?.binding === 'rpc-native-id') {
             childMetadata[nativeIdField] = rpcResult.nativeSessionId
+            if (flavor === 'grok') childMetadata.grokCommand = source.metadata?.grokCommand
         } else if (forkChild?.binding === 'opencode-checkpoint') {
             childMetadata.opencodeHistoryCheckpoint = rpcResult.opencodeHistoryCheckpoint
             childMetadata.opencodeForkPending = true
         } else if (forkChild?.binding === 'claude-fork-session') {
             // The child binds its own forked id after --fork-session starts.
             childMetadata[nativeIdField] = rpcResult.forkSession ? undefined : rpcResult.nativeSessionId
+            if (rpcResult.forkSession === true && typeof rpcResult.nativeSessionId === 'string') {
+                childMetadata.claudeAwaitingTranscript = true
+                childMetadata.claudePendingForkSourceId = rpcResult.nativeSessionId
+                if (typeof rpcResult.resumeSessionAt === 'string' && rpcResult.resumeSessionAt.trim()) {
+                    childMetadata.claudePendingForkResumeAt = rpcResult.resumeSessionAt
+                }
+            }
         }
 
         // A native fork that already carries the branch's authoritative model
@@ -6936,6 +6978,12 @@ export class SyncEngine {
         if (this.resolveAgentResumeId(session, namespace)) {
             return false
         }
+        // After /clear the hub history still has the discarded transcript id.
+        // Reopen must start a fresh Claude thread in the same HAPI session
+        // rather than resume_unavailable just because messages exist.
+        if (this.hasClaudeContextResetWithoutNativeId(session)) {
+            return true
+        }
         return this.store.messages.getFirstMessages(sessionId, 1).length === 0
     }
 
@@ -7155,12 +7203,81 @@ export class SyncEngine {
             }
         }
 
-        const metadataPermissionMode = session.metadata?.preferredPermissionMode
-        const preferredPermissionMode = metadataPermissionMode === 'yolo' && opts?.permissionMode === 'default'
-            ? metadataPermissionMode
-            : opts?.permissionMode
-                ?? session.permissionMode
-                ?? metadataPermissionMode
+        let forkSession = false
+        let resumeSessionAt: string | undefined
+        if (flavor === 'claude' && resumeToken) {
+            try {
+                const transcriptStatus = await this.rpcGateway.getClaudeTranscriptStatus(
+                    targetMachine.id,
+                    directory,
+                    resumeToken
+                )
+                if (!transcriptStatus.onDisk) {
+                    const pendingForkSource = session.metadata?.claudePendingForkSourceId?.trim()
+                    // A successful Claude fork can bind a distinct child id
+                    // before the child writes a transcript. Recreate the fork
+                    // from the persisted source instead of probing only the
+                    // missing child id.
+                    if (pendingForkSource) {
+                        // Without a saved boundary, Claude versions lacking
+                        // historical fork support never captured where the
+                        // fork started. The source may have advanced since
+                        // then; recreating without a boundary would fork from
+                        // its CURRENT tip, diverging from the hub history the
+                        // child's row still shows. Fail closed rather than
+                        // guess which point the operator intended.
+                        const pendingBoundary = session.metadata?.claudePendingForkResumeAt?.trim()
+                        if (!pendingBoundary) {
+                            return {
+                                type: 'error',
+                                message: 'Claude fork cannot be recreated without a saved resume boundary',
+                                code: 'resume_unavailable'
+                            }
+                        }
+                        const sourceStatus = await this.rpcGateway.getClaudeTranscriptStatus(
+                            targetMachine.id,
+                            directory,
+                            pendingForkSource
+                        )
+                        if (!sourceStatus.onDisk) {
+                            return {
+                                type: 'error',
+                                message: 'Claude fork source transcript is no longer available on the recorded machine',
+                                code: 'resume_unavailable'
+                            }
+                        }
+                        resumeToken = pendingForkSource
+                        forkSession = true
+                        resumeSessionAt = pendingBoundary
+                    } else if (session.metadata?.claudeAwaitingTranscript === true) {
+                        // Fresh SessionStart can persist an id before the first
+                        // turn writes a transcript. Reopen that window as a new
+                        // start; a previously materialized miss still hard-fails.
+                        resumeToken = undefined
+                    } else {
+                        return {
+                            type: 'error',
+                            message: 'Claude session transcript is no longer available on the recorded machine',
+                            code: 'resume_unavailable'
+                        }
+                    }
+                }
+            } catch (error) {
+                // Soft-fail on probe skew / missing handler (same spirit as #1084).
+                // CLI-side hard-fail + resume-mismatch guard still protect the
+                // durable claudeSessionId if an older runner lacks the RPC.
+                const message = error instanceof Error ? error.message : 'Failed to inspect Claude transcript'
+                console.warn('[resume] Claude transcript probe failed; proceeding with reopen attempt', {
+                    sessionId: access.sessionId,
+                    machineId: targetMachine.id,
+                    message
+                })
+            }
+        }
+
+        const preferredPermissionMode = opts?.permissionMode
+            ?? session.permissionMode
+            ?? session.metadata?.preferredPermissionMode
         const resumedStartingMode =
             (session.agentState as { startingMode?: 'local' | 'remote' | 'pty' } | null)?.startingMode === 'pty'
                 ? 'pty'
@@ -7232,9 +7349,10 @@ export class SyncEngine {
                 session.collaborationMode ?? undefined,
                 session.copilotAgentMode ?? undefined,
                 resumedStartingMode,
+                forkSession,
                 undefined,
-                undefined,
-                opts?.freshGeneration
+                opts?.freshGeneration,
+                resumeSessionAt
             )
 
             if (spawnResult.type !== 'success') {
@@ -7727,12 +7845,27 @@ export class SyncEngine {
     private recoverClaudeSessionIdFromMessages(sessionId: string, namespace: string, field: NativeSessionIdField): string | null {
         const messages = this.messageService.getMessages(sessionId, 200)
         for (let i = messages.length - 1; i >= 0; i -= 1) {
+            // /clear emits this event and then drops metadata.claudeSessionId.
+            // Walking past it would resurrect the discarded transcript (#1933).
+            if (this.isCodexContextResetMessage(messages[i].content)) return null
+
             const found = this.extractClaudeSessionId(messages[i].content)
             if (!found) continue
 
             return this.persistRecoveredAgentSessionId(sessionId, namespace, field, found)
         }
         return null
+    }
+
+    private hasClaudeContextResetWithoutNativeId(session: Session): boolean {
+        if (this.resolveFlavor(session) !== 'claude') return false
+        if (getNativeSessionId(session.metadata, 'claude') !== undefined) return false
+        const messages = this.messageService.getMessages(session.id, 200)
+        for (let i = messages.length - 1; i >= 0; i -= 1) {
+            if (this.isCodexContextResetMessage(messages[i].content)) return true
+            if (this.extractClaudeSessionId(messages[i].content)) return false
+        }
+        return false
     }
 
     private recoverCodexSessionIdFromMessages(sessionId: string, namespace: string, field: NativeSessionIdField): string | null {

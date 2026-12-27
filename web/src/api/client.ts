@@ -1792,8 +1792,8 @@ export class ApiClient {
         })
     }
 
-    async getMachines(): Promise<MachinesResponse> {
-        return await this.request<MachinesResponse>('/api/machines')
+    async getMachines(signal?: AbortSignal): Promise<MachinesResponse> {
+        return await this.request<MachinesResponse>('/api/machines', { signal, cache: 'no-store' })
     }
 
     async getMachineOrder(signal?: AbortSignal): Promise<{ machineIds: string[] }> {

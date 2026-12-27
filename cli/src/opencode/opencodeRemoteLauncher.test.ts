@@ -11,6 +11,7 @@ import type { AgentState } from '@/api/types';
 const harness = vi.hoisted(() => ({
     servePid: null as number | null,
     realBackend: null as AcpSdkBackend | null,
+    exit: null as (() => void) | null,
     servePidCalls: [] as number[][],
     setModelArgs: [] as Array<{ sessionId: string; modelId: string; flavor?: string }>,
     setConfigOptionArgs: [] as Array<{ sessionId: string; configId: string; value: string }>,
@@ -102,6 +103,7 @@ vi.mock('./utils/opencodeBackend', () => ({
         harness.createBackendArgs.push(opts ?? {});
         if (harness.realBackend) return harness.realBackend;
         return {
+        setExitListener(listener: () => void) { harness.exit = listener; },
         initialize: vi.fn(async () => {}),
         newSession: vi.fn(async () => {
             if (harness.newSessionImpl) {
@@ -423,7 +425,7 @@ function createSessionStub(
     const queue = new MessageQueue2<OpencodeMode>((mode) => JSON.stringify(mode));
     items.forEach(({ message, mode, localId }, index) => {
         if (index === 0 && items.length > 1) {
-            queue.pushIsolateAndClear(message, mode, localId);
+            queue.pushIsolated(message, mode, localId);
         } else {
             queue.push(message, mode, localId);
         }
@@ -451,6 +453,7 @@ function createSessionStub(
 
     const client = {
         sessionId: 'hapi-opencode-test',
+        holdUndeliveredOnEnd: vi.fn(),
         getMetadata: vi.fn(() => null),
         updateAgentState(updater: (state: AgentState) => AgentState) {
             agentState = updater(agentState);
@@ -550,6 +553,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
         harness.stderrHandler = null;
         harness.servePid = null;
         harness.realBackend = null;
+        harness.exit = null;
         harness.servePidCalls = [];
         harness.hangPrompt = false;
         harness.resolvePrompt = null;
@@ -688,6 +692,21 @@ describe('opencodeRemoteLauncher inline model switch', () => {
                 'request-2': { status: 'canceled', reason: 'Session terminated' }
             }
         });
+    });
+
+    it('stops an idle launcher and retains undelivered messages when the ACP child exits', async () => {
+        const { session } = createSessionStub([], { keepOpen: true });
+        const onAcpExit = vi.fn();
+        const run = opencodeRemoteLauncher(session as never, { onAcpExit });
+        try {
+            await vi.waitFor(() => expect(session.sessionId).toBe('acp-session-1'));
+            harness.exit!();
+            await expect(run).rejects.toThrow('OpenCode stopped unexpectedly');
+            expect(onAcpExit).toHaveBeenCalledOnce();
+            expect(session.client.holdUndeliveredOnEnd).toHaveBeenCalledOnce();
+        } finally {
+            session.queue.close();
+        }
     });
 
     it('guards idle v2 upgrades with the current native session until remote teardown', async () => {
@@ -1258,7 +1277,8 @@ describe('opencodeRemoteLauncher inline model switch', () => {
             return { ok: true };
         };
         factory.mockImplementationOnce(() => ({
-            initialize: vi.fn(async () => {}),
+            setExitListener: vi.fn(),
+        initialize: vi.fn(async () => {}),
             newSession: vi.fn(async () => 'acp-session-1'),
             loadSession: vi.fn(async () => 'acp-session-1'),
             setModel: vi.fn(async () => {}),
@@ -2565,7 +2585,8 @@ describe('opencodeRemoteLauncher inline model switch', () => {
         const opencodeBackendModule = await import('./utils/opencodeBackend');
         const factory = (opencodeBackendModule as unknown as { createOpencodeBackend: ReturnType<typeof vi.fn> }).createOpencodeBackend;
         factory.mockImplementationOnce(() => ({
-            initialize: vi.fn(async () => {}),
+            setExitListener: vi.fn(),
+        initialize: vi.fn(async () => {}),
             newSession: vi.fn(async () => 'acp-session-1'),
             loadSession: vi.fn(async () => 'acp-session-1'),
             setModel: vi.fn(async () => {}),

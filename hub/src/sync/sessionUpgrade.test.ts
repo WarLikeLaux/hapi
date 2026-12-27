@@ -3,7 +3,7 @@ import { MACHINE_CAPABILITIES, RPC_METHODS, type SessionGroup, type SessionSumma
 import { Hono } from 'hono'
 import type { SessionProcessIdentity } from '@hapi/protocol/schemas'
 import { registerSessionHandlers } from '../socket/handlers/cli/sessionHandlers'
-import { RpcRegistry } from '../socket/rpcRegistry'
+import { RpcRegistry, rpcKey } from '../socket/rpcRegistry'
 import { Store } from '../store'
 import type { WebAppEnv } from '../web/middleware/auth'
 import { createGroupsRoutes } from '../web/routes/groups'
@@ -161,13 +161,13 @@ describe('upgrading session processes', () => {
                 onWebappEvent: event => engine.handleRealtimeEvent(event),
             })
             sockets.set(socket.id, socket)
-            for (const method of [
-                `${machineId}:${RPC_METHODS.FindStaleSessionProcesses}`,
-                `${machineId}:${RPC_METHODS.StopSession}`,
-                `${machineId}:${RPC_METHODS.SpawnHappySession}`,
-                `${stale.id}:${RPC_METHODS.KillSession}`,
-                `${current.id}:${RPC_METHODS.KillSession}`,
-            ]) registry.register(socket as never, method)
+            for (const [scope, id, method] of [
+                ['machine', machineId, RPC_METHODS.FindStaleSessionProcesses],
+                ['machine', machineId, RPC_METHODS.StopSession],
+                ['machine', machineId, RPC_METHODS.SpawnHappySession],
+                ['session', stale.id, RPC_METHODS.KillSession],
+                ['session', current.id, RPC_METHODS.KillSession],
+            ] as const) registry.register(socket as never, rpcKey(scope, id, `${id}:${method}`), () => true)
 
             engine.handleMachineAlive({ machineId, time: Date.now() })
             await Bun.sleep(0)

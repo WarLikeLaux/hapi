@@ -6,6 +6,7 @@ describe('getAppSseResyncQueryKeys', () => {
     it('refreshes scratchlist membership after a non-resumed reconnect', () => {
         expect(getAppSseResyncQueryKeys({ resumed: false }, false)).toEqual([
             queryKeys.sessions,
+            queryKeys.machines,
             queryKeys.scratchlistSessionIds,
             ['session']
         ])

@@ -120,6 +120,17 @@ describe('SessionList machine filter', () => {
         window.localStorage.clear()
     })
 
+    it('filters by machine presence independently of the session activity', () => {
+        window.localStorage.setItem('hapi-session-list-online-machines-only', 'true')
+        renderSessionList([
+            makeSession({ id: 'one', active: true, metadata: { name: 'Visible chat', path: '/work', machineId: 'one' } }),
+            makeSession({ id: 'two', active: true, metadata: { name: 'Offline chat', path: '/work', machineId: 'two' } })
+        ], { one: makeMachine({ id: 'one', active: true }), two: makeMachine({ id: 'two', active: false }) })
+        expect(screen.getByText('Visible chat')).toBeInTheDocument()
+        expect(screen.queryByText('Offline chat')).toBeNull()
+        expect(screen.queryByRole('group', { name: 'Filter sessions by machine' })).toBeNull()
+    })
+
     it('omits the single-machine summary while keeping sessions visible', () => {
         renderSessionList(
             [makeSession({

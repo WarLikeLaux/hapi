@@ -86,6 +86,7 @@ function areRoundSummariesEqual(left?: RoundSummary, right?: RoundSummary): bool
         && left.timeToFirstTokenMs === right.timeToFirstTokenMs
         && left.generationMs === right.generationMs
         && left.generationOutputTokens === right.generationOutputTokens
+        && JSON.stringify(left.segment) === JSON.stringify(right.segment)
         && areUsageDataEqual(left.usage, right.usage)
         && areWorkspaceChangesEqual(left.workspaceChanges, right.workspaceChanges)
         && leftModels.length === rightModels.length
