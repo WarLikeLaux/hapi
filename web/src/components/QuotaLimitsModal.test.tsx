@@ -55,3 +55,18 @@ it('preserves independent accounts, flags offline data and shows errors only for
     expect(screen.getAllByText('Runner offline')).toHaveLength(2)
     expect(screen.getByText('Authentication expired')).toBeInTheDocument()
 })
+
+it('keeps the newest Cursor cycle and shows OpenCode week before month across runners', async () => {
+    showLimits(
+        { machineId: 'R3', quotas: [quota('cursor:monthly', 51, now - 60)],
+            unavailable: [{ source: 'opencode', reason: 'auth_expired' }] },
+        { machineId: 'LENOVO', quotas: [quota('opencode:monthly', 22), quota('cursor:weekly', 7), quota('opencode:weekly', 46)] },
+    )
+    await screen.findByText('Cursor · week')
+    expect(screen.getAllByText(/^(Cursor|OpenCode Go) ·/).map(label => label.parentElement?.textContent)).toEqual([
+        'OpenCode Go · week46% used',
+        'OpenCode Go · month22% used',
+        'Cursor · week7% used',
+    ])
+    expect(screen.queryByText('API key expired')).toBeNull()
+})

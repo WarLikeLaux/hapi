@@ -13,9 +13,9 @@ describe('quota authentication failures', () => {
         localStorage.setItem('hapi-lang', 'en')
         render(
             <I18nProvider>
-                <UnavailableRow unavailable={{ source: 'opencode:monthly', reason: 'auth_expired' }} />
+                <UnavailableRow unavailable={{ source: 'opencode', reason: 'auth_expired' }} />
                 <UnavailableRow unavailable={{ source: 'codex:weekly', reason: 'auth_expired' }} />
-                <UnavailableRow unavailable={{ source: 'opencode:monthly', reason: 'unavailable', detail: 'Console sign-in required' }} />
+                <UnavailableRow unavailable={{ source: 'opencode', reason: 'unavailable', detail: 'Console sign-in required' }} />
             </I18nProvider>
         )
         expect(screen.getByText('API key expired')).toBeInTheDocument()
@@ -68,4 +68,26 @@ it('shows manually refreshed Claude quotas inside only the machine that can run 
 
     expect(await within(supportedSection).findByText('Claude · week')).toBeInTheDocument()
     expect(api.getMachineAgentQuotas).toHaveBeenCalledWith('with-claude', true)
+})
+
+it('shows weekly usage first without combining OpenCode periods on the machine page', async () => {
+    localStorage.setItem('hapi-lang', 'en')
+    const now = Date.now()
+    const window = (source: string, usedPercent: number) => ({ source, usedPercent, resetsAt: null, measuredAt: now / 1000 })
+    const api = {
+        getMachines: async () => ({ machines: [] }),
+        getMachineOrder: async () => ({ machineIds: [] }),
+        getQuotas: async () => ({ quotas: [{
+            machineId: 'r3', displayName: 'R3', online: true, receivedAt: now, unavailable: [],
+            quotas: [window('cursor:weekly', 7), window('opencode:monthly', 22), window('opencode:weekly', 46)],
+        }] }),
+    }
+    vi.mocked(useAppContext).mockReturnValue({ api } as unknown as ReturnType<typeof useAppContext>)
+    render(<QueryClientProvider client={new QueryClient()}><I18nProvider><SettingsLimitsPage /></I18nProvider></QueryClientProvider>)
+    await screen.findByText('Cursor · week')
+    expect(screen.getAllByText(/^(OpenCode Go|Cursor) ·/).map(label => label.textContent)).toEqual([
+        'OpenCode Go · week', 'OpenCode Go · month', 'Cursor · week',
+    ])
+    expect(screen.getByText('OpenCode Go · week').parentElement).toHaveTextContent('46% used')
+    expect(screen.getByText('OpenCode Go · month').parentElement).toHaveTextContent('22% used')
 })

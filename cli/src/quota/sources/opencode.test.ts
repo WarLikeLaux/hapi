@@ -71,7 +71,7 @@ describe('collectOpencodeQuota', () => {
         opencodeCli.mockImplementation((_cmd, _args, _opts, callback) => callback(new Error('secret refresh failure')))
         const fetchImpl = vi.fn<typeof fetch>()
         expect(await collectOpencodeQuota(NOW_SEC, { XDG_DATA_HOME: dataHome }, fetchImpl)).toEqual({
-            kind: 'unavailable', source: 'opencode:monthly', reason: 'unavailable', detail: 'Console refresh failed'
+            kind: 'unavailable', source: 'opencode', reason: 'unavailable', detail: 'Console refresh failed'
         })
         expect(fetchImpl).not.toHaveBeenCalled()
     })
@@ -82,7 +82,7 @@ describe('collectOpencodeQuota', () => {
             error: { code: 'api_key_expired', message: 'private upstream detail' }
         }), { status: 401 }))
         expect(await collectOpencodeQuota(NOW_SEC, { XDG_DATA_HOME: dataHome }, fetchImpl)).toEqual({
-            kind: 'unavailable', source: 'opencode:monthly', reason: 'unavailable', detail: 'Console sign-in required'
+            kind: 'unavailable', source: 'opencode', reason: 'unavailable', detail: 'Console sign-in required'
         })
         expect(fetchImpl).toHaveBeenCalledTimes(1)
     })
@@ -95,7 +95,7 @@ describe('collectOpencodeQuota', () => {
         })
         const fetchImpl = vi.fn<typeof fetch>()
         expect(await collectOpencodeQuota(NOW_SEC, { XDG_DATA_HOME: dataHome }, fetchImpl)).toEqual({
-            kind: 'unavailable', source: 'opencode:monthly', reason: 'unavailable', detail: 'Console sign-in required'
+            kind: 'unavailable', source: 'opencode', reason: 'unavailable', detail: 'Console sign-in required'
         })
         expect(fetchImpl).not.toHaveBeenCalled()
     })
@@ -107,7 +107,7 @@ describe('collectOpencodeQuota', () => {
         db.close()
         const fetchImpl = vi.fn<typeof fetch>()
         expect(await collectOpencodeQuota(NOW_SEC, { XDG_DATA_HOME: dataHome }, fetchImpl)).toEqual({
-            kind: 'unavailable', source: 'opencode:monthly', reason: 'unavailable', detail: 'Unsupported Console server'
+            kind: 'unavailable', source: 'opencode', reason: 'unavailable', detail: 'Unsupported Console server'
         })
         expect(fetchImpl).not.toHaveBeenCalled()
     })
@@ -141,7 +141,7 @@ describe('collectOpencodeQuota', () => {
         })
     })
 
-    it('reports monthly spend and period end using the local Go credential', async () => {
+    it('reports weekly and monthly spend with separate reset times using the local Go credential', async () => {
         const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({
             usage: {
                 rolling: { status: 'ok', percent: 70, resetsAt: '2026-10-09T22:48:49.985Z' },
@@ -151,11 +151,36 @@ describe('collectOpencodeQuota', () => {
         })))
         expect(await collectOpencodeQuota(NOW_SEC, { XDG_DATA_HOME: dataHome }, fetchImpl)).toEqual({
             kind: 'ok',
-            windows: [{ source: 'opencode:monthly', usedPercent: 2, resetsAt: 1792603026, measuredAt: NOW_SEC }]
+            windows: [
+                { source: 'opencode:weekly', usedPercent: 10, resetsAt: 1791763200, measuredAt: NOW_SEC },
+                { source: 'opencode:monthly', usedPercent: 2, resetsAt: 1792603026, measuredAt: NOW_SEC }
+            ]
         })
         expect(fetchImpl).toHaveBeenCalledWith('https://opencode.ai/zen/go/v1/usage', expect.objectContaining({
             headers: expect.objectContaining({ Authorization: 'Bearer test-go-key' })
         }))
+    })
+
+    it('keeps valid weekly usage when the monthly percentage is missing', async () => {
+        const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+            usage: { weekly: { status: 'rate-limited', percent: 100 }, monthly: { status: 'ok' } }
+        }))
+        expect(await collectOpencodeQuota(NOW_SEC, { XDG_DATA_HOME: dataHome }, fetchImpl)).toEqual({
+            kind: 'ok', windows: [{ source: 'opencode:weekly', usedPercent: 100, resetsAt: null, measuredAt: NOW_SEC }]
+        })
+    })
+
+    it('does not substitute rolling or monthly usage for a malformed week', async () => {
+        const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+            usage: {
+                rolling: { status: 'ok', percent: 33 },
+                weekly: { status: 'ok', percent: '5' },
+                monthly: { status: 'ok', percent: 7 }
+            }
+        }))
+        expect(await collectOpencodeQuota(NOW_SEC, { XDG_DATA_HOME: dataHome }, fetchImpl)).toEqual({
+            kind: 'ok', windows: [{ source: 'opencode:monthly', usedPercent: 7, resetsAt: null, measuredAt: NOW_SEC }]
+        })
     })
 
     it('skips machines without a Go credential without making a request', async () => {
@@ -174,7 +199,7 @@ describe('collectOpencodeQuota', () => {
     ])('reports HTTP %i as %s without exposing the response body', async (status, reason) => {
         const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response('private upstream detail', { status }))
         expect(await collectOpencodeQuota(NOW_SEC, { XDG_DATA_HOME: dataHome }, fetchImpl)).toEqual({
-            kind: 'unavailable', source: 'opencode:monthly', reason, detail: `HTTP ${status}`
+            kind: 'unavailable', source: 'opencode', reason, detail: `HTTP ${status}`
         })
     })
 
@@ -183,7 +208,7 @@ describe('collectOpencodeQuota', () => {
             error: { type: 'authentication_error', code: 'api_key_expired', message: 'private upstream detail' }
         }), { status: 401 }))
         expect(await collectOpencodeQuota(NOW_SEC, { XDG_DATA_HOME: dataHome }, fetchImpl)).toEqual({
-            kind: 'unavailable', source: 'opencode:monthly', reason: 'auth_expired', detail: 'HTTP 401'
+            kind: 'unavailable', source: 'opencode', reason: 'auth_expired', detail: 'HTTP 401'
         })
     })
 
@@ -192,7 +217,7 @@ describe('collectOpencodeQuota', () => {
             error: { type: 'authentication_error', code: 'invalid_api_key', message: 'private upstream detail' }
         }), { status: 401 }))
         expect(await collectOpencodeQuota(NOW_SEC, { XDG_DATA_HOME: dataHome }, fetchImpl)).toEqual({
-            kind: 'unavailable', source: 'opencode:monthly', reason: 'unavailable', detail: 'HTTP 401'
+            kind: 'unavailable', source: 'opencode', reason: 'unavailable', detail: 'HTTP 401'
         })
     })
 
@@ -218,7 +243,7 @@ describe('collectOpencodeQuota', () => {
         'does not report an unused quota for malformed usage %j', async (payload) => {
             const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify(payload)))
             expect(await collectOpencodeQuota(NOW_SEC, { XDG_DATA_HOME: dataHome }, fetchImpl)).toMatchObject({
-                kind: 'unavailable', source: 'opencode:monthly'
+                kind: 'unavailable', source: 'opencode'
             })
         }
     )

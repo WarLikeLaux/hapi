@@ -4,28 +4,39 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { useQuotas } from '@/hooks/queries/useQuotas'
 import { useAppContext } from '@/lib/app-context'
 import { useTranslation } from '@/lib/use-translation'
-import { QuotaRow, UnavailableRow, sortQuotaWindows } from '@/routes/settings/limits'
+import { QuotaRow, UnavailableRow, quotaSourceParts, sortQuotaWindows } from '@/routes/settings/limits'
 
 type LimitRow = (QuotaWindow | QuotaUnavailable) & { online: boolean }
 
+function limitKey(source: string): string {
+    // Cursor reports a single current cycle. Its duration may change between
+    // measurements, while OpenCode reports independent simultaneous windows.
+    const { provider, account } = quotaSourceParts(source)
+    return provider === 'cursor' && !account ? provider : source
+}
+
 function latestLimits(snapshots: MachineQuotaSnapshot[]): LimitRow[] {
-    // The full source includes the account (when available) and billing window.
-    // Two runners measuring the same subscription do not represent two budgets.
     const rows = new Map<string, LimitRow>()
     for (const snapshot of [...snapshots].sort((a, b) => b.receivedAt - a.receivedAt)) {
         for (const quota of snapshot.quotas) {
-            const previous = rows.get(quota.source)
+            const key = limitKey(quota.source)
+            const previous = rows.get(key)
             if (!previous || !('measuredAt' in previous)
                 || quota.measuredAt > previous.measuredAt
                 || (quota.measuredAt === previous.measuredAt && snapshot.online && !previous.online)) {
-                rows.set(quota.source, { ...quota, online: snapshot.online })
+                rows.set(key, { ...quota, online: snapshot.online })
             }
         }
         for (const failure of snapshot.unavailable) {
-            if (!rows.has(failure.source)) {
-                rows.set(failure.source, { ...failure, online: snapshot.online })
+            const key = limitKey(failure.source)
+            if (!rows.has(key)) {
+                rows.set(key, { ...failure, online: snapshot.online })
             }
         }
+    }
+    // A failed OpenCode request applies to the whole provider.
+    if ([...rows.values()].some(row => 'measuredAt' in row && row.source.startsWith('opencode:'))) {
+        rows.delete('opencode')
     }
     return sortQuotaWindows([...rows.values()])
 }
