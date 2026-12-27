@@ -487,6 +487,15 @@ exec /bin/ps "$@"
   it.skipIf(process.platform !== 'linux')('reopens an adopted session immediately after its process stops', async () => {
     const pid = await spawnUnrelatedProcess();
     const machineId = (await readRunnerState())!.startedWithMachineId!;
+    // Reopen checks for a native transcript before starting the replacement process.
+    const claudeSessionId = randomUUID();
+    const claudeConfigDir = join(configuration.happyHomeDir, 'adopted-claude');
+    const projectDir = join(claudeConfigDir, 'projects', '-tmp');
+    mkdirSync(projectDir, { recursive: true });
+    writeFileSync(join(projectDir, `${claudeSessionId}.jsonl`), JSON.stringify({
+      type: 'user', uuid: randomUUID(), sessionId: claudeSessionId,
+      message: { role: 'user', content: 'Adopted session' },
+    }) + '\n');
     const metadata: Metadata = {
       path: '/tmp',
       host: hostname(),
@@ -495,7 +504,7 @@ exec /bin/ps "$@"
       startedBy: 'runner',
       machineId,
       flavor: 'claude',
-      claudeSessionId: randomUUID(),
+      claudeSessionId,
       lifecycleState: 'running',
       restoreOnRestart: false,
     };
@@ -507,7 +516,7 @@ exec /bin/ps "$@"
       confirmedSessionId: session.id,
       pid,
       processStartMarker: metadata.hostStartMarker!,
-    }], { HAPI_RUNNER_HEARTBEAT_INTERVAL: '60000' });
+    }], { HAPI_RUNNER_HEARTBEAT_INTERVAL: '60000', CLAUDE_CONFIG_DIR: claudeConfigDir });
     await notifyRunnerSessionStarted(session.id, metadata);
     expect((await listRunnerSessions()).some(item => item.happySessionId === session.id && item.pid === pid)).toBe(true);
 
