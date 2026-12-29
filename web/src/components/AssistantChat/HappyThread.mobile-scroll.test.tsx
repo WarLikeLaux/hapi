@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { PropsWithChildren } from 'react'
+import type { ComponentProps, PropsWithChildren } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider } from '@/lib/i18n-context'
 
@@ -50,7 +50,7 @@ function renderThread(onViewModeChange = vi.fn(), unseenCount = 0) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false } }
     })
-    const renderHappyThread = (forceScrollToken: number) => (
+    const renderHappyThread = (forceScrollToken: number, overrides?: Partial<ComponentProps<typeof HappyThread>>) => (
         <QueryClientProvider client={queryClient}>
             <I18nProvider>
                 <HappyThread
@@ -76,6 +76,7 @@ function renderThread(onViewModeChange = vi.fn(), unseenCount = 0) {
                     outlineOpen={false}
                     outlineItems={[]}
                     onOutlineOpenChange={vi.fn()}
+                    {...overrides}
                 />
             </I18nProvider>
         </QueryClientProvider>
@@ -96,7 +97,8 @@ function renderThread(onViewModeChange = vi.fn(), unseenCount = 0) {
         ...result,
         viewport,
         onViewModeChange,
-        rerenderThread: (forceScrollToken: number) => result.rerender(renderHappyThread(forceScrollToken))
+        rerenderThread: (forceScrollToken: number, overrides?: Partial<ComponentProps<typeof HappyThread>>) =>
+            result.rerender(renderHappyThread(forceScrollToken, overrides))
     }
 }
 
@@ -145,6 +147,73 @@ describe('mobile initial scroll settling', () => {
         const content = container.querySelector('.chat-scroll-content')
 
         expect(content).toHaveClass('min-h-full', 'flex', 'flex-col', 'justify-end')
+    })
+
+    it('does not reopen the live tail when the browser clamps a shortened history window', () => {
+        const { viewport, onViewModeChange, rerenderThread } = renderThread()
+        fireEvent.wheel(viewport, { deltaY: -120 })
+        viewport.scrollTop = 500
+        fireEvent.scroll(viewport)
+        expect(onViewModeChange).toHaveBeenLastCalledWith('history')
+
+        rerenderThread(0, { readingHistory: true, hasNewerMessages: true })
+        Object.defineProperty(viewport, 'scrollHeight', { value: viewport.clientHeight })
+        viewport.scrollTop = 0
+        fireEvent.scroll(viewport)
+        expect(onViewModeChange).toHaveBeenLastCalledWith('history')
+
+        Object.defineProperty(viewport, 'scrollHeight', { value: viewport.clientHeight + 200 })
+        rerenderThread(0, { readingHistory: true, hasNewerMessages: true, messagesVersion: 2 })
+        expect(viewport.scrollTop).toBe(0)
+
+        rerenderThread(1, { readingHistory: true, hasNewerMessages: true })
+        expect(onViewModeChange).toHaveBeenLastCalledWith('tail')
+    })
+
+    it.each([false, true])('remembers an upward gesture during sync unless reversed=%s', async (reverse) => {
+        const { viewport, rerenderThread } = renderThread()
+        Object.defineProperty(viewport, 'scrollHeight', { value: viewport.clientHeight })
+        viewport.scrollTop = 0
+        const onLoadMore = vi.fn().mockResolvedValue({ kind: 'stopped', reason: 'exhausted' })
+        const props = { hasMoreMessages: true, onLoadMore }
+        rerenderThread(0, { ...props, isSyncingTail: true })
+        fireEvent.wheel(viewport, { deltaY: -120 })
+        if (reverse) fireEvent.wheel(viewport, { deltaY: 120 })
+        expect(onLoadMore).not.toHaveBeenCalled()
+        rerenderThread(0, props)
+        expect(onLoadMore).toHaveBeenCalledTimes(reverse ? 0 : 1)
+    })
+
+    it.each(['wheel', 'touch'])('continues a %s past folded pages until there is room to scroll up', async (gesture) => {
+        const { viewport, rerenderThread } = renderThread()
+        Object.defineProperty(viewport, 'scrollHeight', { value: viewport.clientHeight })
+        viewport.scrollTop = 0
+        let historyVersion = 0
+        const onLoadMore = vi.fn(async () => ({
+            kind: 'applied' as const, historyVersion: ++historyVersion, hasMore: true, addedRenderableCount: 1
+        }))
+        const props = { hasMoreMessages: true, messagesResourceBudgetReached: true, onLoadMore }
+        rerenderThread(0, props)
+        await act(async () => {
+            if (gesture === 'wheel') {
+                fireEvent.wheel(viewport, { deltaY: -120 })
+            } else {
+                fireEvent.touchStart(viewport, { touches: [{ clientY: 100 }] })
+                fireEvent.touchMove(viewport, { touches: [{ clientY: 190 }] })
+                fireEvent.touchEnd(viewport)
+            }
+        })
+        expect(onLoadMore).toHaveBeenCalledTimes(1)
+        const history = { ...props, readingHistory: true, hasNewerMessages: true }
+        rerenderThread(0, { ...history, historyVersion: 1 })
+        await act(() => vi.advanceTimersByTimeAsync(100))
+        expect(onLoadMore).toHaveBeenCalledTimes(2)
+
+        Object.defineProperty(viewport, 'scrollHeight', { value: viewport.clientHeight + 320 })
+        rerenderThread(0, { ...history, historyVersion: 2 })
+        await act(() => vi.advanceTimersByTimeAsync(100))
+        expect(viewport.scrollTop).toBe(320)
+        expect(onLoadMore).toHaveBeenCalledTimes(2)
     })
 
     it('checks the final keyboard position before clearing intent at scrollend', () => {
