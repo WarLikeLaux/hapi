@@ -179,6 +179,9 @@ const MANUAL_SCROLL_EPSILON_PX = 1
 const INITIAL_SCROLL_SETTLE_MS = 1800
 const INITIAL_SCROLL_SETTLE_DELAYS_MS = [0, 16, 50, 120, 250, 500, 900, 1400, 1800] as const
 const HISTORY_PRELOAD_MARGIN_PX = 200
+// One gesture can cross several batches folded into the same response.
+// Bound automatic work even if successive pages add no visible rows.
+const MAX_VIEWPORT_LOADS_PER_GESTURE = 12
 // Bounded backoff for the same logical history load. A failed page leaves the
 // viewport geometry unchanged, so no new scroll/resize signal is guaranteed.
 const COVERAGE_FAILURE_RETRY_DELAY_MS = 1000
@@ -735,7 +738,9 @@ export function HappyThread(props: {
     const restoredHistoryAnchorRef = useRef<ScrollAnchor | null>(null)
     const isLoadingMoreRef = useRef(props.isLoadingMoreMessages)
     const hasMoreMessagesRef = useRef(props.hasMoreMessages)
+    const hasNewerMessagesRef = useRef(props.hasNewerMessages)
     const isSyncingTailRef = useRef(props.isSyncingTail)
+    const upwardIntentDuringSyncRef = useRef(false)
     const onLoadMoreRef = useRef(props.onLoadMore)
     const onCancelLoadMoreRef = useRef(props.onCancelLoadMore)
     const outlineItemsRef = useRef<readonly ConversationOutlineItem[]>(props.outlineItems)
@@ -794,18 +799,21 @@ export function HappyThread(props: {
     useEffect(() => {
         onViewModeChangeRef.current = props.onViewModeChange
     }, [props.onViewModeChange])
-    useEffect(() => {
+    useLayoutEffect(() => {
         hasMoreMessagesRef.current = props.hasMoreMessages
     }, [props.hasMoreMessages])
     useEffect(() => {
         outlineItemsRef.current = props.outlineItems
     }, [props.outlineItems])
-    useEffect(() => {
+    useLayoutEffect(() => {
         isSyncingTailRef.current = props.isSyncingTail
     }, [props.isSyncingTail])
     useLayoutEffect(() => {
         isLoadingMoreRef.current = props.isLoadingMoreMessages
     }, [props.isLoadingMoreMessages])
+    useLayoutEffect(() => {
+        hasNewerMessagesRef.current = props.hasNewerMessages
+    }, [props.hasNewerMessages])
     useEffect(() => {
         onLoadMoreRef.current = props.onLoadMore
     }, [props.onLoadMore])
@@ -1070,7 +1078,11 @@ export function HappyThread(props: {
                 return
             }
 
-            if (intent.isNearBottom) {
+            // A prepend can evict the newest records. The bottom of that
+            // window isn't the live tail, even when the browser clamps the
+            // scroll position after a card shrinks. Keep the reader here
+            // until they explicitly jump to the latest messages.
+            if (intent.isNearBottom && !hasNewerMessagesRef.current) {
                 restoredHistoryAnchorRef.current = null
                 tailScrollInProgressRef.current = false
                 setShowScrollToBottom(false)
@@ -1198,6 +1210,7 @@ export function HappyThread(props: {
             const isNested = isNestedScrollEvent(event)
             if (event.deltaY >= 0) {
                 if (!isNested) {
+                    upwardIntentDuringSyncRef.current = false
                     keyboardResumeActive = false
                     wheelIntentUntil = 0
                 }
@@ -1240,7 +1253,6 @@ export function HappyThread(props: {
             pullStartY = (
                 viewport.scrollTop <= 0
                 && hasMoreMessagesRef.current
-                && !isSyncingTailRef.current
                 && !isLoadingMoreRef.current
                 && !pendingLoadPromiseRef.current
             )
@@ -1381,6 +1393,7 @@ export function HappyThread(props: {
     // Scroll to bottom handler for the indicator button
     const scrollToBottom = useCallback(() => {
         const viewport = viewportRef.current
+        upwardIntentDuringSyncRef.current = false
         cancelActiveHistoryLoad()
         restoredHistoryAnchorRef.current = null
         setShowScrollToBottom(false)
@@ -1411,6 +1424,7 @@ export function HappyThread(props: {
         atBottomRef.current = true
         onViewModeChangeRef.current('tail')
         forceScrollTokenRef.current = props.forceScrollToken
+        upwardIntentDuringSyncRef.current = false
         pendingScrollRef.current = null
         restoredHistoryAnchorRef.current = null
         pullToLoadStateRef.current = 'idle'
@@ -1710,7 +1724,33 @@ export function HappyThread(props: {
         clearFailureRetryTimer,
         clearInitialScrollTimers
     ])
-    requestOlderRef.current = requestOlder
+    requestOlderRef.current = async (source) => {
+        if (pendingLoadPromiseRef.current) return pendingLoadPromiseRef.current
+        if (isSyncingTailRef.current && source === 'user') {
+            upwardIntentDuringSyncRef.current = true
+            return 'transient-stop'
+        }
+        let result = await requestOlder(source)
+        // A short window has no native scroll event to ask for the next
+        // page. Recheck after the matching render and anchor restoration,
+        // including late card sizing. Stop as soon as the reader can move.
+        for (let count = 1; count < MAX_VIEWPORT_LOADS_PER_GESTURE && result === 'loaded'; count++) {
+            const runId = historyLoaderRef.current.runId
+            await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+            const viewport = viewportRef.current
+            if (!viewport || viewport.clientHeight <= 0 || viewport.scrollTop > MANUAL_SCROLL_EPSILON_PX
+                || historyLoaderRef.current.runId !== runId || tailScrollInProgressRef.current
+                || !hasMoreMessagesRef.current) break
+            result = await requestOlder('coverage')
+        }
+        return result
+    }
+
+    useEffect(() => {
+        if (props.isSyncingTail || !upwardIntentDuringSyncRef.current) return
+        upwardIntentDuringSyncRef.current = false
+        if (needsViewportCoverage()) void requestOlderRef.current('user')
+    }, [props.isSyncingTail, needsViewportCoverage])
 
     const loadOlderFromConsumer = useCallback((): Promise<OlderHistoryLoadResult> => {
         return requestOlder('consumer')
@@ -2051,7 +2091,9 @@ export function HappyThread(props: {
                 return
             }
             lastScrollTopRef.current = viewport.scrollTop
-            restoredHistoryAnchorRef.current = restoredByAnchor ? pending.anchor : null
+            restoredHistoryAnchorRef.current = restoredByAnchor && viewport.scrollTop > MANUAL_SCROLL_EPSILON_PX
+                ? pending.anchor
+                : captureScrollAnchor(viewport)
             if (props.readingHistory || viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop > AUTO_SCROLL_RESUME_THRESHOLD_PX) {
                 autoScrollEnabledRef.current = false
                 if (atBottomRef.current) {
