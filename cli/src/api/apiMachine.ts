@@ -1032,7 +1032,7 @@ export class ApiMachineClient {
         this.keepAliveStartTimeout = setTimeout(() => {
             this.keepAliveStartTimeout = null
             emitAlive()
-            this.keepAliveInterval = setInterval(emitAlive, 20_000)
+            this.keepAliveInterval = setInterval(emitAlive, 10_000)
         }, 50)
     }
 

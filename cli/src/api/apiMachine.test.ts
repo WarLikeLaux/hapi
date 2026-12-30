@@ -957,7 +957,7 @@ describe('ApiMachineClient keepAlive lifecycle', () => {
         expect(priv.keepAliveStartTimeout).toBeNull()
     })
 
-    it('clears running keepAlive interval on shutdown', () => {
+    it('sends machine health every 10 seconds until shutdown', () => {
         const machine = makeMachine('machine-keepalive-2')
         const client = new ApiMachineClient('cli-token', machine)
         const emit = vi.fn()
@@ -974,11 +974,18 @@ describe('ApiMachineClient keepAlive lifecycle', () => {
         priv.startKeepAlive()
         vi.advanceTimersByTime(50)
         expect(emit).toHaveBeenCalledTimes(1)
+        vi.advanceTimersByTime(9_999)
+        expect(emit).toHaveBeenCalledTimes(1)
+        vi.advanceTimersByTime(1)
+        expect(emit).toHaveBeenCalledTimes(2)
+        expect(emit).toHaveBeenLastCalledWith('machine-alive', expect.objectContaining({
+            health: expect.objectContaining({ collectedAt: Date.now() })
+        }))
 
         client.shutdown()
         vi.advanceTimersByTime(20_000)
 
-        expect(emit).toHaveBeenCalledTimes(1)
+        expect(emit).toHaveBeenCalledTimes(2)
         expect(priv.keepAliveInterval).toBeNull()
     })
 })

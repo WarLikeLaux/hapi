@@ -25,6 +25,28 @@ const BASE_METADATA = {
     workspaceRoots: ['/home/user']
 }
 
+describe('MachineCache.handleMachineAlive', () => {
+    it('publishes changes to iowait alone, including loss of the reading', () => {
+        const { cache, broadcast } = createCache()
+        const machine = cache.getOrCreateMachine('machine-1', BASE_METADATA, null, 'ns')
+        const send = (ioWaitPercent?: number) => cache.handleMachineAlive({
+            machineId: machine.id,
+            time: Date.now(),
+            health: { collectedAt: Date.now(), cpuPercent: 12, ioWaitPercent }
+        })
+        send(0)
+        const count = broadcast.length
+        send(0)
+        expect(broadcast).toHaveLength(count)
+        send(22.5)
+        expect(broadcast).toHaveLength(count + 1)
+        expect(broadcast.at(-1)).toMatchObject({ type: 'machine-updated', data: { health: { ioWaitPercent: 22.5 } } })
+        send()
+        expect(broadcast).toHaveLength(count + 2)
+        expect(machine.health?.ioWaitPercent).toBeUndefined()
+    })
+})
+
 describe('MachineCache.renameMachine', () => {
     it('sets displayName without touching CLI-reported fields', async () => {
         const { store, cache } = createCache()

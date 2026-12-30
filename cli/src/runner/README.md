@@ -263,7 +263,7 @@ Graceful runner shutdown.
 `ApiMachineClient` handles bidirectional communication:
 
 **Runner to Server:**
-- `machine-alive` - 20-second heartbeat
+- `machine-alive` - 10-second heartbeat
 - `machine-update-metadata` - static machine info changes
 - `machine-update-state` - runner status changes
 
@@ -407,7 +407,7 @@ io(`${botUrl}/cli`, {
 })
 ```
 
-### Heartbeat (every 20s):
+### Heartbeat (every 10s):
 ```json
 // Client -> Server
 socket.emit('machine-alive', {
