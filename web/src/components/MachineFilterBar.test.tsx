@@ -63,7 +63,37 @@ describe('MachineFilterBar', () => {
         expect(tooltip).toHaveTextContent('CPU')
         expect(tooltip).toHaveTextContent('12%')
         expect(tooltip).toHaveTextContent('Elevated')
+        expect(tooltip).not.toHaveTextContent('IO/W')
         expect(tooltip).not.toHaveTextContent('°C')
+    })
+
+    it('keeps the machine tooltip in English in a Russian interface', () => {
+        const language = vi.spyOn(navigator, 'language', 'get').mockReturnValue('ru')
+        try {
+            renderBar()
+            const chip = screen.getByRole('button', { name: /^Teemo/ })
+            const tooltip = document.getElementById(chip.getAttribute('aria-describedby')!)!
+            expect(document.documentElement.lang).toBe('ru')
+            expect(within(tooltip).getByText('Machine capacity')).toBeInTheDocument()
+            expect(within(tooltip).getByText('Elevated')).toBeInTheDocument()
+            expect(within(tooltip).getByText('RAM')).toBeInTheDocument()
+        } finally {
+            language.mockRestore()
+        }
+    })
+
+    it.each([0, 22.5])('shows %s%% iowait with a proportional meter and help text', (ioWaitPercent) => {
+        renderBar({
+            machines: [{
+                ...defaultMachines[0],
+                healthPresentation: presentMachineHealth({ collectedAt: 1, ioWaitPercent })
+            }]
+        })
+
+        const value = screen.getByText('IO/W').nextElementSibling
+        expect(value).toHaveTextContent(`${ioWaitPercent}%`)
+        expect(value?.nextElementSibling?.firstChild).toHaveStyle({ width: `${ioWaitPercent}%` })
+        expect(screen.getByRole('button', { name: /IO\/W.*every 10s/ })).toBeInTheDocument()
     })
 
     it('shows disk space in one row while keeping proportional fill', () => {

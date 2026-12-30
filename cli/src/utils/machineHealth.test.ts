@@ -5,8 +5,31 @@ import {
     refreshDiskUsage,
     readDarwinMemoryUsedPercent,
     readLinuxMemoryUsedPercent,
-    resetMachineHealthSamplerForTests
+    resetMachineHealthSamplerForTests,
+    sampleLinuxIoWaitPercent
 } from './machineHealth'
+
+describe('sampleLinuxIoWaitPercent', () => {
+    const initial = 'cpu  100 0 0 800 100 0 0 0 0 0\ncpu0 1 2 3 4 5 6 7 8'
+
+    it('uses aggregate deltas, excluding duplicate guest ticks', () => {
+        resetMachineHealthSamplerForTests()
+        expect(sampleLinuxIoWaitPercent(initial)).toBeUndefined()
+        expect(sampleLinuxIoWaitPercent('cpu 120 2 3 854 113 2 3 3 15 1')).toBe(13)
+        expect(sampleLinuxIoWaitPercent('cpu 120 2 3 1053 114 2 3 3 15 1')).toBe(0.5)
+        expect(sampleLinuxIoWaitPercent('cpu 120 2 3 1153 114 2 3 3 15 1')).toBe(0)
+    })
+
+    it('skips invalid intervals and recovers after a counter decrease or a missing sample', () => {
+        resetMachineHealthSamplerForTests()
+        sampleLinuxIoWaitPercent(initial)
+        expect(sampleLinuxIoWaitPercent(initial)).toBeUndefined()
+        expect(sampleLinuxIoWaitPercent('cpu 100 0 0 900 99 0 0 0')).toBeUndefined()
+        expect(sampleLinuxIoWaitPercent('cpu 100 0 0 990 109 0 0 0')).toBe(10)
+        expect(sampleLinuxIoWaitPercent('cpu 100 0 0 990 x 0 0 0')).toBeUndefined()
+        expect(sampleLinuxIoWaitPercent(initial)).toBeUndefined()
+    })
+})
 
 describe('readLinuxMemoryUsedPercent', () => {
     it('uses MemAvailable, not MemFree, so page cache does not read as pressure', () => {

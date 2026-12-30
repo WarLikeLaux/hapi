@@ -41,6 +41,40 @@ function computeCpuPercent(current: CpuTimesSnapshot, previous: CpuTimesSnapshot
     return Math.max(0, Math.min(100, Math.round(usage * 100)))
 }
 
+let previousIoWait: { wait: number; total: number } | null = null
+
+export function sampleLinuxIoWaitPercent(procStat: string): number | undefined {
+    // Aggregate CPU row through steal. Guest time is already counted in user and nice.
+    const [label, ...fields] = procStat.split('\n', 1)[0].trim().split(/\s+/, 9)
+    const ticks = fields.map(Number)
+    if (label !== 'cpu' || ticks.length !== 8 || ticks.some(tick => !Number.isSafeInteger(tick) || tick < 0)) {
+        previousIoWait = null
+        return undefined
+    }
+
+    const wait = ticks[4]
+    const total = ticks.reduce((sum, tick) => sum + tick, 0)
+    const previous = previousIoWait
+    previousIoWait = { wait, total }
+    if (!previous) return undefined
+
+    // Linux can report a decreasing iowait counter. Skip that interval.
+    const waitDelta = wait - previous.wait
+    const totalDelta = total - previous.total
+    if (totalDelta <= 0 || waitDelta < 0 || waitDelta > totalDelta) return undefined
+    return Math.round(1000 * waitDelta / totalDelta) / 10
+}
+
+function computeIoWaitPercent(): number | undefined {
+    if (platform() !== 'linux') return undefined
+    try {
+        return sampleLinuxIoWaitPercent(readFileSync('/proc/stat', 'utf8'))
+    } catch {
+        previousIoWait = null
+        return undefined
+    }
+}
+
 function parseMeminfoKbValue(meminfo: string, key: string): number | undefined {
     for (const line of meminfo.split('\n')) {
         if (!line.startsWith(`${key}:`)) {
@@ -242,6 +276,7 @@ export function collectMachineHealth(now: number = Date.now()): MachineHealth {
     const disk = computeDiskUsage()
 
     const cpuSnapshot = sumCpuTimes()
+    const ioWaitPercent = computeIoWaitPercent()
     let cpuPercent: number | undefined
     if (cpuSnapshot && previousCpuSnapshot) {
         cpuPercent = computeCpuPercent(cpuSnapshot, previousCpuSnapshot)
@@ -255,6 +290,7 @@ export function collectMachineHealth(now: number = Date.now()): MachineHealth {
         cpuCount,
         ...(load1m !== undefined ? { load1m } : {}),
         ...(cpuPercent !== undefined ? { cpuPercent } : {}),
+        ...(ioWaitPercent !== undefined ? { ioWaitPercent } : {}),
         ...(memoryPercent !== undefined ? { memoryPercent } : {}),
         ...(uptimeSeconds !== undefined ? { uptimeSeconds } : {}),
         ...disk,
@@ -271,6 +307,7 @@ export function collectMachineHealth(now: number = Date.now()): MachineHealth {
 /** Test helper */
 export function resetMachineHealthSamplerForTests(): void {
     previousCpuSnapshot = null
+    previousIoWait = null
     latestDiskUsage = null
     diskUsageRefresh = null
 }

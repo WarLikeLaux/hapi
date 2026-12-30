@@ -35,7 +35,7 @@ function TooltipMetricStat({ label, value, percent, tone }: {
                 >
                     <span
                         className={cn('block h-full rounded-full', MACHINE_HEALTH_BAR_FILL_CLASS[tone])}
-                        style={{ width: `${Math.max(4, Math.min(100, percent))}%` }}
+                        style={{ width: `${percent === 0 ? 0 : Math.max(4, Math.min(100, percent))}%` }}
                     />
                 </span>
             ) : null}
@@ -43,8 +43,9 @@ function TooltipMetricStat({ label, value, percent, tone }: {
     )
 }
 
-function MachineHealthHint() {
+function MachineHealthHint({ showIoWait }: { showIoWait: boolean }) {
     const { t } = useTranslation()
+    const hint = t(showIoWait ? 'machine.health.tooltip.ioWait' : 'machine.health.tooltip.hint')
     const tooltipId = useId()
     const [clickOpen, setClickOpen] = useState(false)
     const containerRef = useRef<HTMLSpanElement>(null)
@@ -65,7 +66,7 @@ function MachineHealthHint() {
         <button
             type="button"
             className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full border border-current text-[9px] font-semibold leading-none text-[var(--app-hint)]"
-            aria-label={t('machine.health.tooltip.hint')}
+            aria-label={hint}
             aria-expanded={clickOpen}
             aria-controls={tooltipId}
             onClick={(event) => {
@@ -90,13 +91,13 @@ function MachineHealthHint() {
             id={tooltipId}
             target={target}
             side="bottom"
-            align="start"
+            align="row"
             open={clickOpen}
             containerRef={containerRef}
             hoverGroup="help"
-            tooltipClassName="pointer-events-auto w-56"
+            tooltipClassName="pointer-events-auto whitespace-nowrap text-center text-[11px]"
         >
-            {t('machine.health.tooltip.hint')}
+            {hint}
         </HoverTooltip>
     )
 }
@@ -110,17 +111,17 @@ export function MachineHealthTooltipBody(props: {
     const statusKey = `machine.health.status.${presentation.status}` as const
 
     return (
-        <span className="block space-y-1.5">
-            <span className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+        <span lang="en" className="block space-y-1.5">
+            <span className="flex items-baseline justify-between gap-3 whitespace-nowrap">
                 <span className="inline-flex items-center gap-1 font-medium">
                     {t('machine.health.tooltip.title')}
-                    <MachineHealthHint />
+                    <MachineHealthHint showIoWait={presentation.metrics.some(metric => metric.id === 'iowait')} />
                 </span>
                 {presentation.status !== 'healthy' ? (
                     <span className="text-right text-[var(--app-fg)]">{t(statusKey)}</span>
                 ) : null}
             </span>
-            {/* One grid for every row: the label column fits the widest label (e.g. "负载 (1 分钟)"). */}
+            {/* One grid for every row so all values and meters line up. */}
             <span className="grid grid-cols-[max-content_max-content_minmax(4rem,1fr)] items-center gap-x-2 gap-y-1">
                 {presentation.metrics.map((metric) => (
                     <TooltipMetricStat

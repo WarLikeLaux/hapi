@@ -35,6 +35,7 @@ function healthDisplayChanged(
 
     return before.load1m !== after.load1m
         || before.cpuPercent !== after.cpuPercent
+        || before.ioWaitPercent !== after.ioWaitPercent
         || before.memoryPercent !== after.memoryPercent
         || before.cpuCount !== after.cpuCount
         || before.uptimeSeconds !== after.uptimeSeconds

@@ -26,6 +26,18 @@ describe('presentMachineHealth', () => {
         expect(result?.load).toEqual({ average: '2.4', cpuCount: 8, percent: 30, tone: 'ok' })
     })
 
+    it.each([
+        [0, 'ok', 'healthy'],
+        [9.9, 'ok', 'healthy'],
+        [10, 'warn', 'elevated'],
+        [20, 'critical', 'high']
+    ])('reflects %s%% iowait even with low CPU usage', (ioWaitPercent, tone, status) => {
+        const result = presentMachineHealth({ collectedAt: 1, cpuPercent: 4, ioWaitPercent, memoryPercent: 35 }, 'linux')
+        expect(result?.metrics.map(metric => metric.shortLabel)).toEqual(['CPU', 'IO/W', 'RAM'])
+        expect(result?.metrics[1]).toMatchObject({ id: 'iowait', percent: ioWaitPercent, tone })
+        expect(result?.status).toBe(status)
+    })
+
     it('marks high pressure when ram is critical', () => {
         const result = presentMachineHealth({
             collectedAt: Date.now(),

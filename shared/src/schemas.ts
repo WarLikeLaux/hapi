@@ -1053,6 +1053,8 @@ export const MachineHealthSchema = z.object({
     cpuCount: z.number().int().positive().optional(),
     load1m: z.number().nonnegative().optional(),
     cpuPercent: z.number().min(0).max(100).optional(),
+    /** Linux iowait as a share of aggregate CPU time since the previous sample. */
+    ioWaitPercent: z.number().min(0).max(100).optional(),
     memoryPercent: z.number().min(0).max(100).optional(),
     uptimeSeconds: z.number().nonnegative().optional(),
     /** Filesystem holding the runner user's home (where workspaces/uploads live), like `df`. */

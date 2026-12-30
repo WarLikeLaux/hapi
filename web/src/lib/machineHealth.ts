@@ -3,8 +3,8 @@ import type { Machine, MachineHealth } from '@/types/api'
 export type MachineHealthTone = 'ok' | 'warn' | 'critical' | 'unknown'
 
 export type MachineHealthMetricPresentation = {
-    id: 'cpu' | 'ram'
-    shortLabel: 'CPU' | 'RAM'
+    id: 'cpu' | 'iowait' | 'ram'
+    shortLabel: 'CPU' | 'IO/W' | 'RAM'
     percent: number
     tone: MachineHealthTone
 }
@@ -150,6 +150,13 @@ export function presentMachineHealth(
             percent: health.cpuPercent,
             tone
         })
+        tones.push(tone)
+    }
+
+    if (health.ioWaitPercent !== undefined) {
+        const percent = health.ioWaitPercent
+        const tone = percent >= 20 ? 'critical' : percent >= 10 ? 'warn' : 'ok'
+        metrics.push({ id: 'iowait', shortLabel: 'IO/W', percent, tone })
         tones.push(tone)
     }
 
