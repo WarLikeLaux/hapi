@@ -6,7 +6,7 @@ import { resolveAbsoluteFilePath } from './file-path'
 import { playableMimeType } from './generatedInlineMedia'
 import { resolveMarkdownFileLink } from './markdown-file-assets'
 
-export type MediaReference = { fileName: string; mimeType: string; path: string; remote?: boolean }
+export type MediaReference = { fileName: string; mimeType: string; path: string; remote?: boolean; inferred?: boolean }
 
 export function resolveMedia(raw: string, workspacePath?: string | null, mime?: string, name?: string): MediaReference | null {
     const target = resolveMarkdownFileLink('.hapi-chat.md', raw, { workspacePath })
@@ -27,18 +27,69 @@ export function resolveMedia(raw: string, workspacePath?: string | null, mime?: 
     return mimeType ? { path, remote, fileName, mimeType } : null
 }
 
-// Leave the original prose and links intact. Pick the destination rather than
-// the label, and skip fenced source examples entirely.
-export function textMedia(text: string, workspacePath?: string | null, displayedNames?: ReadonlySet<string>): MediaReference[] {
+function addMedia(refs: Map<string, MediaReference>, ref: MediaReference | null) {
+    // An incidental mention must never downgrade an explicit attachment's errors.
+    if (ref && (!ref.inferred || !refs.has(ref.path))) refs.set(ref.path, ref)
+}
+
+// A closing parenthesis in a filename isn't necessarily the end of the link.
+function linkEnd(text: string, start: number) {
+    let depth = 1
+    for (let i = start; i < text.length; i++) {
+        if (text[i] === '(') depth++
+        if (text[i] === ')') depth--
+        if (depth === 0) return i
+    }
+    return -1
+}
+
+// Treat a path on its own line as a unit, including any spaces. In prose,
+// the last word of a longer filename is not a standalone reference.
+function standalonePath(line: string) {
+    if (/[<>"'«»\x60*\[\]]/.test(line) || !playableMimeType(line)) return false
+    if (!/\s/.test(line)) return true
+    const first = line.split(/\s/, 1)[0]
+    return /^(?!https?:|\/\/)[^\s]*[/\\]/i.test(first) && !playableMimeType(first)
+}
+
+export function textMedia(
+    text: string, workspacePath?: string | null, displayedNames?: ReadonlySet<string>, linksOnly = false,
+): MediaReference[] {
     const media = new Map<string, MediaReference>()
-    const tokens = /\x60{3}[\s\S]*?(?:\x60{3}|$)|~~~[\s\S]*?(?:~~~|$)|!?\[[^\[\]\n]*\]\(<?([^>\n)]+)>?\)|\x60([^\x60\n]+)\x60|"([^"\n]+)"|(?<![^\s(<"'«])([^\s<>"'«»\x60]+)/g
-    for (const match of text.matchAll(tokens)) {
-        const value = match[1] ?? match[2] ?? match[3] ?? match[4]?.replace(/[.,;:!?)}\]]+$/, '').replace(/^\*+|\*+$/g, '')
-        if (!value || !value.includes('.')) continue
-        // An explicit link or ./path can still refer to a different file.
-        if (!match[1] && displayedNames?.has(value)) continue
+    function mention(value: string) {
+        if (linksOnly || !value.includes('.') || displayedNames?.has(value)) return
         const ref = resolveMedia(value, workspacePath)
-        if (ref) media.set(ref.path, ref)
+        if (ref && !ref.remote) ref.inferred = true
+        addMedia(media, ref)
+    }
+
+    const unfenced = text.replace(/\x60{3}[\s\S]*?(?:\x60{3}|$)|~~~[\s\S]*?(?:~~~|$)/g, '\n')
+    for (const raw of unfenced.split('\n')) {
+        const line = raw.trim()
+        if (!line.includes('.')) continue
+        if (!linksOnly && standalonePath(line)) {
+            mention(line)
+            continue
+        }
+        // Consume marked-up names as a unit. Only the destination of a
+        // Markdown link is an explicit reference, never its label.
+        const tokens = /(?:\*\*)?!?\[[^\[\]]*\]\(|\x60([^\x60]+)\x60|"([^"]+)"|'([^']+)'|«([^»]+)»|\*\*([^*]+)\*\*|(?<![^\s(<])(?<bare>[^\s<>"'«»\x60]+)/g
+        let match: RegExpExecArray | null
+        while ((match = tokens.exec(line))) {
+            if (match[0].endsWith('](')) {
+                const end = linkEnd(line, tokens.lastIndex)
+                if (end < 0) break
+                const href = line.slice(tokens.lastIndex, end).trim().replace(/^<(.*)>$/, '$1')
+                addMedia(media, resolveMedia(href, workspacePath))
+                tokens.lastIndex = end + 1
+            } else if (match.groups?.bare) {
+                const bare = match.groups.bare
+                if (/[/\\]/.test(bare)) mention(bare.replace(/[.,;:!?)}\]]+$/, ''))
+            } else {
+                const quoted = match.slice(1).find(Boolean)
+                if (quoted) mention(quoted)
+            }
+        }
     }
     return [...media.values()]
 }
@@ -81,14 +132,10 @@ export function assistantMedia(parts: readonly ThreadAssistantMessagePart[], wor
         displayedNames.add(path.split(/[/\\]/).pop() ?? '')
         displayedPaths.add(resolveAbsoluteFilePath(workspacePath, path))
     }
-    const add = (ref: MediaReference | null) => { if (ref) refs.set(ref.path, ref) }
+    const add = (ref: MediaReference | null) => addMedia(refs, ref)
     function result(value: unknown) {
         if (Array.isArray(value)) return value.forEach(result)
-        if (typeof value === 'string') {
-            if (!/^Displayed (?:media|audio|video): /.test(value)) textMedia(value, workspacePath).forEach(add)
-            return
-        }
-        if (!isObject(value)) return
+        if (!isObject(value) || value.isError === true) return
         const path = value.path ?? value.filePath ?? value.url ?? value.uri
         const mime = typeof value.mimeType === 'string' ? value.mimeType : undefined
         const filename = value.fileName ?? value.filename ?? value.name
@@ -99,10 +146,20 @@ export function assistantMedia(parts: readonly ThreadAssistantMessagePart[], wor
         } else if (typeof path === 'string') {
             add(resolveMedia(path, workspacePath, mime, name))
         }
-        if (value.type === 'text') result(value.text)
+        // MCP text can contain entire transcripts, browser snapshots or JSON.
+        // Keep explicit Markdown handoffs in short receipts, never mine logs.
+        if (value.type === 'text' && typeof value.text === 'string'
+            && value.text.includes('](') && !value.text.includes('\n')) {
+            textMedia(value.text, workspacePath, undefined, true).forEach(add)
+        }
         if (value.content) result(value.content)
         if (value.resource) result(value.resource)
-        if (value.files) result(value.files)
+        if (Array.isArray(value.files)) {
+            for (const file of value.files) {
+                if (typeof file === 'string') add(resolveMedia(file, workspacePath))
+                else result(file)
+            }
+        } else if (value.files) result(value.files)
     }
     for (const part of parts) {
         if (part.type === 'text') textMedia(part.text, workspacePath, displayedNames).forEach(add)
