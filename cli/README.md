@@ -64,6 +64,15 @@ should adjust. Steer requires an active turn in a supported agent protocol (Pi, 
 the same optional `deliveryMode: "auto" | "queue" | "steer"` field. Auto is
 resolved by the peer sender; ordinary web/native chat delivery is unchanged.
 
+In remote OpenCode v2 sessions, Steer asks OpenCode to move eligible blocking
+tools into the background once it sees the pending input. The work continues
+and OpenCode reports its result later. Generation and tools that cannot run
+in the background still have to reach the next model call. HAPI enables
+experimental Full Code Mode for these sessions so `execute` can also run in
+the background. To opt out, set `"experimental": { "full_codemode": false }`
+in `opencode.jsonc` or use `OPENCODE_FLAGS=-full_codemode` before launch.
+Local OpenCode sessions and ordinary queued messages keep their usual behavior.
+
 ```bash
 hapi ping-peer <session-id> 'The dependency is ready' --delivery-mode auto
 hapi ping-peer <session-id> 'Run the next check' --delivery-mode queue

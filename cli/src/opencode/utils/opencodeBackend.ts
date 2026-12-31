@@ -135,7 +135,8 @@ export function createOpencodeBackend(opts: {
     majorVersion?: 'v1' | 'v2';
     onSessionUpdate?: (sessionId: string, update: unknown) => void;
 }): AcpSdkBackend {
-    const env = buildOpencodeEnv();
+    const cwd = opts.cwd ?? getInvokedCwd();
+    const env = buildOpencodeEnv(opts.majorVersion === 'v2' ? cwd : undefined);
     if (opts.majorVersion === 'v2') {
         // opencode v2 rejects `acp --cwd/--port/--hostname` ("Unrecognized
         // flag"); the working directory is taken from the spawn cwd instead,
@@ -144,7 +145,7 @@ export function createOpencodeBackend(opts: {
             command: getAgentLaunchCommand('opencode'),
             args: ['acp'],
             env: filterEnv(env),
-            spawnCwd: opts.cwd ?? getInvokedCwd(),
+            spawnCwd: cwd,
             acpModelSwitchViaConfigOption: true,
             childSessionUpdates: true,
             sessionCompaction: opts.onSessionUpdate !== undefined,
@@ -156,7 +157,7 @@ export function createOpencodeBackend(opts: {
             flavor: 'opencode',
         });
     }
-    const args = ['acp', '--cwd', opts.cwd ?? getInvokedCwd()];
+    const args = ['acp', '--cwd', cwd];
     if (opts.port !== undefined) {
         args.push('--port', String(opts.port));
     }

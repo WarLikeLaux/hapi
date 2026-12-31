@@ -249,8 +249,8 @@ export async function runOpencode(opts: {
     // arriving and `messageQueue.push` / `sendAgentMessage` where
     // `cancelByLocalId` would find nothing. Track in-flight localIds so the
     // cancel RPC can ack the cancel during that window and the chain can
-    // short-circuit when it resumes.
-    const preparingLocalIds = new Set<string>();
+    // short-circuit when it resumes. Steer can await the same preparation.
+    const preparingLocalIds = new Map<string, Promise<void>>();
     const cancelledBeforeEnqueue = new Set<string>();
     // Mirrors `cancelledBeforeEnqueue` above, but for the other side of the
     // queued-compact ack: `onCancelQueuedMessage` below can still fire for a
@@ -303,7 +303,6 @@ export async function runOpencode(opts: {
     session.onUserMessage((message, localId) => {
         // Admission is synchronous, including async slash/config preparation.
         let release = runtimeGate.isBlocked() ? undefined : runtimeGate.enterRuntime();
-        if (localId) preparingLocalIds.add(localId);
         userMessageChain = userMessageChain.then(async () => {
             const wasCancelled = (): boolean => {
                 if (!localId) return false;
@@ -340,10 +339,6 @@ export async function runOpencode(opts: {
                     if (!runtimeGate.isBlocked()) release = runtimeGate.enterRuntime();
                 }
                 if (wasCancelled()) return;
-                // Zero-tick fast path for messages without attachments: it
-                // keeps listSlashCommands the first await in this chain, so
-                // the pre-image timing of the slash/clear race handling is
-                // preserved exactly.
                 const preparation = message.content.attachments?.length
                     ? await readImageAttachments(message.content.attachments, {
                         authorizeImagePath: (path) => isPathWithinUploadDir(path, session.sessionId),
@@ -361,7 +356,10 @@ export async function runOpencode(opts: {
                     return;
                 }
                 let text = message.content.text;
-                const commands = await listSlashCommands('opencode', workingDirectory).catch(() => []);
+                // A plain follow-up must be available to Steer without a filesystem scan.
+                const commands = text.trimStart().startsWith('/')
+                    ? await listSlashCommands('opencode', workingDirectory).catch(() => [])
+                    : [];
                 if (wasCancelled()) return;
                 const slash = resolveOpencodeSlashCommand(text, {
                     commands,
@@ -554,6 +552,7 @@ export async function runOpencode(opts: {
         }).catch((error) => {
             logger.debug('[opencode] User message handler chain failed', error);
         });
+        if (localId) preparingLocalIds.set(localId, userMessageChain);
     });
 
     let cancelNativeSteer: OpencodeSteerCancelHandler | null = null;
@@ -672,6 +671,7 @@ export async function runOpencode(opts: {
                 sessionWrapperRef.current = instance;
                 syncSessionMode();
             },
+            getMessagePreparation: localId => preparingLocalIds.get(localId),
             onSteerCancelHandlerChange: (handler) => { cancelNativeSteer = handler; },
             onCompactAvailabilityChange: (available) => {
                 compactSupported = available;

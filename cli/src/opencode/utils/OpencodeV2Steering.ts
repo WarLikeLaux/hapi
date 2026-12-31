@@ -1,8 +1,10 @@
+import { isObject } from '@hapi/protocol';
 import type { OpencodeSession } from '../session';
 import type { OpencodeMode } from '../types';
 import type { QueueReservation } from '@/utils/MessageQueue2';
 import {
     admitOpencodeV2Steer,
+    backgroundOpencodeV2Tools,
     cancelOpencodeV2Steer,
     opencodeV2InputId,
     readOpencodeV2Input,
@@ -13,6 +15,7 @@ import {
 type PendingInput = {
     inputId: string;
     delivered: () => boolean;
+    toolStarted?: () => void;
     isCancelling: () => boolean;
     cancel: (reason: 'stop' | 'explicit' | 'teardown') => Promise<OpencodeSteerCancelResult>;
 };
@@ -29,7 +32,15 @@ export class OpencodeV2Steering {
     ) {}
 
     event(type: string, properties: Record<string, unknown>): void {
-        if (type !== 'session.inbox.delivered' || properties.sessionID !== this.sessionId) return;
+        if (properties.sessionID !== this.sessionId) return;
+        // A steer can arrive while the model is still generating its tool call.
+        const progress = properties.metadata;
+        if (type === 'session.tool.called' || (type === 'session.tool.progress' && isObject(progress)
+            && (progress.background === true || typeof progress.shellID === 'string'))) {
+            for (const input of this.pending.values()) input.toolStarted?.();
+            return;
+        }
+        if (type !== 'session.inbox.delivered') return;
         for (const input of this.pending.values()) {
             if (input.inputId === properties.inboxID) {
                 input.delivered();
@@ -152,21 +163,40 @@ export class OpencodeV2Steering {
         }
         // SSE normally confirms delivery. Read back the same native ID in case
         // an event was missed, without treating admission as model-visible.
-        void (async () => {
-            while (!readback.signal.aborted) {
-                const state = await readOpencodeV2Input({ ...opts, signal: readback.signal });
-                if (readback.signal.aborted) return;
-                if (state === 'delivered') {
-                    input.delivered();
-                    return;
-                }
-                if (state === 'missing') {
-                    markUnknown();
-                    return;
-                }
-                await new Promise<void>(resolve => setTimeout(resolve, 500));
+        const active = AbortSignal.any([signal, readback.signal]);
+        let shouldBackground = true;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const check = async () => {
+            timer = undefined;
+            const state = await readOpencodeV2Input({ ...opts, requireSteer: true, signal: active });
+            if (active.aborted) return;
+            if (state === 'delivered') {
+                input.delivered();
+                return;
             }
-        })();
+            if (state === 'missing') {
+                markUnknown();
+                return;
+            }
+            if (state === 'pending' && shouldBackground) {
+                shouldBackground = false;
+                void backgroundOpencodeV2Tools({
+                    ...opts, signal: AbortSignal.any([signal, AbortSignal.timeout(2_000)])
+                });
+            }
+            timer = setTimeout(check, 500);
+        };
+        input.toolStarted = () => {
+            if (active.aborted || shouldBackground) return;
+            shouldBackground = true;
+            if (timer) {
+                // Let OpenCode register the job after announcing the call.
+                clearTimeout(timer);
+                timer = setTimeout(check, 50);
+            }
+        };
+        active.addEventListener('abort', () => clearTimeout(timer), { once: true });
+        void check();
         return { steered: true };
     }
 }

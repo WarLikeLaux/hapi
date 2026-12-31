@@ -66,6 +66,7 @@ import { readOpenCodeRewindIntent } from './rewind';
 type OpencodeRemoteLauncherOptions = {
     onModelRollback?: (model: string | null) => void;
     onReasoningEffortRollback?: (effort: string | null) => void;
+    getMessagePreparation?: (localId: string) => Promise<void> | undefined;
     onSteerCancelHandlerChange?: (handler: OpencodeSteerCancelHandler | null) => void;
     // Called with `true` once the ACP backend + internal HTTP baseUrl are
     // ready (so /compact can actually run) and with `false` whenever this
@@ -594,6 +595,15 @@ class OpencodeRemoteLauncher extends RemoteLauncherBase {
                 const waitSignal = this.abortController.signal;
                 if (!turnSignal || waitSignal.aborted || this.shouldExit || !backend.isPromptRequestInFlight()) {
                     return { steered: false, error: 'No active steerable turn' };
+                }
+                // The queue update and its Steer RPC can arrive in the same socket
+                // read. Join only this row's preparation, pinned to the original turn.
+                const preparing = this.options.getMessagePreparation?.(localId);
+                if (preparing) {
+                    await preparing;
+                    if (turnSignal.aborted || waitSignal.aborted || this.shouldExit || !backend.isPromptRequestInFlight()) {
+                        return { steered: false, error: 'Active turn changed' };
+                    }
                 }
                 if (this.v2Steering?.isCancelling(localId)) {
                     return { steered: false, error: 'Steer is being cancelled' };

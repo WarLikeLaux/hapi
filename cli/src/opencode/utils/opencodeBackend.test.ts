@@ -246,6 +246,54 @@ describe('createOpencodeBackend', () => {
         expect(process.env.OPENCODE_CONFIG_CONTENT).toBe(config);
     });
 
+    it('enables Full Code Mode only for remote v2 while keeping other flags', () => {
+        vi.stubEnv('OPENCODE_FLAGS', 'todo,-codemode_repl');
+        vi.stubEnv('OPENCODE_CONFIG_CONTENT', '{}');
+        vi.stubEnv('XDG_CONFIG_HOME', '/tmp/hapi-test-config');
+        vi.stubEnv('OPENCODE_CONFIG', undefined);
+        vi.stubEnv('OPENCODE_CONFIG_DIR', undefined);
+        vi.stubEnv('OPENCODE_CONFIG_PROJECT_DISABLE', 'true');
+        createOpencodeBackend({ cwd: '/tmp/x', majorVersion: 'v2' });
+        createOpencodeBackend({ cwd: '/tmp/x', majorVersion: 'v1' });
+        expect(constructorCalls[0]?.env?.OPENCODE_FLAGS).toBe('todo,-codemode_repl,full_codemode');
+        expect(constructorCalls[1]?.env?.OPENCODE_FLAGS).toBe('todo,-codemode_repl');
+        expect(process.env.OPENCODE_FLAGS).toBe('todo,-codemode_repl');
+    });
+
+    it.each(['-full_codemode', 'todo, -full_codemode', 'full_codemode', 'all'])('respects OPENCODE_FLAGS=%s', flags => {
+        vi.stubEnv('OPENCODE_FLAGS', flags);
+        createOpencodeBackend({ cwd: '/tmp/x', majorVersion: 'v2' });
+        expect(constructorCalls[0]?.env?.OPENCODE_FLAGS).toBe(flags);
+    });
+
+    it('respects a Full Code Mode opt-out in inline, global and inherited project JSONC', async () => {
+        const { mkdir, mkdtemp, writeFile, rm } = await import('node:fs/promises');
+        const { tmpdir } = await import('node:os');
+        const { join } = await import('node:path');
+        const root = await mkdtemp(join(tmpdir(), 'hapi-opencode-config-'));
+        const cwd = join(root, 'project', 'src');
+        const config = '{ "experimental": { /* keep standard tools */ "full_codemode": false, } }';
+        try {
+            vi.stubEnv('OPENCODE_FLAGS', 'todo');
+            vi.stubEnv('XDG_CONFIG_HOME', root);
+            vi.stubEnv('OPENCODE_CONFIG_CONTENT', config);
+            vi.stubEnv('OPENCODE_CONFIG_PROJECT_DISABLE', 'false');
+            createOpencodeBackend({ cwd, majorVersion: 'v2' });
+            vi.stubEnv('OPENCODE_CONFIG_CONTENT', '{}');
+            await mkdir(join(root, 'opencode'));
+            const global = join(root, 'opencode', 'opencode.jsonc');
+            await writeFile(global, config);
+            createOpencodeBackend({ cwd, majorVersion: 'v2' });
+            await writeFile(global, '{}');
+            await mkdir(join(root, 'project', '.opencode'), { recursive: true });
+            await writeFile(join(root, 'project', '.opencode', 'opencode.json'), config);
+            createOpencodeBackend({ cwd, majorVersion: 'v2' });
+            expect(constructorCalls.map(call => call.env?.OPENCODE_FLAGS)).toEqual(['todo', 'todo', 'todo']);
+        } finally {
+            await rm(root, { recursive: true, force: true });
+        }
+    });
+
     it('passes --port and --hostname args when provided', () => {
         createOpencodeBackend({ cwd: '/tmp/x', port: 5555, hostname: '127.0.0.1' });
         expect(constructorCalls[0]?.args).toEqual([
