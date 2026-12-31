@@ -27,6 +27,7 @@ interface OpencodeLoopOptions {
     onSessionReady?: (session: OpencodeSession) => void;
     onModelRollback?: (model: string | null) => void;
     onReasoningEffortRollback?: (effort: string | null) => void;
+    getMessagePreparation?: (localId: string) => Promise<void> | undefined;
     onSteerCancelHandlerChange?: (handler: OpencodeSteerCancelHandler | null) => void;
     onCompactAvailabilityChange?: (available: boolean) => void;
     onAcpExit?: () => void;
@@ -89,6 +90,7 @@ export async function opencodeLoop(opts: OpencodeLoopOptions): Promise<void> {
         runRemote: (instance) => opencodeRemoteLauncher(instance, {
             onModelRollback: opts.onModelRollback,
             onReasoningEffortRollback: opts.onReasoningEffortRollback,
+            getMessagePreparation: opts.getMessagePreparation,
             onSteerCancelHandlerChange: opts.onSteerCancelHandlerChange,
             onCompactAvailabilityChange: opts.onCompactAvailabilityChange,
             isLocalIdCancelled: opts.isLocalIdCancelled,

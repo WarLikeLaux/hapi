@@ -82,8 +82,43 @@ export async function admitOpencodeV2Steer(opts: InputContext & { text: string }
     }
 }
 
+// OpenCode v2's native Ctrl+B releases eligible foreground tools without
+// cancelling their work. Older servers can lack this optional endpoint.
+export async function backgroundOpencodeV2Tools(opts: InputContext): Promise<void> {
+    const start = Date.now();
+    const inbox = sessionUrl(opts) + '/inbox';
+    try {
+        const response = await request(opts, sessionUrl(opts) + '/background', { method: 'POST' });
+        if (!response.ok) return;
+        const end = Date.now();
+        // OpenCode 2.7 reports the transition in the tool result AND enqueues
+        // a synthetic instruction. If the steer already left the inbox, that
+        // instruction alone triggers another model call and can repeat the reply.
+        const pending = await request(opts, inbox);
+        if (!pending.ok) return;
+        const body: unknown = await pending.json();
+        if (!isObject(body) || !Array.isArray(body.data)) return;
+        if (body.data.some(item => isObject(item) && item.id === opts.inputId)) return;
+        const notices = body.data.filter(item => isObject(item) && item.sessionID === opts.sessionId
+            && item.type === 'synthetic' && item.delivery === 'steer'
+            && isObject(item.time) && typeof item.time.created === 'number'
+            && item.time.created >= start && item.time.created <= end
+            && isObject(item.payload) && item.payload.metadata == null && item.payload.description == null
+            && typeof item.payload.text === 'string'
+            && item.payload.text.startsWith('User requested that active blocking work be moved to the background.\n\nBackgrounded work:\n- ')
+            && item.payload.text.includes('\n\nThe backgrounded work is still unfinished.'));
+        if (notices.length !== 1) return;
+        const [notice] = notices;
+        if (isObject(notice) && typeof notice.id === 'string' && notice.id.startsWith('msg_')) {
+            await request(opts, inbox + '/' + encodeURIComponent(notice.id), { method: 'DELETE' });
+        }
+    } catch {
+        // Delivery still proceeds at the next native step boundary.
+    }
+}
+
 /** Read inbox BEFORE projection: an absent pending item can already be delivered. */
-export async function readOpencodeV2Input(opts: InputContext): Promise<OpencodeV2InputState> {
+export async function readOpencodeV2Input(opts: InputContext & { requireSteer?: boolean }): Promise<OpencodeV2InputState> {
     try {
         const inboxResponse = await request(opts, `${sessionUrl(opts)}/inbox`);
         if (!inboxResponse.ok) return 'unknown';
@@ -91,7 +126,9 @@ export async function readOpencodeV2Input(opts: InputContext): Promise<OpencodeV
         if (!isObject(inbox) || !Array.isArray(inbox.data)) return 'unknown';
         for (const value of inbox.data) {
             if (!isObject(value) || typeof value.id !== 'string' || value.sessionID !== opts.sessionId) return 'unknown';
-            if (value.id === opts.inputId) return matchesUser(value, opts, true) ? 'pending' : 'unknown';
+            if (value.id !== opts.inputId) continue;
+            if (opts.requireSteer && value.delivery !== 'steer') return 'unknown';
+            return matchesUser(value, opts, true) ? 'pending' : 'unknown';
         }
         const projection = await request(opts, `${sessionUrl(opts)}/message/${encodeURIComponent(opts.inputId)}`);
         if (projection.status === 404) return 'missing';

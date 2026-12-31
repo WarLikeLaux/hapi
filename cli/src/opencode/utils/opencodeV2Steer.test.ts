@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { admitOpencodeV2Steer, cancelOpencodeV2Steer, opencodeV2InputId, readOpencodeV2Input } from './opencodeV2Steer';
+import { admitOpencodeV2Steer, backgroundOpencodeV2Tools, cancelOpencodeV2Steer, opencodeV2InputId, readOpencodeV2Input } from './opencodeV2Steer';
 
 const context = { baseUrl: 'http://127.0.0.1:1234', password: 'test-only', sessionId: 'ses_native', inputId: 'msg_input' };
 const item = { id: context.inputId, sessionID: context.sessionId, type: 'user', delivery: 'steer', payload: { text: 'correction' } };
@@ -51,6 +51,44 @@ describe('OpenCode v2 steer receipts', () => {
 
     it('keeps admitted inbox work pending, separate from actual delivery', async () => {
         await expect(readOpencodeV2Input({ ...context, fetchImpl: async () => Response.json({ data: [item] }) })).resolves.toBe('pending');
+    });
+
+    it('never requests a tool yield for a parked or mismatched native item', async () => {
+        for (const row of [{ ...item, delivery: 'queue' }, { ...item, payload: { text: 'other' } }]) {
+            await expect(readOpencodeV2Input({
+                ...context, text: 'correction', requireSteer: true,
+                fetchImpl: async () => Response.json({ data: [row] })
+            })).resolves.toBe('unknown');
+        }
+    });
+
+    it.each(['delivered', 'pending', 'ambiguous'])('only removes an isolated native background notice (%s)', async state => {
+        const notice = {
+            id: 'msg_notice', sessionID: context.sessionId, type: 'synthetic', delivery: 'steer',
+            payload: { text: 'User requested that active blocking work be moved to the background.\n\nBackgrounded work:\n- codemode: Code Mode script\n\nThe backgrounded work is still unfinished.' }
+        };
+        let start = 0;
+        const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
+            if (init?.method === 'POST') start = Date.now();
+            if (init?.method) return new Response(null, { status: 204 });
+            const time = { created: start };
+            return Response.json({ data: [
+                ...(state === 'pending' ? [item] : []),
+                ...(state === 'ambiguous' ? [{ ...notice, time, id: 'msg_another' }] : []),
+                { ...notice, time, type: 'user', id: 'msg_user' },
+                { ...notice, time, sessionID: 'other', id: 'msg_foreign' },
+                { ...notice, time: { created: 1 }, id: 'msg_old' },
+                { ...notice, time, payload: { text: 'Job completed' }, id: 'msg_result' },
+                { ...notice, time, payload: { ...notice.payload, metadata: { jobID: 'job' } }, id: 'msg_job' },
+                { ...notice, time }
+            ] });
+        });
+        await backgroundOpencodeV2Tools({ ...context, fetchImpl });
+        expect(fetchImpl.mock.calls.map(([url, init]) => [init?.method ?? 'GET', new URL(url).pathname])).toEqual([
+            ['POST', '/api/session/ses_native/background'],
+            ['GET', '/api/session/ses_native/inbox'],
+            ...(state === 'delivered' ? [['DELETE', '/api/session/ses_native/inbox/msg_notice']] : [])
+        ]);
     });
 
     it('recovers a missed delivered event only from the exact projected user id', async () => {

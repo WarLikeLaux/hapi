@@ -996,6 +996,27 @@ describe('runOpencode set-session-config handler', () => {
         ]);
     });
 
+    it('exposes preparation per local id and skips command discovery for plain follow-ups', async () => {
+        await runOpencode({});
+        const { getMessagePreparation, messageQueue } = harness.opencodeLoopArgs[0] as {
+            getMessagePreparation: (id: string) => Promise<void> | undefined;
+            messageQueue: { queue: QueuedImageTestItem[] };
+        };
+        const receive = harness.session.onUserMessage.mock.calls[0]![0];
+        receive({ content: { text: 'first correction' } }, 'first');
+        const ready = getMessagePreparation('first');
+        expect(ready).toBeInstanceOf(Promise);
+        expect(getMessagePreparation('other')).toBeUndefined();
+        await ready;
+        expect(getMessagePreparation('first')).toBeUndefined();
+        expect(harness.listSlashCommands).not.toHaveBeenCalled();
+        receive({ content: { text: '  /plan second' } }, 'plan');
+        receive({ content: { text: 'third' } }, 'last');
+        await getMessagePreparation('last');
+        expect(harness.listSlashCommands).toHaveBeenCalledTimes(1);
+        expect(messageQueue.queue.map(item => item.message)).toEqual(['first correction', 'second', 'third']);
+    });
+
     it('cancels a slash command that is cancelled before listSlashCommands resolves', async () => {
         let releaseListSlashCommands: () => void = () => {};
         const slashCommandsPromise = new Promise<unknown[]>((resolve) => {

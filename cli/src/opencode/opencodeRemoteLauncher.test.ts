@@ -800,6 +800,26 @@ describe('opencodeRemoteLauncher inline model switch', () => {
         await run;
     });
 
+    it('does not steer a slow preparation across a turn boundary', async () => {
+        harness.hangPrompt = true;
+        const mode = createMode();
+        const { session, rpcHandlers, getAgentState } = createSessionStub(
+            [{ message: 'first', mode }], { keepOpen: true }
+        );
+        let finish!: () => void;
+        const preparation = new Promise<void>(resolve => { finish = resolve; });
+        const run = opencodeRemoteLauncher(session as never, { getMessagePreparation: () => preparation });
+        await vi.waitFor(() => expect(harness.resolvePrompt).not.toBeNull());
+        const result = rpcHandlers.get('steer-queued-message')!({ localId: 'late' });
+        harness.resolvePrompt!();
+        await vi.waitFor(() => expect(getAgentState().steeringActive).toBe(false));
+        finish();
+        await expect(result).resolves.toEqual({ steered: false, error: 'Active turn changed' });
+        expect(session.client.setSteerDeliveryState).not.toHaveBeenCalled();
+        session.queue.close();
+        await run;
+    });
+
     it('steers into a single v2 ACP prompt and interrupts it through ACP on Stop', async () => {
         harness.detectedVersion = 'v2';
         harness.servePid = 999;
@@ -849,6 +869,7 @@ describe('opencodeRemoteLauncher inline model switch', () => {
         );
         type InboxItem = { id: string; text: string; delivery: string; resume: boolean };
         const inbox = new Map<string, InboxItem>();
+        const background: RequestInit[] = [];
         vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
             const path = new URL(input).pathname;
             if (path.endsWith('/prompt') && init?.method === 'POST') {
@@ -859,9 +880,14 @@ describe('opencodeRemoteLauncher inline model switch', () => {
                     delivery: item.delivery, payload: { text: item.text }
                 } });
             }
+            if (path === '/api/session/acp-session-1/background' && init?.method === 'POST') {
+                background.push(init);
+                // Old servers can reject backgrounding without affecting the steer.
+                return new Response(null, { status: 404 });
+            }
             if (path.endsWith('/inbox')) {
                 return Response.json({ data: [...inbox.values()].map(item => ({
-                    id: item.id, sessionID: 'acp-session-1', type: 'user', payload: { text: item.text }
+                    id: item.id, sessionID: 'acp-session-1', type: 'user', delivery: item.delivery, payload: { text: item.text }
                 })) });
             }
             if (init?.method === 'DELETE') {
@@ -873,15 +899,29 @@ describe('opencodeRemoteLauncher inline model switch', () => {
             if (path.includes('/message/')) return new Response(null, { status: 404 });
             return Response.json({ data: [] });
         });
-        const run = opencodeRemoteLauncher(session as never);
+        const run = opencodeRemoteLauncher(session as never, {
+            getMessagePreparation: localId => localId === 'first correction'
+                ? Promise.resolve().then(() => session.queue.push(localId, mode, localId))
+                : undefined
+        });
         try {
             await vi.waitFor(() => expect(acpUpdates[0]).toMatch(/initial prompt$/));
             for (const localId of ['first correction', 'second correction']) {
-                session.queue.push(localId, mode, localId);
+                if (localId !== 'first correction') session.queue.push(localId, mode, localId);
                 await expect(rpcHandlers.get('steer-queued-message')!({ localId })).resolves.toEqual({ steered: true });
                 const nativeInput = inbox.get(localId);
                 expect(nativeInput).toMatchObject({ text: localId, delivery: 'steer', resume: false });
+                if (localId === 'first correction') {
+                    await vi.waitFor(() => expect(background).toHaveLength(1));
+                    expect(background[0]?.headers).toHaveProperty('authorization');
+                    // A tool that starts after admission must also yield the turn.
+                    harness.eventStreamOptions[0].onEvent!('session.tool.called', { sessionID: 'acp-session-1' });
+                    await vi.waitFor(() => expect(background).toHaveLength(2));
+                }
                 expect(emitMessagesConsumedCalls.some(call => call.localIds.includes(localId))).toBe(false);
+                harness.eventStreamOptions[0].onEvent!('session.inbox.delivered', {
+                    sessionID: 'acp-session-1', inboxID: nativeInput!.id
+                });
                 harness.eventStreamOptions[0].onEvent!('session.inbox.delivered', {
                     sessionID: 'acp-session-1', inboxID: nativeInput!.id
                 });
