@@ -76,6 +76,10 @@ export function ReferencedMedia({ media }: { media: MediaReference }) {
         }
     }, [api, sessionId, path, mimeType, visible, remote, attempt, metadata?.machineId, metadata?.path])
 
+    // A name in chat is only a possible local file. Keep a lazy-load target
+    // without advertising a player until the session actually returns bytes.
+    if (media.inferred && !url) return <div ref={ref} aria-hidden="true" />
+
     const label = t(inlineMediaLabelKey(mimeType))
     return <div ref={ref} className="my-1 min-w-0 max-w-full rounded-2xl border border-[var(--app-border)] bg-[var(--app-tool-card-bg)] p-3">
         <div className="mb-2 truncate text-xs font-medium text-[var(--app-hint)]" title={fileName}>

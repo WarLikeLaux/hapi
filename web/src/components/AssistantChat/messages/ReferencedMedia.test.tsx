@@ -51,6 +51,68 @@ describe('media in chat', () => {
         ]).map(item => item.path)).toEqual(['music/a.wav', 'out.mp4', 'data:audio/wav;base64,eA=='])
     })
 
+    it('does not promote transcripts, diagnostic URLs or command output to attachments', () => {
+        const transcript = '[agent] **Раунд 1 (4-59).mp3**\n**Выход (без вступления).mp3**\n'
+            + '`02-20 - Свой фреймворк (клип, версия 2, 1080p).mp4`\n`Kto-lirichnee-Suno.mp3`\n[old](old.mp3)'
+        const browser = '### Result\n[["https://example.org/sil-100.mp3",0.096],["https://example.org/clip.m4a"]]'
+        const outputs = [
+            { content: [{ type: 'text', text: transcript }] },
+            { content: [{ type: 'text', text: browser }] },
+            { content: [{ type: 'text', text: '["https://example.org/clip.m4a"]' }] },
+            'wrote /work/temporary.wav',
+            { isError: true, files: ['failed.mp3'] },
+        ]
+        const part = { type: 'tool-call' as const, args: {}, argsText: '', toolCallId: 'call', toolName: 'read' }
+        expect(assistantMedia(outputs.map(result => ({ ...part, result })), '/work')).toEqual([])
+        expect(assistantMedia([{ ...part, artifact: {
+            kind: 'tool-group', tools: outputs.map(result => ({ tool: { state: 'completed', result } })),
+        } }], '/work')).toEqual([])
+    })
+
+    it('keeps complete names and balanced link destinations without guessing the last word of prose', () => {
+        const clip = 'Свой фреймворк (клип, версия 2, 1080p).mp4'
+        const text = 'Упоминали трек.mp3 и Выход (без вступления).mp3\n'
+            + '**Раунд 1 (4-59).mp3** «Трек (без вступления).mp3»\n'
+            + '/work/музыка/Мой трек (1).mp3\n'
+            + '[видео](<./Видео/' + clip + '>) [трек](Микс%20(версия%20(2)).mp3)'
+        expect(textMedia(text, '/work').map(item => item.path)).toEqual([
+            'Раунд 1 (4-59).mp3', 'Трек (без вступления).mp3', '/work/музыка/Мой трек (1).mp3',
+            'Видео/' + clip, 'Микс (версия (2)).mp3',
+        ])
+    })
+
+    it('keeps explicit file errors even if the same name is also mentioned in text', () => {
+        const file = 'Музыка/Запись (2).mp3'
+        const text = { type: 'text' as const, text: '`' + file + '`' }
+        const tool = { type: 'tool-call' as const, args: {}, argsText: '', toolCallId: 'call', toolName: 'render',
+            result: { files: [file] } }
+        for (const refs of [
+            assistantMedia([text, tool]), assistantMedia([tool, text]),
+            textMedia('[трек](<' + file + '>) ' + text.text),
+        ]) {
+            expect(refs.map(ref => ref.path)).toEqual([file])
+            expect(refs[0].inferred).toBeFalsy()
+        }
+    })
+
+    it('only mounts a player for a readable local mention', async () => {
+        vi.stubGlobal('IntersectionObserver', undefined)
+        onTestFinished(() => { vi.unstubAllGlobals() })
+        const readSessionFile = vi.fn()
+            .mockResolvedValueOnce({ success: false, error: 'ENOENT: no such file or directory' })
+            .mockResolvedValueOnce({ success: true, content: 'eA==', size: 1 })
+        const ctx = { sessionId: 's', api: { readSessionFile } } as unknown as HappyChatContextValue
+        const media = textMedia('**Раунд 1 (4-59).mp3** и `Мой клип (2).mp4`')
+        const { container } = render(<I18nProvider><HappyChatProvider value={ctx}>
+            {media.map(item => <ReferencedMedia key={item.path} media={item} />)}
+        </HappyChatProvider></I18nProvider>)
+        expect(container.querySelector('audio,video')).toBeNull()
+        await waitFor(() => expect(container.querySelector('video[src]')).toBeVisible())
+        expect(container.querySelector('audio')).toBeNull()
+        expect(container).not.toHaveTextContent(/Раунд|File not found|Retry/)
+        expect(readSessionFile.mock.calls.map(args => args[1])).toEqual(['Раунд 1 (4-59).mp3', 'Мой клип (2).mp4'])
+    })
+
     it.each(['display_video', 'display_media'])('uses a confirmed %s card even when its title differs from the path', name => {
         const tool = {
             name: 'mcp__hapi__' + name, state: 'completed', input: { path: '/work/full/meeting.mp4' },
