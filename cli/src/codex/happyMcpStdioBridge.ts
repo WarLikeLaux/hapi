@@ -1,3 +1,5 @@
+import { ReviewUpdateSchema } from '@hapi/protocol';
+import { REVIEW_REPORT_DESCRIPTION } from '@/modules/pingPeer/groupTools';
 import { READ_TITLE_STATE_DESCRIPTION, unlockTitleSchema, UNLOCK_TITLE_DESCRIPTION, addGroupChatSchema, ADD_GROUP_CHAT_DESCRIPTION, arrangeGroupTabsSchema, ARRANGE_GROUP_TABS_DESCRIPTION } from '@/modules/pingPeer/groupTools';
 import { pinGroupSchema, PIN_GROUP_DESCRIPTION, groupInfoSchema, GROUP_INFO_DESCRIPTION, GROUP_LIST_DESCRIPTION, createGroupSchema, GROUP_CREATE_DESCRIPTION } from '@/modules/pingPeer/groupTools';
 /**
@@ -206,6 +208,7 @@ export async function runHappyMcpStdioBridge(argv: string[]): Promise<void> {
       { name: 'add_group_chat', title: 'Add Chat to Group', description: ADD_GROUP_CHAT_DESCRIPTION, schema: addGroupChatSchema },
       { name: 'arrange_group_tabs', title: 'Arrange Group Tabs', description: ARRANGE_GROUP_TABS_DESCRIPTION, schema: arrangeGroupTabsSchema },
       { name: 'pin_group', title: 'Pin Chat Group', description: PIN_GROUP_DESCRIPTION, schema: pinGroupSchema },
+      { name: 'review_report', title: 'Review Report', description: REVIEW_REPORT_DESCRIPTION, schema: ReviewUpdateSchema },
       { name: 'get_group', title: 'Read Chat Group', description: GROUP_INFO_DESCRIPTION, schema: groupInfoSchema },
       { name: 'list_launch_options', title: 'List Agent Launch Options', description: LAUNCH_OPTIONS_DESCRIPTION, schema: launchOptionsSchema },
       { name: 'launch_agent', title: 'Launch Agent Session', description: LAUNCH_AGENT_DESCRIPTION, schema: launchAgentSchema },

@@ -186,7 +186,8 @@ export type RpcUsageQueryResult = UsageQueryResult
 export class RpcGateway {
     constructor(
         private readonly io: Server,
-        private readonly rpcRegistry: RpcRegistry
+        private readonly rpcRegistry: RpcRegistry,
+        private readonly reviewRole?: (sessionId: string, machineId: string) => 'judge' | 'reviewer' | undefined
     ) {
     }
 
@@ -381,6 +382,8 @@ export class RpcGateway {
         }
     > {
         try {
+            const hubId = reservedSessionId ?? existingSessionId
+            const role = hubId ? this.reviewRole?.(hubId, machineId) : undefined
             const result = await this.machineRpc(
                 machineId,
                 RPC_METHODS.SpawnHappySession,
@@ -399,6 +402,8 @@ export class RpcGateway {
                     serviceTier,
                     existingSessionId,
                     reservedSessionId,
+                    ...(role === 'judge' ? { reviewJudge: true } : {}),
+                    ...(role === 'reviewer' ? { disablePeerTools: true } : {}),
                     // Local HTTP / tracking may still read sessionId; prefer
                     // reserved stub id, then reopen id.
                     sessionId: reservedSessionId ?? existingSessionId,

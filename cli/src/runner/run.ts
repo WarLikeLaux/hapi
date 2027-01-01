@@ -966,7 +966,9 @@ export async function startRunner(options: { workspaceRoots?: string[] } = {}): 
             // high-water mark. Placed before process.env so users can override it.
             BUN_JSC_forceRAMSize: String(256 * 1024 * 1024),
             ...process.env,
-            ...extraEnv
+            ...extraEnv,
+            ...(options.reviewJudge ? { HAPI_REVIEW_JUDGE: options.reservedSessionId ?? options.existingSessionId } : {}),
+            ...(options.disablePeerTools ? { HAPI_DISABLE_PEER_TOOLS: '1' } : {})
           }
         });
         happyProcess.once('exit', () => {

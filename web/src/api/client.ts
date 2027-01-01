@@ -2,7 +2,7 @@ import type { ProjectIdentity, ProjectPreference } from '@hapi/protocol/apiTypes
 import { parseMessageImageReference } from '@hapi/protocol'
 import type { CodexServiceTier } from '@hapi/protocol/schemas'
 import { HubClock } from '@/lib/hubClock'
-import type { AttachedJob, LaunchSessionRequest, LaunchSessionResult, SessionGroup, SessionGroupLifecycleResult, UpdateSessionGroup } from '@hapi/protocol'
+import type { ReviewDecision, ReviewReport, ProjectReview, ProjectReviewResult, AttachedJob, LaunchSessionRequest, LaunchSessionResult, SessionGroup, SessionGroupLifecycleResult, UpdateSessionGroup } from '@hapi/protocol'
 import { isAuthRejectionStatus } from '@/lib/authConnection'
 import type {
     AttachmentMetadata,
@@ -1977,6 +1977,28 @@ export class ApiClient {
                 body: JSON.stringify({ paths })
             }
         )
+    }
+
+    async getReviewReport(id: string): Promise<ReviewReport> {
+        return this.request(`/api/sessions/${encodeURIComponent(id)}/review-report`)
+    }
+
+    async decideReviewFinding(id: string, input: ReviewDecision): Promise<ReviewReport> {
+        return this.request(`/api/sessions/${encodeURIComponent(id)}/review-report/decision`, {
+            method: 'POST', body: JSON.stringify(input),
+        })
+    }
+
+    async sendReviewFixes(id: string, version: number): Promise<ReviewReport> {
+        return this.request(`/api/sessions/${encodeURIComponent(id)}/review-report/handoff`, {
+            method: 'POST', body: JSON.stringify({ version }),
+        })
+    }
+
+    async launchProjectReview(sessionId: string, input: ProjectReview): Promise<ProjectReviewResult> {
+        return this.request(`/api/sessions/${encodeURIComponent(sessionId)}/project-review`, {
+            method: 'POST', body: JSON.stringify(input),
+        })
     }
 
     async launchSession(machineId: string, input: LaunchSessionRequest): Promise<LaunchSessionResult> {

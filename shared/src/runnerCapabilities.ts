@@ -31,6 +31,8 @@ export type RunnerCapabilities = typeof RUNNER_CAPABILITIES
 export const MACHINE_CAPABILITIES = {
     ForkArchivedCodex: 'fork-archived-codex',
     AgentAvailability: RPC_METHODS.AgentAvailability,
+    /** Can start isolated reviewers alongside a peer-enabled judge. */
+    ProjectReview: 'project-review',
     AgentQuotas: RPC_METHODS.AgentQuotas,
     CursorChatStoreStatus: RPC_METHODS.CursorChatStoreStatus,
     ClaudeTranscriptStatus: RPC_METHODS.ClaudeTranscriptStatus,
@@ -61,6 +63,7 @@ export const CURRENT_MACHINE_CAPABILITIES: readonly MachineCapability[] = [
     MACHINE_CAPABILITIES.WorkspaceFileAccess,
     MACHINE_CAPABILITIES.LocalSessionImport,
     MACHINE_CAPABILITIES.SessionBuildReport,
+    MACHINE_CAPABILITIES.ProjectReview,
 ]
 
 /**

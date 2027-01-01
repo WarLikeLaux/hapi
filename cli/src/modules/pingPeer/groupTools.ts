@@ -3,6 +3,15 @@ import { createHash } from 'node:crypto'
 import { CreateSessionGroupSchema, type SessionGroup } from '@hapi/protocol'
 import { assertPeerToolsEnabled, connectPeerHub } from './pingPeer'
 
+export const REVIEW_REPORT_DESCRIPTION = 'Read the live report with {}. Publish updates with its current version. Findings use stable BUG-01 style IDs and are immutable after submission. Reviewers vote via their own hub replies. Read again before retrying stale updates. User decisions and handoff are reserved for the review UI.'
+
+export async function reviewReport(sessionId: string, input: object) {
+    assertPeerToolsEnabled()
+    const hub = await connectPeerHub()
+    const path = '/sessions/' + encodeURIComponent(sessionId) + '/review-report'
+    return Object.keys(input).length ? hub.post(path + '/publish', input) : hub.get(path)
+}
+
 export const groupInfoSchema = z.object({
     groupId: z.string().min(1).optional().describe('Exact group ID; omit to read this session’s current group'),
 })

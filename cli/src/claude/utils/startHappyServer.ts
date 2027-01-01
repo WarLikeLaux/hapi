@@ -1,3 +1,5 @@
+import { ReviewUpdateSchema } from '@hapi/protocol';
+import { REVIEW_REPORT_DESCRIPTION, reviewReport } from '@/modules/pingPeer/groupTools';
 import { READ_TITLE_STATE_DESCRIPTION, readTitleState, unlockTitleSchema, UNLOCK_TITLE_DESCRIPTION, unlockTitle, addGroupChatSchema, ADD_GROUP_CHAT_DESCRIPTION, addGroupChat, arrangeGroupTabsSchema, ARRANGE_GROUP_TABS_DESCRIPTION, arrangeGroupTabs } from '@/modules/pingPeer/groupTools';
 import { pinGroupSchema, PIN_GROUP_DESCRIPTION, groupInfoSchema, GROUP_INFO_DESCRIPTION, GROUP_LIST_DESCRIPTION, readGroup, listGroups, pinGroup, createGroupSchema, GROUP_CREATE_DESCRIPTION, createGroup } from '@/modules/pingPeer/groupTools';
 /**
@@ -104,7 +106,7 @@ export type HapiMcpToolName =
     | 'get_usage'
     | 'close_session'
     | 'read_title_state' | 'unlock_title' | 'add_group_chat' | 'arrange_group_tabs'
-    | 'pin_group' | 'create_group' | 'list_groups' | 'get_group' | 'list_launch_options' | 'launch_agent'
+    | 'review_report' | 'pin_group' | 'create_group' | 'list_groups' | 'get_group' | 'list_launch_options' | 'launch_agent'
     | typeof PROJECT_TOOL_NAMES[number];
 
 type StartHappyServerOptions = {
@@ -1209,6 +1211,7 @@ function createHapiMcpServer(
         });
 
         for (const tool of [
+            { name: 'review_report', description: REVIEW_REPORT_DESCRIPTION, schema: ReviewUpdateSchema, run: reviewReport },
             { name: 'unlock_title', description: UNLOCK_TITLE_DESCRIPTION, schema: unlockTitleSchema, run: unlockTitle },
             { name: 'add_group_chat', description: ADD_GROUP_CHAT_DESCRIPTION, schema: addGroupChatSchema, run: addGroupChat },
             { name: 'arrange_group_tabs', description: ARRANGE_GROUP_TABS_DESCRIPTION, schema: arrangeGroupTabsSchema, run: arrangeGroupTabs },
@@ -1372,6 +1375,7 @@ export async function startHappyServer(client: ApiSessionClient, options: StartH
     if (includeTool(SESSION_WAITING_TOOL_NAME)) toolNames.push(SESSION_WAITING_TOOL_NAME);
     if (options.skillLookup && includeTool('skill_lookup')) toolNames.push('skill_lookup');
     if (!peerToolsDisabled) {
+        if (process.env.HAPI_REVIEW_JUDGE === client.sessionId && includeTool('review_report')) toolNames.push('review_report');
         for (const name of ['read_title_state', 'unlock_title', 'add_group_chat', 'arrange_group_tabs', 'pin_group',
             'create_group', 'list_groups', 'get_group', 'list_launch_options', 'launch_agent', ...PROJECT_TOOL_NAMES] as const) {
             if (includeTool(name)) toolNames.push(name);

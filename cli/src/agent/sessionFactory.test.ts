@@ -1426,6 +1426,17 @@ describe('buildMachineMetadata runner-only capabilities', () => {
         }
     })
 
+    it('offers project review only when peer tools are available to the judge', () => {
+        try {
+            vi.stubEnv('HAPI_DISABLE_PEER_TOOLS', '1')
+            expect(buildMachineMetadata({ asRunner: true }).capabilities).not.toContain('project-review')
+            vi.stubEnv('HAPI_DISABLE_PEER_TOOLS', '0')
+            expect(buildMachineMetadata({ asRunner: true }).capabilities).toContain('project-review')
+        } finally {
+            vi.unstubAllEnvs()
+        }
+    })
+
     it('omits machine RPC capabilities for terminal bootstrap metadata', () => {
         delete process.env.HAPI_RUNNER_SUPERVISED
         const metadata = buildMachineMetadata()

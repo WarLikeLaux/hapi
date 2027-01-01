@@ -20,6 +20,7 @@ import { createEventsRoutes } from './routes/events'
 import { createGroupsRoutes } from './routes/groups'
 import { createFeaturesRoutes } from './routes/features'
 import { createSessionsRoutes } from './routes/sessions'
+import { createProjectReviewRoutes } from './routes/projectReview'
 import { createSessionReceiptRoutes } from './routes/sessionReceipts'
 import { createMessagesRoutes } from './routes/messages'
 import { createPermissionsRoutes } from './routes/permissions'
@@ -515,6 +516,7 @@ export function createWebApp(options: {
     }))
     app.route('/api', createEditorRoutes(options.getSyncEngine))
     app.route('/api', createSessionReceiptRoutes(options.getSyncEngine))
+    app.route('/api', createProjectReviewRoutes(options.getSyncEngine, options.store))
     app.route('/api', createMessagesRoutes(options.getSyncEngine))
     app.route('/api', createPermissionsRoutes(options.getSyncEngine))
     app.route('/api', createMachinesRoutes(options.getSyncEngine, { dataDir: configuration.dataDir }))

@@ -9,7 +9,7 @@ import { SCHEMA_VERSION, Store } from './index'
  * Tables the steps after v26 add, one per kind of step: a table of its own,
  * a table with a foreign key, and one that a later step widens.
  */
-const TABLES_ADDED_AFTER_V26 = ['session_jobs', 'session_redirects', 'session_receipts']
+const TABLES_ADDED_AFTER_V26 = ['session_jobs', 'session_redirects', 'session_receipts', 'review_reports']
 const DROP_THEM = TABLES_ADDED_AFTER_V26.map((table) => `DROP TABLE IF EXISTS ${table};`).join('\n')
 
 const tempDirs: string[] = []

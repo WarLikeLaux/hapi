@@ -8,6 +8,9 @@ import type { Session } from '@/types/api'
 import type { ApiClient } from '@/api/client'
 import { isTelegramApp } from '@/hooks/useTelegram'
 import { sessionArchiveMutationKey, sessionModelMutationKey, useIsSessionParking, useSessionActions } from '@/hooks/mutations/useSessionActions'
+import { FileText } from 'lucide-react'
+import { ReviewReportDialog } from '@/components/ReviewReportDialog'
+import { ProjectReviewDialog } from '@/components/ProjectReviewDialog'
 import { SessionActionMenu } from '@/components/SessionActionMenu'
 import { SessionExportDialog } from '@/components/SessionExportDialog'
 import { RenameSessionDialog } from '@/components/RenameSessionDialog'
@@ -346,6 +349,22 @@ export function SessionHeader(props: {
         : null
     const mobileSummary = showMobileModel ? modelChip : mobileSecondaryValue
 
+    const [reportId, setReportId] = useState<string | null>(null)
+    const [reviewSource, setReviewSource] = useState<string | null>(null)
+    const [reviewDesktop, setReviewDesktop] = useState(false)
+    useEffect(() => {
+        const media = window.matchMedia('(min-width: 920px) and (pointer: fine)')
+        const sync = () => {
+            setReviewDesktop(media.matches)
+            if (!media.matches) {
+                setReviewSource(null)
+                setReportId(null)
+            }
+        }
+        sync()
+        media.addEventListener?.('change', sync)
+        return () => media.removeEventListener?.('change', sync)
+    }, [])
     const [menuOpen, setMenuOpen] = useState(false)
     const [detailsOpen, setDetailsOpen] = useState(false)
     const [menuAnchorPoint, setMenuAnchorPoint] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
@@ -675,6 +694,12 @@ export function SessionHeader(props: {
 
                     {actionsWrapped ? renderMobileSummary('inline') : null}
                     <div ref={mobileButtonsRef} data-testid="session-header-mobile-actions" className={`col-start-3 flex items-center gap-2 ${actionsWrapped ? 'row-start-2 sm:row-start-1' : 'row-start-1'}`}>
+                        {reviewDesktop && api && session.metadata?.reviewRole === 'judge' && (
+                            <button type="button" onClick={() => setReportId(session.id)}
+                                className="flex h-8 items-center gap-2 whitespace-nowrap rounded-lg bg-[var(--app-link)]/10 px-3 text-sm text-[var(--app-link)] hover:bg-[var(--app-link)]/20">
+                                <FileText size={16} />{t('report.title')}
+                            </button>
+                        )}
                         {props.onToggleFiles ? (
                             <button
                                 type="button"
@@ -776,6 +801,23 @@ export function SessionHeader(props: {
                 </DialogContent>
             </Dialog>
 
+            {reviewDesktop && reportId === session.id && api && (
+                <ReviewReportDialog api={api} judgeId={reportId} onClose={() => setReportId(null)} />
+            )}
+            {reviewDesktop && reviewSource === session.id && api && session.metadata?.machineId && session.metadata.path ? (
+                <ProjectReviewDialog
+                    api={api}
+                    sourceId={session.id}
+                    machineId={session.metadata.machineId}
+                    directory={session.metadata.path}
+                    onClose={() => setReviewSource(null)}
+                    onOpen={sessionId => {
+                        setReviewSource(null)
+                        void navigate({ to: '/sessions/$sessionId', params: { sessionId } })
+                    }}
+                />
+            ) : null}
+
             <SessionActionMenu
                 isOpen={menuOpen}
                 onClose={() => setMenuOpen(false)}
@@ -791,6 +833,8 @@ export function SessionHeader(props: {
                 sessionGroupPinned={groupPin.pinned}
                 onToggleGroupPin={groupPin.toggle}
                 sessionGlobalPinned={Boolean(session.globalPinned)}
+                onProjectReview={reviewDesktop && api && session.metadata?.machineId && session.metadata.path
+                    ? () => setReviewSource(session.id) : undefined}
                 onRename={() => setRenameOpen(true)}
                 onLinkPr={githubPrAwarenessEnabled ? () => setLinkPrOpen(true) : undefined}
                 linkedPr={linkedPr}

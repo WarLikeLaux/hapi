@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Database } from 'bun:sqlite'
 import type { SessionReceipt, SessionReceiptKind, SessionReceiptOutcome, SessionReceiptState } from '@hapi/protocol'
+import type { ReviewReportStore } from './reviewReports'
 import { prepareCached } from './statementCache'
 
 /**
@@ -99,7 +100,7 @@ function toStoredSessionReceipt(row: DbReceiptRow): StoredSessionReceipt {
 export class SessionReceiptStore {
     private readonly db: Database
 
-    constructor(db: Database) {
+    constructor(db: Database, private readonly reports?: ReviewReportStore) {
         this.db = db
     }
 
@@ -155,11 +156,17 @@ export class SessionReceiptStore {
      * already-settled reply waiting for the parent to come back online.
      */
     recordOutcome(id: string, outcome: SessionReceiptOutcome): boolean {
-        const result = prepareCached(this.db,
-            `UPDATE session_receipts SET outcome_json = ?
-             WHERE id = ? AND state IN ('pending', 'delivering') AND outcome_json IS NULL`
-        ).run(JSON.stringify(outcome), id)
-        return result.changes > 0
+        return this.db.transaction(() => {
+            const result = prepareCached(this.db,
+                `UPDATE session_receipts SET outcome_json = ?
+                 WHERE id = ? AND state IN ('pending', 'delivering') AND outcome_json IS NULL`
+            ).run(JSON.stringify(outcome), id)
+            if (result.changes && outcome.type === 'replied' && outcome.text.includes('HAPI_VOTE')) {
+                const receipt = this.get(id)
+                if (receipt) this.reports?.recordReply(receipt.parentSessionId, receipt.childSessionId, outcome.text, receipt.createdAt)
+            }
+            return result.changes > 0
+        })()
     }
 
     listPendingForChild(childSessionId: string): StoredSessionReceipt[] {

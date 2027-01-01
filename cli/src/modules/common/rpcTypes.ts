@@ -10,6 +10,8 @@ export interface SpawnSessionOptions {
     // Hub-preallocated machine-spawn stub. Runner stamps `--hapi-session-id`
     // (adopt-stub create/getOrCreate) — must NOT take the reopen path.
     reservedSessionId?: string
+    disablePeerTools?: boolean
+    reviewJudge?: boolean
     resumeSessionId?: string
     approvedNewDirectoryCreation?: boolean
     agent?: AgentFlavor

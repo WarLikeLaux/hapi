@@ -697,6 +697,8 @@ export class ApiMachineClient {
                 sessionId,
                 existingSessionId,
                 reservedSessionId,
+                disablePeerTools: params.disablePeerTools === true,
+                ...(params.reviewJudge === true ? { reviewJudge: true } : {}),
                 resumeSessionId,
                 machineId,
                 approvedNewDirectoryCreation,
