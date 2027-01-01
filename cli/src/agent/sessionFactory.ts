@@ -17,7 +17,8 @@ import { getInvokedCwd } from '@/utils/invokedCwd'
 import { getProcessStartMarker } from '@/utils/process'
 import { discoverGitCommonDir, readWorktreeEnv } from '@/utils/worktreeEnv'
 import { getArchivedFork, getNativeIdFields } from '@hapi/protocol'
-import { CURRENT_MACHINE_CAPABILITIES } from '@hapi/protocol/runnerCapabilities'
+import { isPeerToolsDisabled } from '@/modules/common/peerTools'
+import { CURRENT_MACHINE_CAPABILITIES, MACHINE_CAPABILITIES } from '@hapi/protocol/runnerCapabilities'
 import { exportHapiSessionEnv } from '@/agent/hapiSessionEnv'
 import packageJson from '../../package.json'
 
@@ -103,7 +104,9 @@ export function buildMachineMetadata(options?: {
     }
     return {
         ...base,
-        capabilities: [...CURRENT_MACHINE_CAPABILITIES],
+        capabilities: CURRENT_MACHINE_CAPABILITIES.filter(capability =>
+            capability !== MACHINE_CAPABILITIES.ProjectReview || !isPeerToolsDisabled()
+        ),
         ...(typeof startedCliMtimeMs === 'number' ? { startedCliMtimeMs } : {}),
         ...(typeof installedCliMtimeMs === 'number' ? { installedCliMtimeMs } : {}),
         // Always boolean so hub merge can clear a prior true on unsupervised restart.

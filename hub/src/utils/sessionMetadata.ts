@@ -2,7 +2,7 @@ export const HUB_OWNED_SESSION_METADATA_KEYS = [
     'supersededBySessionId', 'opencodeClearOperation', 'promptTitle',
     'codexArchivedFork', 'codexResumePending', 'opencodeRewind', 'opencodeForkPending',
     'jobsAcceptedFromSessionIds', 'jobsTransferredToSessionId', 'jobKeyRedirects',
-    'codexImportedAt', 'translateInput', 'forkedFrom', 'conversationBranch', 'agentCloseProtected'
+    'codexImportedAt', 'translateInput', 'forkedFrom', 'conversationBranch', 'agentCloseProtected', 'reviewRole'
 ] as const
 
 /** CLI metadata can carry these fields back, but only the Hub can change them. */

@@ -1,5 +1,10 @@
 import type { ClaudeModelSummary } from './apiTypes'
 
+// The quick list for one provider includes both provider pins and All agents shortcuts.
+export function isModelShortcut(row: { pinned: boolean; showInAll?: boolean; hidden?: boolean }): boolean {
+    return !row.hidden && (row.pinned || Boolean(row.showInAll))
+}
+
 // Fallback aliases in Claude Code's /model order, used until its live catalog
 // arrives. Each resolves to the newest model of its family.
 export const CLAUDE_MODEL_LABELS = {

@@ -111,6 +111,7 @@ type SessionActionMenuProps = {
     readTarget?: ReadTarget
     onToggleTranslateInput?: () => void
     translateInputEnabled?: boolean
+    onProjectReview?: () => void
     onForkSession?: () => void
     forkDisabledReason?: string
     /** #1717: present only when the session currently reads as blocked. */
@@ -748,6 +749,23 @@ export function SessionActionMenu(props: SessionActionMenuProps) {
                     <CopyIcon className="h-[18px] w-[18px] text-[var(--app-hint)]" />
                     {t('session.action.copyReference')}
                 </button>
+
+                {props.onProjectReview ? (
+                    <button
+                        type="button"
+                        role="menuitem"
+                        className={`${baseItemClassName} hover:bg-[var(--app-subtle-bg)]`}
+                        onClick={() => { onClose(); props.onProjectReview?.() }}
+                    >
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+                            strokeLinecap="round" strokeLinejoin="round" className="size-[18px] text-[var(--app-hint)]">
+                            <circle cx="12" cy="5" r="3" />
+                            <path d="M12 8v4M5 16v-4h14v4M12 12v4" />
+                            {[5, 12, 19].map(x => <circle key={x} cx={x} cy="18.5" r="2.5" />)}
+                        </svg>
+                        {t('review.title')}
+                    </button>
+                ) : null}
 
                 {onContinueInFolder ? (
                     <button

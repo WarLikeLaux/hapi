@@ -828,7 +828,7 @@ describe('ApiMachineClient SpawnHappySession handler', () => {
         return JSON.parse(raw) as unknown
     }
 
-    it('forwards collaborationMode and serviceTier to spawnSession', async () => {
+    it('forwards reviewer isolation, collaborationMode and serviceTier to spawnSession', async () => {
         const machine = makeMachine('machine-spawn-1')
         const client = new ApiMachineClient('cli-token', machine, [workspaceRoot])
         const spawnSession = vi.fn(async () => ({ type: 'success' as const, sessionId: 'session-1' }))
@@ -843,6 +843,7 @@ describe('ApiMachineClient SpawnHappySession handler', () => {
             const result = await callSpawnHappySession(client, machine.id, {
                 directory: workspaceRoot,
                 agent: 'codex',
+                disablePeerTools: true,
                 serviceTier: 'fast',
                 collaborationMode: 'plan'
             })
@@ -851,6 +852,7 @@ describe('ApiMachineClient SpawnHappySession handler', () => {
             expect(spawnSession).toHaveBeenCalledWith(expect.objectContaining({
                 directory: workspaceRoot,
                 agent: 'codex',
+                disablePeerTools: true,
                 serviceTier: 'fast',
                 collaborationMode: 'plan'
             }))

@@ -18,6 +18,7 @@ import type { StoredMessage } from './types'
 import { PushStore } from './pushStore'
 import { FcmStore } from './fcmStore'
 import { ScratchlistStore } from './scratchlistStore'
+import { REVIEW_REPORTS_SQL, ReviewReportStore } from './reviewReports'
 import { SESSION_RECEIPTS_TABLE_SQL, SessionReceiptStore } from './sessionReceipts'
 import { SessionStore } from './sessionStore'
 import { SessionJobsStore } from './sessionJobsStore'
@@ -65,7 +66,7 @@ export {
     WorkGraphValidationError
 } from './workGraph'
 
-export const SCHEMA_VERSION: number = 60
+export const SCHEMA_VERSION: number = 61
 const REQUIRED_TABLES = [
     'session_launch_requests',
     'session_groups',
@@ -94,7 +95,8 @@ const REQUIRED_TABLES = [
     'session_turns',
     'session_jobs',
     'session_redirects',
-    'session_receipts'
+    'session_receipts',
+    'review_reports'
 ] as const
 
 export class Store {
@@ -105,6 +107,7 @@ export class Store {
     readonly groups: SessionGroupStore
     readonly launches: SessionLaunchStore
     readonly sessions: SessionStore
+    readonly reviewReports: ReviewReportStore
     readonly sessionReceipts: SessionReceiptStore
     readonly sessionJobs: SessionJobsStore
     readonly sessionRedirects: SessionRedirectStore
@@ -239,7 +242,8 @@ export class Store {
         this.groups = new SessionGroupStore(this.db)
         this.launches = new SessionLaunchStore(this.db)
         this.sessions = new SessionStore(this.db)
-        this.sessionReceipts = new SessionReceiptStore(this.db)
+        this.reviewReports = new ReviewReportStore(this.db)
+        this.sessionReceipts = new SessionReceiptStore(this.db, this.reviewReports)
         this.sessionJobs = new SessionJobsStore(this.db)
         this.sessionRedirects = new SessionRedirectStore(this.db)
         this.machines = new MachineStore(this.db)
@@ -568,6 +572,7 @@ export class Store {
                     this.db.exec('ALTER TABLE external_conversations ADD COLUMN username TEXT')
                 }
             },
+            60: () => this.db.exec(REVIEW_REPORTS_SQL),
         })
 
         if (currentVersion === 0) {
@@ -684,6 +689,7 @@ export class Store {
         createAgentOrderTable(this.db)
         createProjectPreferenceTable(this.db)
         createBrowserTitleTable(this.db)
+        this.db.exec(REVIEW_REPORTS_SQL)
         this.db.exec(`
             CREATE TABLE IF NOT EXISTS sessions (
                 id TEXT PRIMARY KEY,

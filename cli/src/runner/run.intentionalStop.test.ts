@@ -42,6 +42,8 @@ vi.mock('@/ui/logger', () => ({
     },
 }))
 vi.mock('@/ui/doctor', () => ({ getEnvironmentInfo: () => ({}) }))
+// The runner installs the child-exit reporter after probing local Grok aliases.
+vi.mock('@/agent/grokCommand', () => ({ identifyGrokAliases: async () => {} }))
 vi.mock('@/agent/agentAvailability', () => ({ getAgentAvailability: () => ({ available: true }), agentUnavailableMessage: () => '' }))
 vi.mock('@/modules/common/cursorModelsPrewarm', () => ({ scheduleCursorModelsPrewarm: () => {} }))
 vi.mock('@/codex/shared/registry', () => ({
@@ -165,6 +167,32 @@ describe('runner intentional-stop marker cleanup', () => {
         }
         if (!settled) throw new Error(`Spawn ${sessionId} was not confirmed by webhook`)
     }
+
+    it('binds the report tool to the allocated judge session', async () => {
+        const child = makeFakeChild(6097)
+        mocks.spawnHappyCLI.mockImplementation(() => child)
+        const launch = handlers.spawnSession({
+            directory: home, agent: 'codex', reservedSessionId: 'judge', reviewJudge: true,
+        })
+        await confirmSpawn(launch, 'judge', child.pid)
+        await expect(launch).resolves.toEqual({ type: 'success', sessionId: 'judge' })
+        expect(mocks.spawnHappyCLI.mock.calls[0][1].env.HAPI_REVIEW_JUDGE).toBe('judge')
+        child.emit('exit', 0)
+    })
+
+    it('disables peer tools only in the isolated review child environment', async () => {
+        const original = process.env.HAPI_DISABLE_PEER_TOOLS
+        const child = makeFakeChild(6098)
+        mocks.spawnHappyCLI.mockImplementation(() => child)
+        const launch = handlers.spawnSession({
+            directory: home, agent: 'claude', existingSessionId: 'reviewer', disablePeerTools: true,
+        })
+        await confirmSpawn(launch, 'reviewer', child.pid)
+        await expect(launch).resolves.toEqual({ type: 'success', sessionId: 'reviewer' })
+        expect(mocks.spawnHappyCLI.mock.calls[0][1].env.HAPI_DISABLE_PEER_TOOLS).toBe('1')
+        expect(process.env.HAPI_DISABLE_PEER_TOOLS).toBe(original)
+        child.emit('exit', 0)
+    })
 
     it('reports a reused pid unexpected exit after a stop that returned already_gone', async () => {
         // The process is already dead when the stop runs: the runner reports

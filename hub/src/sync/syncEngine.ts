@@ -576,7 +576,14 @@ export class SyncEngine {
             }
         )
         this.titleSuggestionService = createTitleSuggestionService(store)
-        this.rpcGateway = new RpcGateway(io, rpcRegistry)
+        this.rpcGateway = new RpcGateway(io, rpcRegistry, (sessionId, machineId) => {
+            // Derive isolation for every spawn, including automatic restores and manual reopens.
+            const role = this.getSession(sessionId)?.metadata?.reviewRole
+            if (role && !this.getMachine(machineId)?.metadata?.capabilities?.includes(MACHINE_CAPABILITIES.ProjectReview)) {
+                throw new Error('Runner does not support isolated project review')
+            }
+            return role
+        })
         this.sessionCache.closeTurnsLeftOpen()
         const cacheStartedAt = performance.now()
         this.reloadAll()
@@ -5824,9 +5831,12 @@ export class SyncEngine {
         this.sessionCache.applySessionConfig(sessionId, applied)
     }
 
-    async launchSession(machineId: string, namespace: string, input: LaunchSessionRequest): Promise<LaunchSessionResult> {
+    async launchSession(
+        machineId: string, namespace: string, input: LaunchSessionRequest,
+        review?: { role: 'judge' | 'reviewer'; title: string; settings?: string }
+    ): Promise<LaunchSessionResult> {
         const key = JSON.stringify([namespace, input.requestId])
-        const serialized = JSON.stringify({ machineId, ...input })
+        const serialized = JSON.stringify({ machineId, ...input, review })
         const receipt = this.store.launches.get(namespace, input.requestId)
         if (receipt) {
             if (receipt.input !== serialized) throw new Error('Launch request ID already used with different settings')
@@ -5873,10 +5883,11 @@ export class SyncEngine {
                     async (id) => {
                         sessionId = id
                         this.store.launches.save(namespace, input.requestId, { state: 'indeterminate', sessionId: id })
+                        if (review) await this.sessionCache.renameSession(id, review.title, 'pin')
                         if (!input.initialImages?.length && input.initialPrompt?.trim()) {
                             await this.sendMessage(id, { text: input.initialPrompt, localId: `launch:${input.requestId}` })
                         }
-                    }, input.muted
+                    }, input.muted, undefined, review?.role
                 )
                 if (result.type === 'success' && input.initialImages?.length) {
                     return await this.deliverLaunchImages(namespace, input, result.sessionId)
@@ -5985,7 +5996,7 @@ export class SyncEngine {
         muted?: boolean,
         /** Claude: resume the spawned child truncated to this entry uuid. */
         resumeSessionAt?: string,
-        /** Leader of the group the new session joins (spawn_peer). */
+        reviewRole?: 'judge' | 'reviewer',
     ): ReturnType<RpcGateway['spawnSession']> {
         if (groupId && (!namespace || !this.groups.get(namespace, groupId))) {
             return { type: 'error', message: 'Group not found', childStarted: false }
@@ -6011,6 +6022,7 @@ export class SyncEngine {
                     startedBy: 'runner',
                     startedFromRunner: true,
                     ...(muted ? { muted: true } : {}),
+                    ...(reviewRole ? { reviewRole } : {}),
                 },
                 null,
                 namespace,

@@ -332,6 +332,7 @@ export const MetadataSchema = z.object({
     // Hub-authored read watermark after a successful close_session, including its final reply.
     readThrough: z.number().finite().nonnegative().optional(),
     muted: z.boolean().optional(),
+    reviewRole: z.enum(['judge', 'reviewer']).optional(),
     agentCloseProtected: z.boolean().optional(),
     // running, parked by the user, or archived (see sessionLifecycle.ts).
     lifecycleState: z.string().optional(),

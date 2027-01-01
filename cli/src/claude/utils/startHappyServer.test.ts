@@ -1214,6 +1214,19 @@ describe('startHappyServer peer tools kill switch', () => {
     }
 
 
+    it.each(['peer-tools-session', 'different'])('scopes the report tool to judge %s', async id => {
+        delete process.env.HAPI_DISABLE_PEER_TOOLS
+        vi.stubEnv('HAPI_REVIEW_JUDGE', id)
+        try {
+            const { toolNames } = await startServer()
+            const { tools } = await client!.listTools()
+            expect(toolNames.includes('review_report')).toBe(id === 'peer-tools-session')
+            expect(tools.some(tool => tool.name === 'review_report')).toBe(id === 'peer-tools-session')
+        } finally {
+            vi.unstubAllEnvs()
+        }
+    })
+
     it('supports a peer-only explicit tool allowlist', async () => {
         delete process.env.HAPI_DISABLE_PEER_TOOLS
         const { toolNames } = await startServer({

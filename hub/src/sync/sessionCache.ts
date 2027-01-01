@@ -2394,7 +2394,7 @@ export class SessionCache {
         this.refreshSession(sessionId)
     }
 
-    async renameSession(sessionId: string, name: string): Promise<void> {
+    async renameSession(sessionId: string, name: string, titleOperation: 'pin' | 'user' = 'user'): Promise<void> {
         // tiann/hapi#919: retry-with-refresh on version-mismatch instead of
         // throwing on the first contention. Mirrors the good pattern in
         // mergeSessions (~L780) and in syncEngine's metadata helpers. Without
@@ -2414,7 +2414,7 @@ export class SessionCache {
                 newMetadata,
                 session.metadataVersion,
                 session.namespace,
-                { touchUpdatedAt: false, titleOperation: 'user' }
+                { touchUpdatedAt: false, titleOperation }
             )
 
             if (result.result === 'error') {

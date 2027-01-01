@@ -62,6 +62,9 @@ export type {
 export type * from './types'
 
 export * from './sessionGroups'
+export * from './projectReview'
+export * from './reviewReport'
+export * from './reviewInstructions'
 
 export { normalizeUsageModelId } from './modelUsage'
 

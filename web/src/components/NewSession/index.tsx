@@ -6,7 +6,7 @@ import { ProjectManager } from './ProjectManager'
 import { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { ApiClient } from '@/api/client'
 import type { CodexDuplicateSessionGroup, CodexLocalSessionSummary, Machine, OpencodeLocalSessionSummary, PiLocalSessionSummary, Session } from '@/types/api'
-import { CLAUDE_EFFORT_LEVELS, MUSE_SPARK_MODEL_ID, getClaudeModelChoices, getClaudeEffortLevelsForModel, getDefaultOpencodeReasoningEffort, getDeprecatedOpencodeModelReplacement, isKnownFlavor, isRemovedAgyModel, resolveHapiYoloPermissionMode, type CodexCollaborationMode, type GrokPermissionMode, type PermissionMode, type CopilotAgentMode } from '@hapi/protocol'
+import { isModelShortcut, CLAUDE_EFFORT_LEVELS, MUSE_SPARK_MODEL_ID, getClaudeModelChoices, getClaudeEffortLevelsForModel, getDefaultOpencodeReasoningEffort, getDeprecatedOpencodeModelReplacement, isKnownFlavor, isRemovedAgyModel, resolveHapiYoloPermissionMode, type CodexCollaborationMode, type GrokPermissionMode, type PermissionMode, type CopilotAgentMode } from '@hapi/protocol'
 import { CodexServiceTierSchema } from '@hapi/protocol/schemas'
 import { getCodexSpeedOptions, STANDARD_FAST_SPEEDS } from '@/components/AssistantChat/codexFastMode'
 import { formatCodexReasoningEffortLabel } from '@/components/AssistantChat/codexReasoningEffortOptions'
@@ -1680,7 +1680,7 @@ export function NewSession(props: {
     // Only explicit opt-ins belong in All agents. A pin on its own is local
     // to the agent. Filter the entire catalog so later releases work too.
     const shortcuts = orderedModelChoices.filter(choice => modelPreferences.preferences.some(row =>
-        row.agent === choice.agent && row.modelId === choice.value && !row.hidden && (row.showInAll || row.pinned)))
+        row.agent === choice.agent && row.modelId === choice.value && isModelShortcut(row)))
     const visibleModelChoices = manageAllModels ? shortcuts.filter(choice => modelPreferences.preferences.some(row =>
         row.agent === choice.agent && row.modelId === choice.value && row.showInAll)) : shortcuts
     const managedAgents = manageAllModels ? availableAgents : [catalogAgent]
