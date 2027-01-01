@@ -125,6 +125,7 @@ describe('settings export/import', () => {
 
     it('round-trips settings and ignores everything else', () => {
         localStorage.setItem('hapi-appearance', 'dark')
+        localStorage.setItem('hapi.reviewLanguage', 'en')
         localStorage.setItem('hapi-machine-labels', '{"m1":"Laptop"}')
         localStorage.setItem('hapi-show-project-groups', 'true')
         localStorage.setItem('hapi-fresh-chats-window', '6h')
@@ -134,6 +135,7 @@ describe('settings export/import', () => {
         const file = exportSettings()
         expect(file.settings).toEqual({
             'hapi-appearance': 'dark',
+            'hapi.reviewLanguage': 'en',
             'hapi-machine-labels': '{"m1":"Laptop"}',
             'hapi-show-project-groups': 'true',
             'hapi-fresh-chats-window': '6h',
@@ -146,8 +148,9 @@ describe('settings export/import', () => {
         expect(importSettings(JSON.stringify({
             ...file,
             settings: { ...file.settings, 'hapi_hub_url': 'https://example.test', 'hapi-lang': 42, 'hapi:newSession:codexYoloDefault:v1': 'true' },
-        }))).toBe(4)
+        }))).toBe(5)
         expect(localStorage.getItem('hapi-appearance')).toBe('dark')
+        expect(localStorage.getItem('hapi.reviewLanguage')).toBe('en')
         expect(localStorage.getItem('hapi-machine-labels')).toBe('{"m1":"Laptop"}')
         expect(localStorage.getItem('hapi-show-project-groups')).toBe('true')
         expect(localStorage.getItem('hapi-fresh-chats-window')).toBe('6h')

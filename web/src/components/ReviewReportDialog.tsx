@@ -6,6 +6,7 @@ import {
 } from '@hapi/protocol'
 import { ArrowLeft, ArrowRight, Check, Copy, Download, ExternalLink, FileText, RotateCcw, Send } from 'lucide-react'
 import type { ApiClient } from '@/api/client'
+import { safeCopyToClipboard } from '@/lib/clipboard'
 import { useTranslation } from '@/lib/use-translation'
 import { Button } from './ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './ui/dialog'
@@ -183,7 +184,7 @@ export function ReviewReportDialog({ api, judgeId, onClose }: Props) {
                 </div>
                 <footer className={`flex gap-3 border-t px-7 py-4 ${edge}`}>
                     <Button className="mr-auto gap-2" variant="outline" onClick={reset}><ArrowLeft size={16} />{t('report.back')}</Button>
-                    <Button variant="outline" className="gap-2" onClick={() => void Promise.resolve().then(() => navigator.clipboard.writeText(text))
+                    <Button variant="outline" className="gap-2" onClick={() => void safeCopyToClipboard(text)
                         .then(() => setCopied(true)).catch(e => setError(String(e)))}>
                         <Copy size={16} />{t(copied ? 'report.copied' : 'report.copy')}
                     </Button>

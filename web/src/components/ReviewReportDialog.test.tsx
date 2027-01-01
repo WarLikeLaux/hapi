@@ -3,8 +3,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReviewDecision, ReviewFinding, ReviewReport } from '@hapi/protocol'
 import type { ApiClient } from '@/api/client'
+import { safeCopyToClipboard } from '@/lib/clipboard'
 import { ReviewReportDialog } from './ReviewReportDialog'
 
+vi.mock('@/lib/clipboard', () => ({ safeCopyToClipboard: vi.fn() }))
 vi.mock('@/lib/use-translation', () => ({
     useTranslation: () => ({ t: (key: string) => key }),
 }))
@@ -45,6 +47,16 @@ async function preview() {
 }
 
 describe('review report', () => {
+    it('copies the preview without sending the repair request', async () => {
+        vi.mocked(safeCopyToClipboard).mockResolvedValueOnce(undefined)
+        const { send } = setup()
+        await preview()
+        fireEvent.click(screen.getByText('report.copy'))
+        await screen.findByText('report.copied')
+        expect(safeCopyToClipboard).toHaveBeenCalledWith(document.querySelector('pre')!.textContent)
+        expect(send).not.toHaveBeenCalled()
+    })
+
     it('keeps acceptance separate from sending and includes disputed cause status in the Russian brief', async () => {
         const { send, decide } = setup()
         const button = await preview()

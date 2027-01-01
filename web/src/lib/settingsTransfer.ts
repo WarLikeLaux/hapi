@@ -38,6 +38,7 @@ export const SETTINGS_STORAGE_KEYS: readonly string[] = [
     'hapi-open-external-links-in-new-tab',
     'hapi-auto-bridge-transient-model-errors',
     'hapi.sessionExportFormat',
+    'hapi.reviewLanguage',
     // Sessions, machines, files
     'hapi-app-badge-enabled',
     'hapi-keep-unread-sessions-visible',
